@@ -4,17 +4,46 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#17324d">
-<title>Premier Intake — Dad Workflow Test</title>
+<title>Premier Intake — Workflow Test</title>
 <link rel="stylesheet" href="./style.css">
 </head>
 <body>
 <div class="app">
-<div class="banner"><strong>Dad workflow test</strong> · This is a safe prototype. It is not connected to Premier’s live website and cannot publish anything.</div>
-<header class="top"><div class="brand"><div class="logo">P</div><div><strong>Premier Intake</strong><small>Inventory made simple</small></div></div><button class="btn secondary" id="resetDemo" style="min-height:38px;padding:8px 11px;font-size:11px">Reset Demo</button></header>
+<div class="banner"><strong>Workflow test</strong> · Safe prototype. Nothing here can publish to Premier’s live website.</div>
+<header class="top">
+  <div class="brand"><div class="logo">P</div><div><strong>Premier Intake</strong><small>Inventory made simple</small></div></div>
+  <button class="btn secondary" id="resetDemo" style="display:none;min-height:38px;padding:8px 11px;font-size:11px">New Manifest</button>
+</header>
 <main>
-<section class="screen active" id="home">
-<div class="eyebrow">Premier Appliance Solutions</div><h1>What are you doing?</h1><p class="sub">Try the workflow like a normal inventory day. Tell Mika anything that feels confusing or slower than doing it by hand.</p>
-<div class="card" style="margin-bottom:14px"><div class="eyebrow">Test shipment loaded</div><strong style="display:block;font-size:18px;margin-top:4px">RC50 DD01 08242026</strong><span id="homeMeta" style="display:block;color:var(--muted);font-size:12px;margin-top:4px"></span></div>
+
+<section class="screen active" id="upload">
+  <div class="eyebrow">Premier Appliance Solutions</div>
+  <h1>Start a shipment</h1>
+  <p class="sub">Upload the same manifest you already receive. This test stays in this browser and does not touch WooCommerce.</p>
+  <div class="card">
+    <div style="text-align:center;padding:12px 4px">
+      <div style="font-size:42px">📄</div>
+      <strong style="display:block;font-size:19px;margin-top:8px">Choose shipment manifest</strong>
+      <p class="sub" style="margin:7px 0 16px">Excel (.xlsx) or CSV</p>
+      <label class="btn primary" for="manifestFile" style="display:inline-flex;align-items:center;justify-content:center">Choose File</label>
+      <input id="manifestFile" type="file" accept=".xlsx,.xls,.csv" style="display:none">
+      <div id="fileName" class="hint" style="margin-top:12px"></div>
+      <button class="btn primary wide" id="processManifest" style="display:none;margin-top:12px">Process Shipment</button>
+      <div id="importMessage" class="note" style="display:none;margin-top:12px"></div>
+    </div>
+  </div>
+  <div class="note"><strong>What the test reads:</strong> Model#, Item, Description, MSRP, and YOUR COST. Repeated model rows become separate physical appliances.</div>
+</section>
+
+<section class="screen" id="home">
+<div class="eyebrow">Premier Appliance Solutions</div>
+<h1>What are you doing?</h1>
+<p class="sub">Try the workflow like a normal inventory day. Tell Mika anything that feels confusing or slower than doing it by hand.</p>
+<div class="card" style="margin-bottom:14px">
+  <div class="eyebrow">Shipment loaded</div>
+  <strong id="homeShipmentName" style="display:block;font-size:18px;margin-top:4px"></strong>
+  <span id="homeMeta" style="display:block;color:var(--muted);font-size:12px;margin-top:4px"></span>
+</div>
 <div class="shipment-value"><div><small>Total manifest MSRP</small><strong id="homeMsrp">$0</strong></div><span>Combined MSRP of every physical appliance<br>on this shipment.</span></div>
 <div class="tasks" style="margin-top:14px">
 <button class="task" data-go="review"><div class="ico">📦</div><div><strong>Review Shipment</strong><span>See what came in and check the manifest total.</span></div><div class="arrow">›</div></button>
@@ -22,26 +51,51 @@
 <button class="task" data-go="prices"><div class="ico">💲</div><div><strong>Add Prices</strong><span>Retail is prefilled from MSRP. You only decide Premier price.</span></div><div class="arrow">›</div></button>
 <button class="task" data-go="mason"><div class="ico">✅</div><div><strong>Ready for Mason</strong><span>See what would be handed off for review.</span></div><div class="arrow">›</div></button>
 </div>
-<div class="stats"><div class="stat"><b id="sIncoming">35</b><small>Units</small></div><div class="stat"><b id="sPrices">26</b><small>Need prices</small></div><div class="stat"><b id="sReady">0</b><small>Priced units</small></div></div>
+<div class="stats"><div class="stat"><b id="sIncoming">0</b><small>Units</small></div><div class="stat"><b id="sPrices">0</b><small>Need prices</small></div><div class="stat"><b id="sReady">0</b><small>Priced units</small></div></div>
 </section>
-<section class="screen" id="review"><div class="head"><button class="back" data-go="home">‹</button><div><h2>Review Shipment</h2><p>Quick check before pricing or photos.</p></div></div>
-<div class="summary"><div class="eyebrow" style="color:#c9d7e4">Shipment imported</div><h3>RC50 DD01 08242026</h3><div class="sumgrid"><div class="sumbox"><b id="unitTotal"></b><small>Units</small></div><div class="sumbox"><b id="uniqueTotal"></b><small>Models</small></div><div class="sumbox"><b>0</b><small>Errors</small></div></div><div class="summary-value"><small>Total manifest MSRP</small><b id="reviewMsrp">$0</b></div></div>
-<div class="list" id="itemList"></div></section>
-<section class="screen" id="prices"><div class="head"><button class="back" data-go="home">‹</button><div><h2>Add Prices</h2><p>Retail comes from the manifest. You enter Premier’s price.</p></div></div>
-<div class="price" id="priceCard"><div class="progressline"><span id="priceCount"></span><span id="pricedCount"></span></div><div class="progress"><span id="priceProgress"></span></div><div class="ptitle" id="priceTitle"></div><div class="pmodel" id="priceModel"></div><div class="same" id="sameNote"></div>
-<div class="field"><label>Retail / MSRP</label><div class="money"><i>$</i><input id="retail" inputmode="decimal"></div><div class="hint" id="retailHint">✓ Filled from manifest MSRP — edit if needed</div></div>
-<div class="field"><label>Premier price</label><div class="money"><i>$</i><input id="premier" inputmode="decimal" placeholder="Enter Premier price"></div><div class="hint">Intentionally left blank for you to decide.</div></div>
-<div class="navrow"><button class="btn secondary" id="prevPrice">Back</button><button class="btn primary" id="nextPrice">Save & Next</button></div></div>
-<div id="priceDone" class="card" style="display:none;text-align:center"><div style="font-size:42px">✓</div><h2>Pricing complete</h2><p class="sub">Go to Mason review or continue adding photos.</p><button class="btn primary" data-go="home">Back Home</button></div></section>
-<section class="screen" id="photos"><div class="head"><button class="back" data-go="home">‹</button><div><h2>Add Photos</h2><p>Try this like you are standing in front of the appliance.</p></div></div>
-<div class="unit-card"><div class="unit-top"><div><div class="unit-kicker">Physical inventory unit</div><div class="unit-model" id="unitModel"></div><div class="unit-id" id="unitId"></div></div><div class="unit-count" id="unitCount"></div></div><div class="unit-desc" id="unitDesc"></div></div>
-<div class="photo-task"><div class="photo-task-head"><div><div class="photo-task-title">1. Front photo</div><div class="photo-task-sub">Required for listing.</div></div><span class="photo-status" id="frontStatus">Not added</span></div><label class="btn secondary wide" for="frontPhoto" style="display:flex;justify-content:center;align-items:center;margin-top:10px">📸 Take / Choose Front Photo</label><input type="file" id="frontPhoto" accept="image/*" capture="environment"><div class="preview" id="frontPreview"></div></div>
-<div class="photo-task"><div class="photo-task-head"><div><div class="photo-task-title">2. Model / serial tag</div><div class="photo-task-sub">Required. This stays untouched.</div></div><span class="photo-status" id="tagStatus">Not added</span></div><label class="btn secondary wide" for="tagPhoto" style="display:flex;justify-content:center;align-items:center;margin-top:10px">🏷 Take / Choose Tag Photo</label><input type="file" id="tagPhoto" accept="image/*" capture="environment"><div class="preview" id="tagPreview"></div></div>
-<div class="photo-task"><div class="photo-task-head"><div><div class="photo-task-title">3. Damage photo</div><div class="photo-task-sub">Optional for scratch-and-dent / used.</div></div><span class="photo-status" id="damageStatus">Optional</span></div><label class="btn secondary wide" for="damagePhoto" style="display:flex;justify-content:center;align-items:center;margin-top:10px">📸 Add Damage Photo</label><input type="file" id="damagePhoto" accept="image/*" capture="environment"><div class="preview" id="damagePreview"></div></div>
-<div class="unit-nav"><button class="btn secondary" id="prevUnit">Previous Unit</button><button class="btn primary" id="nextUnit">Save & Next Unit</button></div></section>
-<section class="screen" id="mason"><div class="head"><button class="back" data-go="home">‹</button><div><h2>Ready for Mason</h2><p>What Mason would review instead of re-entering the shipment.</p></div></div><div id="masonList"></div><div class="note"><strong>Test safety:</strong> “Create Draft” below only changes this demo screen. Nothing is sent to WooCommerce.</div></section>
-</main></div><div class="toast" id="toast"></div>
-<script src="./data.js"></script>
+
+<section class="screen" id="review">
+  <div class="head"><button class="back" data-go="home">‹</button><div><h2>Review Shipment</h2><p>Quick check before pricing or photos.</p></div></div>
+  <div class="summary">
+    <div class="eyebrow" style="color:#c9d7e4">Shipment imported</div>
+    <h3 id="reviewShipmentName"></h3>
+    <div class="sumgrid"><div class="sumbox"><b id="unitTotal"></b><small>Units</small></div><div class="sumbox"><b id="uniqueTotal"></b><small>Models</small></div><div class="sumbox"><b id="errorTotal"></b><small>Check</small></div></div>
+    <div class="summary-value"><small>Total manifest MSRP</small><b id="reviewMsrp">$0</b></div>
+  </div>
+  <div class="list" id="itemList"></div>
+</section>
+
+<section class="screen" id="prices">
+  <div class="head"><button class="back" data-go="home">‹</button><div><h2>Add Prices</h2><p>Retail comes from the manifest. You enter Premier’s price.</p></div></div>
+  <div class="price" id="priceCard">
+    <div class="progressline"><span id="priceCount"></span><span id="pricedCount"></span></div>
+    <div class="progress"><span id="priceProgress"></span></div>
+    <div class="ptitle" id="priceTitle"></div><div class="pmodel" id="priceModel"></div><div class="same" id="sameNote"></div>
+    <div class="field"><label>Retail / MSRP</label><div class="money"><i>$</i><input id="retail" inputmode="decimal"></div><div class="hint" id="retailHint">✓ Filled from manifest MSRP — edit if needed</div></div>
+    <div class="field"><label>Premier price</label><div class="money"><i>$</i><input id="premier" inputmode="decimal" placeholder="Enter Premier price"></div><div class="hint">Intentionally left blank for you to decide.</div></div>
+    <div class="navrow"><button class="btn secondary" id="prevPrice">Back</button><button class="btn primary" id="nextPrice">Save & Next</button></div>
+  </div>
+  <div id="priceDone" class="card" style="display:none;text-align:center"><div style="font-size:42px">✓</div><h2>Pricing complete</h2><p class="sub">Go to Mason review or continue adding photos.</p><button class="btn primary" data-go="home">Back Home</button></div>
+</section>
+
+<section class="screen" id="photos">
+  <div class="head"><button class="back" data-go="home">‹</button><div><h2>Add Photos</h2><p>Try this like you are standing in front of the appliance.</p></div></div>
+  <div class="unit-card"><div class="unit-top"><div><div class="unit-kicker">Physical inventory unit</div><div class="unit-model" id="unitModel"></div><div class="unit-id" id="unitId"></div></div><div class="unit-count" id="unitCount"></div></div><div class="unit-desc" id="unitDesc"></div></div>
+  <div class="photo-task"><div class="photo-task-head"><div><div class="photo-task-title">1. Front photo</div><div class="photo-task-sub">Required for listing.</div></div><span class="photo-status" id="frontStatus">Not added</span></div><label class="btn secondary wide" for="frontPhoto" style="display:flex;justify-content:center;align-items:center;margin-top:10px">📸 Take / Choose Front Photo</label><input type="file" id="frontPhoto" accept="image/*" capture="environment"><div class="preview" id="frontPreview"></div></div>
+  <div class="photo-task"><div class="photo-task-head"><div><div class="photo-task-title">2. Model / serial tag</div><div class="photo-task-sub">Required. This stays untouched.</div></div><span class="photo-status" id="tagStatus">Not added</span></div><label class="btn secondary wide" for="tagPhoto" style="display:flex;justify-content:center;align-items:center;margin-top:10px">🏷 Take / Choose Tag Photo</label><input type="file" id="tagPhoto" accept="image/*" capture="environment"><div class="preview" id="tagPreview"></div></div>
+  <div class="photo-task"><div class="photo-task-head"><div><div class="photo-task-title">3. Damage photo</div><div class="photo-task-sub">Optional for scratch-and-dent / used.</div></div><span class="photo-status" id="damageStatus">Optional</span></div><label class="btn secondary wide" for="damagePhoto" style="display:flex;justify-content:center;align-items:center;margin-top:10px">📸 Add Damage Photo</label><input type="file" id="damagePhoto" accept="image/*" capture="environment"><div class="preview" id="damagePreview"></div></div>
+  <div class="unit-nav"><button class="btn secondary" id="prevUnit">Previous Unit</button><button class="btn primary" id="nextUnit">Save & Next Unit</button></div>
+</section>
+
+<section class="screen" id="mason">
+  <div class="head"><button class="back" data-go="home">‹</button><div><h2>Ready for Mason</h2><p>What Mason would review instead of re-entering the shipment.</p></div></div>
+  <div id="masonList"></div>
+  <div class="note"><strong>Test safety:</strong> “Create Draft” below only changes this demo screen. Nothing is sent to WooCommerce.</div>
+</section>
+
+</main></div>
+<div class="toast" id="toast"></div>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="./app.js"></script>
 </body>
 </html>
