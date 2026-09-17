@@ -58,12 +58,14 @@ class handler(BaseHTTPRequestHandler):
             base = os.getenv("WC_BASE_URL", "").rstrip("/")
             ck = os.getenv("WC_CONSUMER_KEY", "")
             cs = os.getenv("WC_CONSUMER_SECRET", "")
+            writable = os.getenv("WC_WRITE_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
 
             if not (base and ck and cs):
                 return self._json(
                     200,
                     {
                         "configured": False,
+                        "writable": False,
                         "products": [],
                         "page": 1,
                         "total": 0,
@@ -103,6 +105,7 @@ class handler(BaseHTTPRequestHandler):
                 200,
                 {
                     "configured": True,
+                    "writable": writable,
                     "products": [product_view(item) for item in rows],
                     "page": page,
                     "total": total,
@@ -118,7 +121,7 @@ class handler(BaseHTTPRequestHandler):
                 detail = ""
             return self._json(
                 exc.code,
-                {"configured": True, "error": f"WooCommerce request failed ({exc.code})", "detail": detail},
+                {"configured": True, "writable": False, "error": f"WooCommerce request failed ({exc.code})", "detail": detail},
             )
         except Exception as exc:
-            return self._json(500, {"configured": True, "error": str(exc)})
+            return self._json(500, {"configured": True, "writable": False, "error": str(exc)})
