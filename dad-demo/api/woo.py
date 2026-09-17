@@ -1,6 +1,9 @@
 from http.server import BaseHTTPRequestHandler
 from html import escape
 import base64
+import hashlib
+import hmac
+import time
 import json
 import os
 import urllib.parse
@@ -21,6 +24,32 @@ def html_description(description, features, specs):
         )
         parts.append(f"<h3>Specifications</h3><table><tbody>{rows}</tbody></table>")
     return "".join(parts)
+
+
+
+def write_session_valid(headers):
+    secret = os.getenv("PREMIER_APP_PASSWORD", "")
+    if not secret:
+        return False
+    token = ""
+    for part in str(headers.get("Cookie", "")).split(";"):
+        name, sep, value = part.strip().partition("=")
+        if sep and name == "premier_session":
+            token = value
+            break
+    if not token:
+        return False
+    try:
+        padded = token + "=" * (-len(token) % 4)
+        raw = base64.urlsafe_b64decode(padded.encode()).decode()
+        expiry_text, signature = raw.split(":", 1)
+        expiry = int(expiry_text)
+        if expiry < int(time.time()):
+            return False
+        expected = hmac.new(secret.encode(), str(expiry).encode(), hashlib.sha256).hexdigest()
+        return hmac.compare_digest(signature, expected)
+    except Exception:
+        return False
 
 
 def auth_headers(ck, cs):
@@ -112,7 +141,17 @@ class handler(BaseHTTPRequestHandler):
                         "live": False,
                         "demo": False,
                         "write_enabled": False,
-                        "error": "Live WooCommerce writes are locked. Set WC_WRITE_ENABLED=true only after the app is secured and a Read/Write WooCommerce key is installed.",
+                        "error": "Live WooCommerce writes are locked.",
+                    },
+                )
+            if not write_session_valid(self.headers):
+                return self._json(
+                    401,
+                    {
+                        "live": False,
+                        "write_enabled": True,
+                        "authenticated": False,
+                        "error": "Unlock Premier Intake before syncing live website inventory.",
                     },
                 )
 
