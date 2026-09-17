@@ -1,65 +1,138 @@
 from http.server import BaseHTTPRequestHandler
-import os, json, base64, urllib.request
+from html import escape
+import base64
+import json
+import os
+import urllib.parse
+import urllib.request
 
 
 def html_description(description, features, specs):
-    parts=[]
+    parts = []
     if description:
-        parts.append(f"<h3>About this product</h3><p>{description}</p>")
+        parts.append(f"<h3>About this product</h3><p>{escape(str(description))}</p>")
     if features:
-        items="".join(f"<li>{item}</li>" for item in list(features)[:10])
+        items = "".join(f"<li>{escape(str(item))}</li>" for item in list(features)[:10])
         parts.append(f"<h3>Key features</h3><ul>{items}</ul>")
     if specs:
-        rows="".join(f"<tr><th>{k}</th><td>{v}</td></tr>" for k,v in list(specs.items())[:24])
+        rows = "".join(
+            f"<tr><th>{escape(str(k))}</th><td>{escape(str(v))}</td></tr>"
+            for k, v in list(specs.items())[:40]
+        )
         parts.append(f"<h3>Specifications</h3><table><tbody>{rows}</tbody></table>")
     return "".join(parts)
 
 
+def auth_headers(ck, cs):
+    token = base64.b64encode(f"{ck}:{cs}".encode()).decode()
+    return {
+        "Content-Type": "application/json",
+        "Authorization": "Basic " + token,
+        "User-Agent": "PremierIntake/1.0",
+    }
+
+
+def request_json(url, headers, method="GET", payload=None, timeout=15):
+    body = None if payload is None else json.dumps(payload).encode()
+    req = urllib.request.Request(url, data=body, method=method, headers=headers)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = resp.read().decode()
+        return json.loads(raw) if raw else None
+
+
 class handler(BaseHTTPRequestHandler):
-    def _json(self,status,payload):
-        body=json.dumps(payload).encode()
+    def _json(self, status, payload):
+        body = json.dumps(payload).encode()
         self.send_response(status)
-        self.send_header("Content-Type","application/json")
-        self.send_header("Content-Length",str(len(body)))
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
 
     def do_POST(self):
         try:
-            length=int(self.headers.get("content-length","0"))
-            data=json.loads(self.rfile.read(length) or b"{}")
-            base=os.getenv("WC_BASE_URL","").rstrip("/")
-            ck=os.getenv("WC_CONSUMER_KEY","")
-            cs=os.getenv("WC_CONSUMER_SECRET","")
-            product={
-                "name":data.get("title") or data.get("model") or "Appliance",
-                "type":"simple",
-                "status":"draft",
-                "sku":data.get("model") or "",
-                "description":html_description(data.get("description") or "",data.get("features") or [],data.get("specs") or {}),
-                "regular_price":str(data.get("regular_price") or ""),
-                "manage_stock":True,
-                "stock_quantity":int(data.get("quantity") or 1)
-            }
-            if data.get("sale_price") not in (None,""):
-                product["sale_price"]=str(data.get("sale_price"))
+            length = int(self.headers.get("content-length", "0"))
+            data = json.loads(self.rfile.read(length) or b"{}")
+            base = os.getenv("WC_BASE_URL", "").rstrip("/")
+            ck = os.getenv("WC_CONSUMER_KEY", "")
+            cs = os.getenv("WC_CONSUMER_SECRET", "")
 
-            researched_images=[]
+            model = str(data.get("model") or "").strip()
+            requested_status = str(data.get("status") or "draft").lower()
+            status = requested_status if requested_status in ("draft", "publish", "private") else "draft"
+            regular_price = data.get("regular_price")
+            sale_price = data.get("sale_price")
+
+            product = {
+                "name": data.get("title") or model or "Appliance",
+                "type": "simple",
+                "status": status,
+                "sku": model,
+                "description": html_description(
+                    data.get("description") or "",
+                    data.get("features") or [],
+                    data.get("specs") or {},
+                ),
+                "regular_price": "" if regular_price in (None, "") else str(regular_price),
+                "manage_stock": True,
+                "stock_quantity": int(data.get("quantity") or 1),
+                "stock_status": "instock",
+            }
+            if sale_price not in (None, ""):
+                product["sale_price"] = str(sale_price)
+            else:
+                product["sale_price"] = ""
+
+            researched_images = []
             for src in [data.get("image_url"), *(data.get("images") or [])]:
-                if src and src not in researched_images and str(src).startswith(("http://","https://")):
+                src = str(src or "").strip()
+                if src.startswith(("http://", "https://")) and src not in researched_images:
                     researched_images.append(src)
             if researched_images:
-                product["images"]=[{"src":src} for src in researched_images[:8]]
+                product["images"] = [{"src": src} for src in researched_images[:8]]
 
-            if not(base and ck and cs):
-                return self._json(200,{"live":False,"demo":True,"status":"draft","payload":product,"message":"WooCommerce credentials are not configured; this is a safe draft simulation."})
+            if not (base and ck and cs):
+                return self._json(
+                    200,
+                    {
+                        "live": False,
+                        "demo": True,
+                        "status": status,
+                        "action": "upsert",
+                        "payload": product,
+                        "message": "WooCommerce credentials are not configured; this is a safe sync simulation.",
+                    },
+                )
 
-            url=base+"/wp-json/wc/v3/products"
-            body=json.dumps(product).encode()
-            token=base64.b64encode(f"{ck}:{cs}".encode()).decode()
-            req=urllib.request.Request(url,data=body,method="POST",headers={"Content-Type":"application/json","Authorization":"Basic "+token,"User-Agent":"PremierIntake/1.0"})
-            with urllib.request.urlopen(req,timeout=12) as resp:
-                result=json.loads(resp.read().decode())
-            return self._json(200,{"live":True,"demo":False,"status":"draft","id":result.get("id"),"permalink":result.get("permalink"),"name":result.get("name")})
+            headers = auth_headers(ck, cs)
+            products_url = base + "/wp-json/wc/v3/products"
+            existing = []
+            if model:
+                lookup_url = products_url + "?" + urllib.parse.urlencode({"sku": model, "per_page": 20})
+                existing = request_json(lookup_url, headers, method="GET") or []
+                existing = [p for p in existing if str(p.get("sku") or "").strip().upper() == model.upper()]
+
+            if existing:
+                product_id = existing[0].get("id")
+                result = request_json(f"{products_url}/{product_id}", headers, method="PUT", payload=product)
+                action = "updated"
+            else:
+                result = request_json(products_url, headers, method="POST", payload=product)
+                action = "created"
+
+            return self._json(
+                200,
+                {
+                    "live": True,
+                    "demo": False,
+                    "status": result.get("status") if isinstance(result, dict) else status,
+                    "action": action,
+                    "id": result.get("id") if isinstance(result, dict) else None,
+                    "permalink": result.get("permalink") if isinstance(result, dict) else None,
+                    "name": result.get("name") if isinstance(result, dict) else product["name"],
+                    "sku": result.get("sku") if isinstance(result, dict) else model,
+                    "stock_quantity": result.get("stock_quantity") if isinstance(result, dict) else product["stock_quantity"],
+                },
+            )
         except Exception as e:
-            return self._json(500,{"live":False,"error":str(e)})
+            return self._json(500, {"live": False, "error": str(e)})
