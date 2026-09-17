@@ -1,0 +1,210 @@
+const STREAMLINED_WORKFLOW_VERSION=2;
+
+function streamlinedWorkflow(){
+  if(!state)return null;
+  const w=ensureWorkflowState();
+  if(typeof w.detailsReviewed!=='boolean')w.detailsReviewed=false;
+  if(typeof w.photosSkipped!=='boolean')w.photosSkipped=false;
+  if(!('syncedAt' in w))w.syncedAt=null;
+  if(!('syncResults' in w))w.syncResults=null;
+  return w;
+}
+
+function modelNeedsFix(g){
+  const status=state.enrichment?.[g.model]?.status;
+  return ['review','not_found','error'].includes(status);
+}
+function modelsNeedingFix(){return groups().filter(modelNeedsFix);}
+
+// The dashboard now treats research as automatic, but requires a quick product-details review.
+guidedCounts=function(){
+  if(!state?.units?.length)return null;
+  const gs=groups(),workflow=streamlinedWorkflow();
+  const researched=gs.filter(g=>['found','review','not_found','error'].includes(state.enrichment?.[g.model]?.status)).length;
+  const unresolved=gs.filter(modelNeedsFix).length;
+  const searching=gs.length-researched;
+  const matched=gs.length-unresolved-searching;
+  const priced=gs.filter(g=>{const value=state.units[g.indexes[0]]?.premier;return value!==null&&value!==undefined&&value!=='';}).length;
+  const photoReady=workflow.photosSkipped?state.units.length:state.units.filter(u=>photoCount(u,'front')>0||Boolean(researchImageForUnit(u))).length;
+  return {gs,workflow,researched,matched,unresolved,searching,priced,photoReady};
+};
+
+guidedNextStep=function(){
+  const c=guidedCounts();
+  if(!c)return {key:'upload',label:'Add Manifest',sub:'Start by uploading a shipment manifest.',go:'upload'};
+  if(c.searching>0)return {key:'researching',label:`Researching ${c.researched} of ${c.gs.length} models…`,sub:'Premier Intake is finding titles, specifications, and stock photos automatically.',disabled:true};
+  if(c.unresolved>0)return {key:'fixes',label:`Fix ${c.unresolved} product${c.unresolved===1?'':'s'}`,sub:'Only products that need attention are shown.',go:'fixes'};
+  if(!c.workflow.detailsReviewed)return {key:'catalog',label:'Review Product Details',sub:'Check the researched information once, then complete this step.',go:'catalog'};
+  if(!c.workflow.reviewed)return {key:'review',label:'Review Shipment',sub:'Confirm the shipment quantities, titles, MSRP, cost, and key specs.',go:'review'};
+  if(c.priced<c.gs.length)return {key:'prices',label:`Add Premier Prices · ${c.priced}/${c.gs.length}`,sub:'Enter all Premier prices from one list instead of clicking through appliances.',go:'prices'};
+  if(!c.workflow.photosSkipped&&c.photoReady<state.units.length)return {key:'photos',label:`Photos · ${c.photoReady}/${state.units.length}`,sub:'Use verified stock photos, upload real photos, or skip the photo step for this shipment.',go:'photos'};
+  if(!c.workflow.syncedAt)return {key:'sync',label:'Finish & Sync Website',sub:'Send the completed inventory to WooCommerce and update matching products by model number.',finish:true};
+  return {key:'done',label:'Shipment Complete',sub:'Inventory has been synced to WooCommerce.',done:true};
+};
+
+guidedStepRows=function(){
+  const c=guidedCounts();if(!c)return[];
+  const researchReady=c.searching===0&&c.unresolved===0;
+  return [
+    {key:'details',title:'Product details',desc:c.searching?`${c.researched}/${c.gs.length} researched`:c.unresolved?`${c.unresolved} need attention`:c.workflow.detailsReviewed?'Reviewed':'Ready to review',done:researchReady&&Boolean(c.workflow.detailsReviewed),go:c.unresolved?'fixes':'catalog',auto:true},
+    {key:'review',title:'Review shipment',desc:c.workflow.reviewed?'Approved':'Check the final shipment information',done:Boolean(c.workflow.reviewed),go:'review'},
+    {key:'prices',title:'Premier prices',desc:`${c.priced}/${c.gs.length} models priced`,done:c.priced===c.gs.length,go:'prices'},
+    {key:'photos',title:'Photos',desc:c.workflow.photosSkipped?'Skipped':`${c.photoReady}/${state.units.length} units have a listing image`,done:c.workflow.photosSkipped||c.photoReady===state.units.length,go:'photos'}
+  ];
+};
+
+function ensureFixesScreen(){
+  if(document.getElementById('fixes'))return;
+  const main=document.querySelector('main');if(!main)return;
+  const section=document.createElement('section');section.id='fixes';section.className='screen';
+  section.innerHTML=`<div class="head"><button class="back" data-go="home">‹</button><div><h2>Fix Product Matches</h2><p>Only products that need attention are shown here.</p></div></div><div id="fixesSummary" class="card sf-fix-summary"></div><div id="fixesList" class="catalog-list"></div><div class="sticky-actions"><button class="btn primary wide" id="completeFixes">Complete Fixes</button><div class="hint center" id="fixesHint"></div></div>`;
+  main.appendChild(section);
+  section.querySelector('[data-go="home"]').onclick=()=>show('home');
+}
+
+function acceptResearchedMatch(model){
+  const e=state.enrichment?.[model];if(!e)return;
+  e.status='found';e.confidence=e.confidence==='low'?'manual':e.confidence;e.manualAccepted=true;
+  const w=streamlinedWorkflow();w.detailsReviewed=false;save();renderFixes();toast('Match accepted');
+}
+function useManifestOnly(model){
+  const g=groups().find(x=>x.model===model);if(!g)return;
+  const existing=state.enrichment?.[model]||{};
+  state.enrichment[model]={...existing,status:'found',confidence:'manual',manualAccepted:true,title:fallbackTitle(g,manifestBrand(g)),description:g.description||`${g.item} ${g.model}`,brand:manifestBrand(g)||'',features:[],specs:{},images:[],image_url:'',source_url:''};
+  const w=streamlinedWorkflow();w.detailsReviewed=false;save();renderFixes();toast('Using manifest details');
+}
+
+function renderFixes(){
+  ensureFixesScreen();
+  const list=document.getElementById('fixesList'),summary=document.getElementById('fixesSummary'),button=document.getElementById('completeFixes'),hint=document.getElementById('fixesHint');
+  const needs=modelsNeedingFix();
+  summary.innerHTML=needs.length?`<div class="eyebrow">Needs attention</div><strong>${needs.length} product${needs.length===1?'':'s'} left</strong><p>Retry the lookup, accept a close researched match, or continue using the manifest information.</p>`:`<div class="eyebrow">All fixed</div><strong>✓ Every product is ready</strong><p>Continue to the full Product Details review.</p>`;
+  list.innerHTML='';
+  needs.forEach(g=>{
+    const e=state.enrichment?.[g.model]||{},data=listingData(g),card=document.createElement('div');card.className='catalog-card sf-fix-card';
+    const label=e.status==='review'?'Needs review':e.status==='error'?'Lookup error':'Not found';
+    card.innerHTML=`<div class="catalog-top"><div><div class="eyebrow">${escapeHtml(data.brand||g.item)}</div><div class="catalog-title">${escapeHtml(data.title)}</div><div class="catalog-model">Model # ${escapeHtml(g.model)} · ${g.qty} unit${g.qty===1?'':'s'}</div></div><span class="status-pill ${e.status==='review'?'work':'bad'}">${label}</span></div><p class="catalog-desc">${escapeHtml(data.description||g.description||'No description found.')}</p>${Object.keys(data.specs||{}).length?`<section class="pi-section"><h4>Found specs</h4>${specMarkup(data.specs,8)}</section>`:''}<div class="sf-fix-actions"><button class="btn secondary sf-retry" data-model="${escAttr(g.model)}">Research Again</button>${e.status==='review'?`<button class="btn primary sf-accept" data-model="${escAttr(g.model)}">Accept Match</button>`:`<button class="btn primary sf-manifest" data-model="${escAttr(g.model)}">Use Manifest Details</button>`}</div>${e.error?`<div class="source-line">Lookup note: ${escapeHtml(e.error)}</div>`:''}`;
+    list.appendChild(card);
+  });
+  list.querySelectorAll('.sf-retry').forEach(btn=>btn.onclick=async()=>{const g=groups().find(x=>x.model===btn.dataset.model);if(!g)return;btn.disabled=true;btn.textContent='Researching…';await enrichModel(g,true);renderFixes();});
+  list.querySelectorAll('.sf-accept').forEach(btn=>btn.onclick=()=>acceptResearchedMatch(btn.dataset.model));
+  list.querySelectorAll('.sf-manifest').forEach(btn=>btn.onclick=()=>useManifestOnly(btn.dataset.model));
+  button.disabled=needs.length>0;button.textContent=needs.length?`Fix ${needs.length} product${needs.length===1?'':'s'} first`:'Complete Fixes — Review Product Details';
+  hint.textContent=needs.length?'Only these products are blocking the next step.':'No other products need attention.';
+  button.onclick=()=>{if(modelsNeedingFix().length)return;show('catalog');};
+}
+
+function bindProductDetailsComplete(){
+  const button=document.getElementById('createWebsiteDrafts');if(!button)return;
+  const needs=modelsNeedingFix();
+  button.textContent=needs.length?`Fix ${needs.length} product${needs.length===1?'':'s'} first`:'Complete Product Details — Continue';
+  button.onclick=()=>{
+    if(modelsNeedingFix().length){show('fixes');return;}
+    const w=streamlinedWorkflow();w.detailsReviewed=true;save();toast('Product details complete');show('review');
+  };
+  const hint=button.parentElement?.querySelector('.hint');if(hint)hint.textContent='Website sync happens once, at the end of the guided shipment workflow.';
+}
+
+function savePriceInput(input){
+  const g=groups().find(x=>x.model===input.dataset.model);if(!g)return;
+  const raw=input.value.trim(),value=raw===''?null:Number(raw);
+  g.indexes.forEach(i=>state.units[i].premier=value);
+  save();input.closest('.sf-price-row')?.classList.toggle('done',value!==null&&!Number.isNaN(value));updatePriceListProgress();
+}
+function updatePriceListProgress(){
+  const gs=groups(),priced=gs.filter(g=>{const v=state.units[g.indexes[0]]?.premier;return v!==null&&v!==undefined&&v!=='';}).length;
+  const label=document.getElementById('sfPriceProgress');if(label)label.textContent=`${priced} of ${gs.length} priced`;
+  const btn=document.getElementById('sfPriceContinue');if(btn){btn.disabled=priced!==gs.length;btn.textContent=priced===gs.length?'Save Prices — Continue to Photos':`${gs.length-priced} prices left`;}
+}
+function renderPricingList(){
+  if(!state?.units?.length)return;
+  const screen=document.getElementById('prices'),oldCard=document.getElementById('priceCard'),oldDone=document.getElementById('priceDone');if(oldCard)oldCard.style.display='none';if(oldDone)oldDone.style.display='none';
+  const heading=screen.querySelector('.head h2');if(heading)heading.textContent='Premier Prices';
+  const copy=screen.querySelector('.head p');if(copy)copy.textContent='Enter every Premier price from one list. MSRP is already filled from the manifest.';
+  let wrap=document.getElementById('sfPriceList');if(!wrap){wrap=document.createElement('div');wrap.id='sfPriceList';screen.appendChild(wrap);}
+  const gs=groups();
+  wrap.innerHTML=`<div class="card sf-price-toolbar"><div><div class="eyebrow">Quick pricing</div><strong id="sfPriceProgress"></strong><p>Type a price, press Enter or Tab, and keep moving down the list.</p></div></div><div class="sf-price-list">${gs.map(g=>{const data=listingData(g),u=state.units[g.indexes[0]],done=u.premier!==null&&u.premier!==undefined&&u.premier!=='';return `<div class="sf-price-row ${done?'done':''}"><div class="sf-price-product"><div class="eyebrow">${escapeHtml(data.brand||g.item)}</div><strong>${escapeHtml(data.title)}</strong><span>Model ${escapeHtml(g.model)} · ${g.qty} unit${g.qty===1?'':'s'}</span><small>MSRP ${money(g.msrp)} · Cost ${money(g.cost)}</small></div><label><span>Premier price</span><div class="money"><i>$</i><input class="sf-price-input" data-model="${escAttr(g.model)}" inputmode="decimal" value="${u.premier??''}" placeholder="0.00"></div></label></div>`;}).join('')}</div><div class="sf-price-footer"><button class="btn secondary" id="sfPriceBack">Back to Dashboard</button><button class="btn primary" id="sfPriceContinue">Save Prices — Continue</button></div>`;
+  wrap.querySelector('#sfPriceBack').onclick=()=>show('home');
+  const inputs=[...wrap.querySelectorAll('.sf-price-input')];
+  inputs.forEach((input,index)=>{
+    input.oninput=()=>savePriceInput(input);
+    input.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();savePriceInput(input);(inputs[index+1]||document.getElementById('sfPriceContinue'))?.focus();}};
+  });
+  wrap.querySelector('#sfPriceContinue').onclick=()=>{inputs.forEach(savePriceInput);if(guidedCounts().priced!==gs.length){toast('Finish the remaining prices first');return;}show('photos');};
+  updatePriceListProgress();
+  const first=inputs.find(x=>!x.value);setTimeout(()=>first?.focus(),60);
+}
+
+function ensurePhotoSkip(){
+  const screen=document.getElementById('photos'),head=screen?.querySelector('.head');if(!screen||!head)return;
+  let card=document.getElementById('sfPhotoSkip');
+  if(!card){card=document.createElement('div');card.id='sfPhotoSkip';card.className='card sf-photo-skip';head.insertAdjacentElement('afterend',card);}
+  const w=streamlinedWorkflow();
+  card.innerHTML=w.photosSkipped?`<div><div class="eyebrow">Photos skipped</div><strong>✓ This shipment can continue without photo work</strong><p>You can still come back and add photos later.</p></div><button class="btn secondary" id="sfUndoSkip">Add Photos Instead</button>`:`<div><div class="eyebrow">Optional step</div><strong>Photos are not required to finish the shipment</strong><p>Verified stock photos can be used automatically. Model/serial tag photos are optional too.</p></div><button class="btn secondary" id="sfSkipPhotos">Skip All Photos</button>`;
+  card.querySelector('#sfSkipPhotos')?.addEventListener('click',()=>{w.photosSkipped=true;save();toast('Photo step skipped');show('home');});
+  card.querySelector('#sfUndoSkip')?.addEventListener('click',()=>{w.photosSkipped=false;save();ensurePhotoSkip();renderPhotoStatus();});
+  const tag=document.getElementById('tagPhoto')?.closest('.photo-task');if(tag){const sub=tag.querySelector('.photo-task-sub');if(sub)sub.textContent='Optional. Add it when you want the physical serial/model tag saved with the unit.';}
+}
+
+const sfBaseRenderPhotoStatus=renderPhotoStatus;
+renderPhotoStatus=function(){
+  sfBaseRenderPhotoStatus();
+  const u=state.units?.[unitIndex],tag=document.getElementById('tagStatus');if(tag&&u&&!photoCount(u,'tag')){tag.textContent='Optional';tag.className='photo-status';}
+};
+
+function nextPhotoUnit(){
+  const w=streamlinedWorkflow();if(w.photosSkipped){show('home');return;}
+  const u=state.units[unitIndex],g=groups().find(x=>x.model===u.model),data=g?listingData(g):null,hasMain=photoCount(u,'front')>0||Boolean(data?.image_url);
+  if(!hasMain){toast('Choose a verified stock photo, upload a main photo, or use Skip All Photos');return;}
+  if(unitIndex<state.units.length-1){unitIndex++;renderUnit();toast('Saved. Next appliance.');}else{toast('Photo step complete');show('home');}
+}
+
+async function syncOneProduct(g){
+  const data=listingData(g),first=state.units[g.indexes[0]];
+  const response=await fetch('/api/woo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:g.model,title:data.title,description:data.description,features:data.features,specs:data.specs,quantity:g.qty,regular_price:data.retail,sale_price:data.premier,image_url:data.image_url,images:data.images,status:'publish'})});
+  const result=await response.json();if(!response.ok||result.error)throw new Error(result.error||`WooCommerce error ${response.status}`);return result;
+}
+async function syncShipmentToWoo(){
+  const w=streamlinedWorkflow(),gs=groups();
+  if(!confirm(`Finish this shipment and sync ${gs.length} products to WooCommerce?`))return;
+  const btn=document.getElementById('gdContinue');if(btn){btn.disabled=true;btn.textContent='Syncing Website…';}
+  const results=[],errors=[];let cursor=0;
+  async function worker(){while(cursor<gs.length){const g=gs[cursor++];try{const result=await syncOneProduct(g);results.push({model:g.model,...result});state.websiteDrafts[g.model]=result;}catch(error){errors.push({model:g.model,error:error.message});}save();}}
+  await Promise.all(Array.from({length:Math.min(4,gs.length)},()=>worker()));
+  w.syncResults={results,errors,at:new Date().toISOString()};
+  if(errors.length){save();toast(`${errors.length} product${errors.length===1?'':'s'} failed to sync`);renderGuidedDashboard();return;}
+  w.syncedAt=new Date().toISOString();w.completedAt=w.syncedAt;state.status='Published to Website';save();toast('Shipment synced to WooCommerce');renderGuidedDashboard();
+}
+
+const sfBaseRenderDashboard=renderGuidedDashboard;
+renderGuidedDashboard=function(){
+  sfBaseRenderDashboard();
+  const next=guidedNextStep(),w=streamlinedWorkflow();
+  if(next.key==='sync'){
+    const btn=document.getElementById('gdContinue');if(btn){btn.textContent='Finish & Sync Website';btn.onclick=syncShipmentToWoo;}
+  }
+  if(next.key==='done'){
+    const draft=document.getElementById('gdCreateDrafts');if(draft)draft.remove();
+    const hero=document.querySelector('#guidedDashboard .gd-hero-copy');if(hero)hero.innerHTML=`<div class="eyebrow">Shipment complete</div><strong>✓ Inventory synced to WooCommerce</strong><p>${w.syncedAt?`Completed ${new Date(w.syncedAt).toLocaleString()}.`:''} Matching SKUs were updated and new models were created.</p>`;
+  }
+};
+
+const sfBaseShow=show;
+show=function(id){
+  ensureFixesScreen();sfBaseShow(id);
+  if(id==='fixes')renderFixes();
+  if(id==='catalog')setTimeout(bindProductDetailsComplete,0);
+  if(id==='prices')setTimeout(renderPricingList,0);
+  if(id==='photos'){setTimeout(()=>{ensurePhotoSkip();const next=document.getElementById('nextUnit');if(next)next.onclick=nextPhotoUnit;renderPhotoStatus();},0);}
+};
+
+// Any forced re-research should send Product Details back through review.
+const sfBaseEnrichModel=enrichModel;
+enrichModel=async function(g,force=false){const result=await sfBaseEnrichModel(g,force);if(force&&state){streamlinedWorkflow().detailsReviewed=false;save();}return result;};
+
+const sfCss=document.createElement('style');sfCss.textContent=`
+.sf-fix-summary{margin-bottom:12px}.sf-fix-summary strong{display:block;font-size:20px;margin-top:3px}.sf-fix-summary p{margin:5px 0 0;color:var(--muted);font-size:12px}.sf-fix-actions{display:flex;gap:8px;margin-top:12px}.sf-fix-actions .btn{flex:1}.sf-price-toolbar{margin-bottom:10px}.sf-price-toolbar strong{display:block;font-size:20px;margin-top:3px}.sf-price-toolbar p{margin:4px 0 0;color:var(--muted);font-size:12px}.sf-price-list{display:grid;gap:8px}.sf-price-row{display:grid;grid-template-columns:1fr minmax(190px,260px);gap:18px;align-items:center;background:#fff;border:1px solid var(--line);border-radius:15px;padding:13px 14px}.sf-price-row.done{border-color:#b8ddc6;background:#fcfffd}.sf-price-product strong{display:block;font-size:14px;line-height:1.3}.sf-price-product span,.sf-price-product small{display:block;color:var(--muted);font-size:10px;margin-top:3px}.sf-price-row label>span{display:block;font-size:10px;font-weight:900;color:#53606d;margin-bottom:5px}.sf-price-row .money input{height:48px;font-size:18px}.sf-price-footer{position:sticky;bottom:0;display:flex;gap:9px;margin-top:14px;padding:12px 0 4px;background:rgba(244,246,248,.96);backdrop-filter:blur(8px)}.sf-price-footer .btn{flex:1}.sf-photo-skip{display:flex;align-items:center;justify-content:space-between;gap:15px;margin-bottom:13px}.sf-photo-skip strong{display:block;font-size:16px;margin-top:3px}.sf-photo-skip p{margin:4px 0 0;color:var(--muted);font-size:11px}.sf-photo-skip .btn{min-width:180px}@media(max-width:760px){.sf-price-row{grid-template-columns:1fr;gap:10px}.sf-price-footer,.sf-fix-actions,.sf-photo-skip{flex-direction:column;align-items:stretch}.sf-photo-skip .btn{min-width:0}}
+`;document.head.appendChild(sfCss);
+
+ensureFixesScreen();
+if(state?.units?.length){streamlinedWorkflow();renderGuidedDashboard();}
