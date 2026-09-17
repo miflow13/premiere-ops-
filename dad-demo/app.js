@@ -1,8 +1,13 @@
-const STORE_KEY='premier-dad-demo-v2';
+const STORE_KEY='premier-dad-demo-v3';
+const PLACEHOLDER_BLUE='#2F6FA6';
+
 let state=loadState();
-let screen=state?.units?.length?'home':'upload';
-let priceIndex=0,unitIndex=0;
+let screen='landing';
+let priceIndex=0;
+let unitIndex=0;
 let selectedManifest=null;
+const sessionPhotos=new Map();
+let bgRemovalModulePromise=null;
 
 function loadState(){
   try{
@@ -54,11 +59,13 @@ function groups(){
   return [...map.values()];
 }
 function toast(msg){
-  const t=document.getElementById('toast');t.textContent=msg;t.classList.add('show');
-  setTimeout(()=>t.classList.remove('show'),1800);
+  const t=document.getElementById('toast');
+  t.textContent=msg;
+  t.classList.add('show');
+  setTimeout(()=>t.classList.remove('show'),1900);
 }
 function show(id){
-  if(id!=='upload'&&!state?.units?.length)id='upload';
+  if(['home','review','prices','photos','mason'].includes(id)&&!state?.units?.length)id='upload';
   screen=id;
   document.querySelectorAll('.screen').forEach(x=>x.classList.toggle('active',x.id===id));
   window.scrollTo({top:0,behavior:'smooth'});
@@ -66,12 +73,26 @@ function show(id){
   if(id==='prices'){priceIndex=0;renderPrice();}
   if(id==='photos'){unitIndex=Math.min(unitIndex,Math.max(0,state.units.length-1));renderUnit();}
   if(id==='mason')renderMason();
+  if(id==='landing')updateLanding();
 }
 document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>show(b.dataset.go));
+
+function updateLanding(){
+  const card=document.getElementById('continueCard');
+  if(!state?.units?.length){
+    card.style.display='none';
+    return;
+  }
+  card.style.display='block';
+  document.getElementById('continueShipmentName').textContent=state.shipmentName;
+  document.getElementById('continueMeta').textContent=`${state.units.length} appliances · ${groups().length} models · ${money(totalMsrp())} MSRP`;
+}
+document.getElementById('continueShipment').onclick=()=>show('home');
 
 function updateStats(){
   const reset=document.getElementById('resetDemo');
   reset.style.display=state?.units?.length?'inline-flex':'none';
+  updateLanding();
   if(!state?.units?.length)return;
   const gs=groups();
   const pricedUnits=state.units.filter(u=>u.premier!=null).length;
@@ -145,6 +166,7 @@ async function readManifest(file){
 
 const manifestFile=document.getElementById('manifestFile');
 const processManifest=document.getElementById('processManifest');
+
 manifestFile.onchange=()=>{
   selectedManifest=manifestFile.files[0]||null;
   document.getElementById('fileName').textContent=selectedManifest?`Selected: ${selectedManifest.name}`:'';
@@ -158,6 +180,7 @@ processManifest.onclick=async()=>{
   const message=document.getElementById('importMessage');
   try{
     const parsed=await readManifest(selectedManifest);
+    clearSessionPhotos();
     state=parsed;
     localStorage.setItem(STORE_KEY,JSON.stringify(state));
     priceIndex=0;unitIndex=0;
@@ -181,9 +204,11 @@ function renderReview(){
   document.getElementById('uniqueTotal').textContent=gs.length;
   document.getElementById('errorTotal').textContent=state.issues.length;
   document.getElementById('reviewMsrp').textContent=money(totalMsrp());
-  const list=document.getElementById('itemList');list.innerHTML='';
+  const list=document.getElementById('itemList');
+  list.innerHTML='';
   gs.forEach(g=>{
-    const el=document.createElement('div');el.className='item';
+    const el=document.createElement('div');
+    el.className='item';
     el.innerHTML=`<div><div class="model">${g.model}</div><div class="desc">${g.item}<br>${g.description}</div><div class="money-meta"><span>MSRP ${money(g.msrp)}</span><span class="private">Internal cost ${money(g.cost)}</span></div><div style="margin-top:9px"><span class="tag">${g.qty} unit${g.qty>1?'s':''}</span></div></div><div class="badge">Rows ${g.sourceRows.join(', ')}</div>`;
     list.appendChild(el);
   });
@@ -215,6 +240,22 @@ document.getElementById('nextPrice').onclick=()=>{
 };
 document.getElementById('prevPrice').onclick=()=>{if(priceIndex>0){priceIndex--;renderPrice();}};
 
+function photoKey(unitId,kind){return `${unitId}:${kind}`;}
+function revokePhotoRecord(record){
+  if(!record)return;
+  ['originalUrl','processedUrl'].forEach(k=>{if(record[k])URL.revokeObjectURL(record[k]);});
+}
+function clearSessionPhotos(){
+  for(const record of sessionPhotos.values())revokePhotoRecord(record);
+  sessionPhotos.clear();
+}
+function getPhotoRecord(unitId,kind){return sessionPhotos.get(photoKey(unitId,kind));}
+function setPhotoRecord(unitId,kind,record){
+  const key=photoKey(unitId,kind);
+  revokePhotoRecord(sessionPhotos.get(key));
+  sessionPhotos.set(key,record);
+}
+
 function renderUnit(){
   if(!state?.units?.length)return;
   const u=state.units[unitIndex],same=state.units.filter(x=>x.model===u.model),idx=same.findIndex(x=>x.unitId===u.unitId)+1;
@@ -224,6 +265,7 @@ function renderUnit(){
   document.getElementById('unitDesc').textContent=`${u.item} · ${u.description}`;
   document.getElementById('prevUnit').disabled=unitIndex===0;
   renderPhotoStatus();
+  renderAllPhotoPreviews();
 }
 function renderPhotoStatus(){
   const u=state.units[unitIndex];
@@ -233,52 +275,214 @@ function renderPhotoStatus(){
     e.className='photo-status'+(yes?' done':'');
   });
 }
-function photoHandler(kind,inputId,previewId){
+function renderAllPhotoPreviews(){
+  const u=state.units[unitIndex];
+  renderPhotoPreview('front','frontPreview',u);
+  renderPhotoPreview('tag','tagPreview',u);
+  renderPhotoPreview('damage','damagePreview',u);
+}
+function renderPhotoPreview(kind,previewId,u){
+  const preview=document.getElementById(previewId);
+  const record=getPhotoRecord(u.unitId,kind);
+  if(record){
+    if(kind==='front'){
+      preview.innerHTML=`<div class="photo-compare">
+        <div><span>Original</span><img src="${record.originalUrl}" alt="Original appliance photo"></div>
+        <div><span>Listing preview</span><img src="${record.processedUrl}" alt="Appliance on blue background"></div>
+      </div>
+      <div class="photo-note">Background removed on this device · temporary blue ${PLACEHOLDER_BLUE}</div>
+      <button class="btn remove-photo" data-kind="front">Remove Photo</button>`;
+    }else{
+      preview.innerHTML=`<img src="${record.originalUrl}" alt="Selected ${kind} photo">
+      <button class="btn remove-photo" data-kind="${kind}">Remove Photo</button>`;
+    }
+  }else if(u.photos[kind]){
+    preview.innerHTML=`<div class="photo-note">This photo was marked added before the page reloaded. The test does not permanently store image files yet.</div>
+    <button class="btn remove-photo" data-kind="${kind}">Remove Photo</button>`;
+  }else{
+    preview.innerHTML='';
+  }
+}
+
+async function loadBackgroundRemoval(){
+  if(!bgRemovalModulePromise){
+    bgRemovalModulePromise=import('https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.7.0/+esm');
+  }
+  return bgRemovalModulePromise;
+}
+async function blobToDrawable(blob){
+  if('createImageBitmap' in window)return await createImageBitmap(blob);
+  const url=URL.createObjectURL(blob);
+  try{
+    const img=await new Promise((resolve,reject)=>{
+      const el=new Image();
+      el.onload=()=>resolve(el);
+      el.onerror=reject;
+      el.src=url;
+    });
+    return img;
+  }finally{
+    URL.revokeObjectURL(url);
+  }
+}
+async function addBlueBackground(foregroundBlob){
+  const drawable=await blobToDrawable(foregroundBlob);
+  const canvas=document.createElement('canvas');
+  canvas.width=drawable.width||drawable.naturalWidth;
+  canvas.height=drawable.height||drawable.naturalHeight;
+  const ctx=canvas.getContext('2d');
+  ctx.fillStyle=PLACEHOLDER_BLUE;
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.drawImage(drawable,0,0,canvas.width,canvas.height);
+  if(drawable.close)drawable.close();
+  return await new Promise((resolve,reject)=>{
+    canvas.toBlob(blob=>blob?resolve(blob):reject(new Error('Could not create blue-background image.')),'image/jpeg',0.94);
+  });
+}
+
+async function processFrontPhoto(file){
+  const u=state.units[unitIndex];
+  const preview=document.getElementById('frontPreview');
+  const status=document.getElementById('frontStatus');
+  const targetUnitId=u.unitId;
+  const originalUrl=URL.createObjectURL(file);
+
+  u.photos.front=false;
+  save();
+  status.textContent='Processing…';
+  status.className='photo-status work';
+  preview.innerHTML=`<div class="processing-card"><div class="spinner"></div><strong>Removing background…</strong><span>The first photo can take longer while the AI model downloads.</span><img src="${originalUrl}" alt="Original appliance photo"></div>`;
+
+  try{
+    const mod=await loadBackgroundRemoval();
+    const removeBackground=mod.default||mod.removeBackground;
+    if(typeof removeBackground!=='function')throw new Error('Background-removal module did not load.');
+
+    const foregroundBlob=await removeBackground(file,{
+      model:'isnet_fp16',
+      output:{format:'image/png',quality:0.9,type:'foreground'},
+      progress:(key,current,total)=>{
+        if(state?.units?.[unitIndex]?.unitId!==targetUnitId)return;
+        const pct=total?Math.round((current/total)*100):null;
+        status.textContent=pct?`Processing ${pct}%`:'Processing…';
+      }
+    });
+    const blueBlob=await addBlueBackground(foregroundBlob);
+    const processedUrl=URL.createObjectURL(blueBlob);
+
+    setPhotoRecord(targetUnitId,'front',{originalUrl,processedUrl});
+    const current=state.units.find(x=>x.unitId===targetUnitId);
+    if(current)current.photos.front=true;
+    save();
+    if(state.units[unitIndex].unitId===targetUnitId){
+      renderPhotoStatus();
+      renderPhotoPreview('front','frontPreview',state.units[unitIndex]);
+    }
+    toast('Main photo ready on blue background');
+  }catch(err){
+    console.error(err);
+    URL.revokeObjectURL(originalUrl);
+    const current=state.units.find(x=>x.unitId===targetUnitId);
+    if(current)current.photos.front=false;
+    save();
+    if(state.units[unitIndex].unitId===targetUnitId){
+      status.textContent='Try again';
+      status.className='photo-status error';
+      preview.innerHTML=`<div class="photo-error"><strong>Background removal did not finish.</strong><span>${err?.message||'Please try another photo or retry while online.'}</span></div>`;
+    }
+  }
+}
+
+function basicPhotoHandler(kind,inputId,previewId){
   document.getElementById(inputId).onchange=e=>{
-    const f=e.target.files[0];if(!f)return;
-    const url=URL.createObjectURL(f);
-    document.getElementById(previewId).innerHTML=`<img src="${url}" alt="Selected photo">`;
-    state.units[unitIndex].photos[kind]=true;save();renderPhotoStatus();
+    const file=e.target.files[0];
+    if(!file)return;
+    const u=state.units[unitIndex];
+    const url=URL.createObjectURL(file);
+    setPhotoRecord(u.unitId,kind,{originalUrl:url});
+    u.photos[kind]=true;
+    save();
+    renderPhotoStatus();
+    renderPhotoPreview(kind,previewId,u);
   };
 }
-photoHandler('front','frontPhoto','frontPreview');
-photoHandler('tag','tagPhoto','tagPreview');
-photoHandler('damage','damagePhoto','damagePreview');
-document.getElementById('prevUnit').onclick=()=>{if(unitIndex>0){unitIndex--;clearPreviews();renderUnit();}};
-function clearPreviews(){['frontPreview','tagPreview','damagePreview'].forEach(id=>document.getElementById(id).innerHTML='');}
+document.getElementById('frontPhoto').onchange=e=>{
+  const file=e.target.files[0];
+  if(file)processFrontPhoto(file);
+};
+basicPhotoHandler('tag','tagPhoto','tagPreview');
+basicPhotoHandler('damage','damagePhoto','damagePreview');
+
+document.getElementById('photos').addEventListener('click',e=>{
+  const button=e.target.closest('.remove-photo');
+  if(!button||!state?.units?.length)return;
+  const kind=button.dataset.kind;
+  const u=state.units[unitIndex];
+  const key=photoKey(u.unitId,kind);
+  revokePhotoRecord(sessionPhotos.get(key));
+  sessionPhotos.delete(key);
+  u.photos[kind]=false;
+  const input=document.getElementById(`${kind}Photo`);
+  if(input)input.value='';
+  save();
+  renderPhotoStatus();
+  renderPhotoPreview(kind,`${kind}Preview`,u);
+  toast('Photo removed');
+});
+
+document.getElementById('prevUnit').onclick=()=>{
+  if(unitIndex>0){unitIndex--;renderUnit();}
+};
 document.getElementById('nextUnit').onclick=()=>{
   const u=state.units[unitIndex];
-  if(!u.photos.front||!u.photos.tag){toast('Add the front photo and model / serial tag first');return;}
-  if(unitIndex<state.units.length-1){unitIndex++;clearPreviews();renderUnit();toast('Saved. Next appliance.');}
-  else toast('All appliances complete');
+  if(!u.photos.front||!u.photos.tag){
+    toast('Add the main photo and model / serial tag first');
+    return;
+  }
+  if(unitIndex<state.units.length-1){
+    unitIndex++;
+    renderUnit();
+    toast('Saved. Next appliance.');
+  }else toast('All appliances complete');
 };
 
 function renderMason(){
-  const wrap=document.getElementById('masonList');wrap.innerHTML='';
+  const wrap=document.getElementById('masonList');
+  wrap.innerHTML='';
   groups().forEach(g=>{
     const us=g.indexes.map(i=>state.units[i]);
     const priced=us[0].premier!=null;
     const photoCount=us.filter(u=>u.photos.front&&u.photos.tag).length;
     const drafted=state.drafts[g.model];
-    const el=document.createElement('div');el.className='reviewcard';
+    const el=document.createElement('div');
+    el.className='reviewcard';
     el.innerHTML=`<div class="model">${g.model}</div><div class="desc">${g.item} · ${g.qty} unit${g.qty>1?'s':''}</div><div class="checks"><div class="check good">✓ Manifest data</div><div class="check ${priced?'good':'warn'}">${priced?'✓ Premier price saved':'⚠ Premier price needed'}</div><div class="check ${photoCount===g.qty?'good':'warn'}">${photoCount} of ${g.qty} units have required photos</div></div><button class="btn secondary wide draft" data-model="${g.model}" style="margin-top:12px" ${!priced?'disabled':''}>${drafted?'Draft created ✓':'Create WooCommerce Draft'}</button>`;
     wrap.appendChild(el);
   });
   wrap.querySelectorAll('.draft').forEach(b=>b.onclick=()=>{
-    state.drafts[b.dataset.model]=true;save();b.textContent='Draft created ✓';
+    state.drafts[b.dataset.model]=true;
+    save();
+    b.textContent='Draft created ✓';
     toast('Demo only — nothing was sent to WooCommerce');
   });
 }
 
 document.getElementById('resetDemo').onclick=()=>{
   if(confirm('Clear this test shipment and upload a different manifest?')){
-    state=null;selectedManifest=null;localStorage.removeItem(STORE_KEY);
-    manifestFile.value='';document.getElementById('fileName').textContent='';
-    processManifest.style.display='none';priceIndex=0;unitIndex=0;
+    clearSessionPhotos();
+    state=null;
+    selectedManifest=null;
+    localStorage.removeItem(STORE_KEY);
+    manifestFile.value='';
+    document.getElementById('fileName').textContent='';
+    processManifest.style.display='none';
+    priceIndex=0;
+    unitIndex=0;
     document.getElementById('resetDemo').style.display='none';
-    toast('Ready for a new manifest');show('upload');
+    toast('Ready for a new manifest');
+    show('landing');
   }
 };
 
 updateStats();
-show(screen);
+show('landing');
