@@ -16,15 +16,31 @@
 </header>
 <main>
 
-<section class="screen active" id="upload">
+<section class="screen active" id="landing">
   <div class="eyebrow">Premier Appliance Solutions</div>
-  <h1>Start a shipment</h1>
-  <p class="sub">Upload the same manifest you already receive. This test stays in this browser and does not touch WooCommerce.</p>
+  <h1>Premier Intake</h1>
+  <p class="sub">Turn a shipment manifest into organized inventory without retyping it by hand.</p>
+  <div class="landing-card">
+    <div class="landing-icon">📦</div>
+    <h2>Start a shipment</h2>
+    <p>Upload the manifest you already receive. Premier Intake will organize the appliances, total the MSRP, and walk you through pricing and photos.</p>
+    <button class="btn primary wide" data-go="upload">📄 Add Manifest</button>
+  </div>
+  <div class="card" id="continueCard" style="display:none;margin-top:14px">
+    <div class="eyebrow">Shipment in progress</div>
+    <strong id="continueShipmentName" style="display:block;font-size:18px;margin:4px 0 5px"></strong>
+    <span id="continueMeta" style="display:block;color:var(--muted);font-size:12px;margin-bottom:12px"></span>
+    <button class="btn secondary wide" id="continueShipment">Continue Shipment</button>
+  </div>
+</section>
+
+<section class="screen" id="upload">
+  <div class="head"><button class="back" data-go="landing">‹</button><div><h2>Add Manifest</h2><p>Upload the same file you already receive. No retyping.</p></div></div>
   <div class="card">
     <div style="text-align:center;padding:12px 4px">
       <div style="font-size:42px">📄</div>
       <strong style="display:block;font-size:19px;margin-top:8px">Choose shipment manifest</strong>
-      <p class="sub" style="margin:7px 0 16px">Excel (.xlsx) or CSV</p>
+      <p class="sub" style="margin:7px 0 16px">Excel (.xlsx, .xls) or CSV</p>
       <label class="btn primary" for="manifestFile" style="display:inline-flex;align-items:center;justify-content:center">Choose File</label>
       <input id="manifestFile" type="file" accept=".xlsx,.xls,.csv" style="display:none">
       <div id="fileName" class="hint" style="margin-top:12px"></div>
@@ -47,7 +63,7 @@
 <div class="shipment-value"><div><small>Total manifest MSRP</small><strong id="homeMsrp">$0</strong></div><span>Combined MSRP of every physical appliance<br>on this shipment.</span></div>
 <div class="tasks" style="margin-top:14px">
 <button class="task" data-go="review"><div class="ico">📦</div><div><strong>Review Shipment</strong><span>See what came in and check the manifest total.</span></div><div class="arrow">›</div></button>
-<button class="task" data-go="photos"><div class="ico">📸</div><div><strong>Add Photos</strong><span>Walk through physical appliances one at a time.</span></div><div class="arrow">›</div></button>
+<button class="task" data-go="photos"><div class="ico">📸</div><div><strong>Add Photos</strong><span>Remove the front-photo background and prepare the listing image.</span></div><div class="arrow">›</div></button>
 <button class="task" data-go="prices"><div class="ico">💲</div><div><strong>Add Prices</strong><span>Retail is prefilled from MSRP. You only decide Premier price.</span></div><div class="arrow">›</div></button>
 <button class="task" data-go="mason"><div class="ico">✅</div><div><strong>Ready for Mason</strong><span>See what would be handed off for review.</span></div><div class="arrow">›</div></button>
 </div>
@@ -79,11 +95,30 @@
 </section>
 
 <section class="screen" id="photos">
-  <div class="head"><button class="back" data-go="home">‹</button><div><h2>Add Photos</h2><p>Try this like you are standing in front of the appliance.</p></div></div>
+  <div class="head"><button class="back" data-go="home">‹</button><div><h2>Add Photos</h2><p>Photos stay on this device in the test. The main photo is automatically cut out and placed on a temporary Premier-blue background.</p></div></div>
   <div class="unit-card"><div class="unit-top"><div><div class="unit-kicker">Physical inventory unit</div><div class="unit-model" id="unitModel"></div><div class="unit-id" id="unitId"></div></div><div class="unit-count" id="unitCount"></div></div><div class="unit-desc" id="unitDesc"></div></div>
-  <div class="photo-task"><div class="photo-task-head"><div><div class="photo-task-title">1. Front photo</div><div class="photo-task-sub">Required for listing.</div></div><span class="photo-status" id="frontStatus">Not added</span></div><label class="btn secondary wide" for="frontPhoto" style="display:flex;justify-content:center;align-items:center;margin-top:10px">📸 Take / Choose Front Photo</label><input type="file" id="frontPhoto" accept="image/*" capture="environment"><div class="preview" id="frontPreview"></div></div>
-  <div class="photo-task"><div class="photo-task-head"><div><div class="photo-task-title">2. Model / serial tag</div><div class="photo-task-sub">Required. This stays untouched.</div></div><span class="photo-status" id="tagStatus">Not added</span></div><label class="btn secondary wide" for="tagPhoto" style="display:flex;justify-content:center;align-items:center;margin-top:10px">🏷 Take / Choose Tag Photo</label><input type="file" id="tagPhoto" accept="image/*" capture="environment"><div class="preview" id="tagPreview"></div></div>
-  <div class="photo-task"><div class="photo-task-head"><div><div class="photo-task-title">3. Damage photo</div><div class="photo-task-sub">Optional for scratch-and-dent / used.</div></div><span class="photo-status" id="damageStatus">Optional</span></div><label class="btn secondary wide" for="damagePhoto" style="display:flex;justify-content:center;align-items:center;margin-top:10px">📸 Add Damage Photo</label><input type="file" id="damagePhoto" accept="image/*" capture="environment"><div class="preview" id="damagePreview"></div></div>
+
+  <div class="photo-task">
+    <div class="photo-task-head"><div><div class="photo-task-title">1. Main appliance photo</div><div class="photo-task-sub">Required. Background is removed automatically and replaced with placeholder blue <code>#2F6FA6</code>.</div></div><span class="photo-status" id="frontStatus">Not added</span></div>
+    <label class="btn secondary wide" for="frontPhoto" style="display:flex;justify-content:center;align-items:center;margin-top:10px">📸 Take / Choose Main Photo</label>
+    <input type="file" id="frontPhoto" accept="image/jpeg,image/png,image/webp" capture="environment">
+    <div class="preview" id="frontPreview"></div>
+  </div>
+
+  <div class="photo-task">
+    <div class="photo-task-head"><div><div class="photo-task-title">2. Model / serial tag</div><div class="photo-task-sub">Required. This stays untouched.</div></div><span class="photo-status" id="tagStatus">Not added</span></div>
+    <label class="btn secondary wide" for="tagPhoto" style="display:flex;justify-content:center;align-items:center;margin-top:10px">🏷 Take / Choose Tag Photo</label>
+    <input type="file" id="tagPhoto" accept="image/*" capture="environment">
+    <div class="preview" id="tagPreview"></div>
+  </div>
+
+  <div class="photo-task">
+    <div class="photo-task-head"><div><div class="photo-task-title">3. Damage photo</div><div class="photo-task-sub">Optional for scratch-and-dent / used.</div></div><span class="photo-status" id="damageStatus">Optional</span></div>
+    <label class="btn secondary wide" for="damagePhoto" style="display:flex;justify-content:center;align-items:center;margin-top:10px">📸 Add Damage Photo</label>
+    <input type="file" id="damagePhoto" accept="image/*" capture="environment">
+    <div class="preview" id="damagePreview"></div>
+  </div>
+
   <div class="unit-nav"><button class="btn secondary" id="prevUnit">Previous Unit</button><button class="btn primary" id="nextUnit">Save & Next Unit</button></div>
 </section>
 
