@@ -213,7 +213,30 @@ function renderPrice(){
       : '1 unit of this model. ')
     + `Manifest MSRP: ${money(x.msrp)} · Internal cost: ${money(x.cost)}`;
 
-  document.getElementById('retail').value=x.retail??'';
+  const retailInput=document.getElementById('retail');
+  const retailLabel=retailInput.closest('.field')?.querySelector('label');
+  if(retailLabel)retailLabel.textContent='Retail / MSRP';
+
+  let retailHint=document.getElementById('retailSourceHint');
+  if(!retailHint){
+    retailHint=document.createElement('div');
+    retailHint.id='retailSourceHint';
+    retailHint.style.cssText='margin-top:6px;font-size:11px;color:var(--muted);font-weight:700';
+    retailInput.closest('.money')?.insertAdjacentElement('afterend',retailHint);
+  }
+
+  if(x.retail!==null&&x.retail!==undefined){
+    retailInput.value=x.retail;
+    retailHint.textContent='Saved retail price';
+  }else if(x.msrp!==null&&x.msrp!==undefined){
+    retailInput.value=x.msrp;
+    retailHint.textContent='✓ Filled from manifest MSRP — edit if needed';
+  }else{
+    retailInput.value='';
+    retailHint.textContent='No MSRP on manifest — enter retail price';
+  }
+
+  // Premier price is intentionally never inferred from cost or MSRP.
   document.getElementById('premier').value=x.premier??'';
   document.getElementById('prevPrice').disabled=priceIndex===0;
   document.getElementById('nextPrice').textContent=priceIndex===inventory.length-1?'Save & Finish':'Save & Next';
