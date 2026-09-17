@@ -1,0 +1,103 @@
+const PRODUCT_DETAILS_WORKFLOW_VERSION=8;
+
+function allPremierPricesEntered(){
+  if(!state?.units?.length)return false;
+  return groups().every(g=>{const value=state.units[g.indexes[0]]?.premier;return value!==null&&value!==undefined&&value!==''&&!Number.isNaN(Number(value));});
+}
+function totalPremierStockValue(){
+  if(!allPremierPricesEntered())return null;
+  return state.units.reduce((sum,u)=>sum+(Number(u.premier)||0),0);
+}
+function ensurePremierTotal(){
+  const box=document.querySelector('#home .shipment-value');if(!box)return;
+  let totals=box.querySelector('.pd-total-values');
+  const currentMsrp=document.getElementById('homeMsrp');
+  if(!totals){
+    totals=document.createElement('div');totals.className='pd-total-values';
+    const msrpParent=currentMsrp?.parentElement;
+    if(msrpParent){msrpParent.classList.add('pd-total-block');totals.appendChild(msrpParent);}
+    const premier=document.createElement('div');premier.className='pd-total-block';premier.innerHTML='<small>Total Premier value</small><strong id="homePremierTotal">—</strong>';
+    totals.appendChild(premier);box.prepend(totals);
+  }
+  const premier=document.getElementById('homePremierTotal'),value=totalPremierStockValue();
+  if(premier)premier.textContent=value===null?'—':money(value);
+  const note=box.querySelector(':scope > span');
+  if(note)note.textContent=value===null?'Premier total appears once every model has a Premier price.':'Total value of all physical units at their entered Premier prices.';
+}
+
+function canonicalDimension(data,kind){
+  const direct=data?.dimensions?.[kind.toLowerCase()];if(direct)return direct;
+  const specs=data?.specs||{};
+  const tests={
+    height:[/^height$/i,/^product height/i,/height to top of/i,/overall height/i],
+    width:[/^width$/i,/^product width/i,/overall width/i],
+    depth:[/^depth$/i,/^product depth/i,/depth \(including handles\)/i,/overall depth/i]
+  }[kind.toLowerCase()]||[];
+  for(const test of tests){const hit=Object.entries(specs).find(([k,v])=>test.test(k)&&String(v??'').trim());if(hit)return hit[1];}
+  return '';
+}
+function productDimensionsMarkup(data){
+  const values=[['Height',canonicalDimension(data,'height')],['Width',canonicalDimension(data,'width')],['Depth',canonicalDimension(data,'depth')]].filter(([,v])=>v);
+  return values.length?`<div class="pd-dimensions">${values.map(([k,v])=>`<div><span>${k}</span><strong>${escapeHtml(String(v))}</strong></div>`).join('')}</div>`:'<div class="hint">Height, width, and depth were not available from the verified source.</div>';
+}
+function aboutText(data,g){
+  const e=state.enrichment?.[g.model]||{};
+  const about=String(e.about_product||data.description||g.description||'').replace(/\s+/g,' ').trim();
+  return about||'No verified product overview was available.';
+}
+function richerSpecGroups(data){
+  const specs=data.specs||{},dimensions=[],details=[];
+  Object.entries(specs).forEach(([k,v])=>{
+    if(!String(v??'').trim())return;
+    if(/height|width|depth|dimension|clearance|door open|cutout|opening/i.test(k))dimensions.push([k,v]);
+    else details.push([k,v]);
+  });
+  return {dimensions,details};
+}
+
+// Use the richer enrichment endpoint without changing the manifest importer.
+enrichModel=async function(g,force=false){
+  const existing=state.enrichment?.[g.model];
+  if(existing&&!force&&['found','review','not_found'].includes(existing.status))return existing;
+  state.enrichment[g.model]={status:'searching'};save();
+  try{
+    const response=await fetch('/api/enrich5',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:g.model,item:g.item,description:g.description,hint:[g.item,g.description].filter(Boolean).join(' ')})});
+    if(!response.ok)throw new Error(`Lookup failed (${response.status})`);
+    state.enrichment[g.model]=await response.json();
+  }catch(err){state.enrichment[g.model]={status:'error',model:g.model,error:err.message,description:g.description||'',features:[],specs:{},images:[],image_candidates:[],confidence:'low'};}
+  if(force&&state){const w=streamlinedWorkflow();w.detailsReviewed=false;}
+  save();if(currentScreen==='catalog')renderCatalog();return state.enrichment[g.model];
+};
+
+renderCatalog=function(){
+  const gs=groups(),wrap=document.getElementById('catalogList');wrap.innerHTML='';
+  const completed=gs.filter(g=>['found','review','not_found','error'].includes(state.enrichment?.[g.model]?.status)).length;
+  document.getElementById('catalogProgress').textContent=`${completed} of ${gs.length} researched`;
+  gs.forEach(g=>{
+    const data=listingData(g),e=state.enrichment?.[g.model]||{},first=state.units[g.indexes[0]],uploaded=getPhoto(first.unitId,'front'),hero=uploaded?.processedUrl||data.image_url||'',groupspec=richerSpecGroups(data),card=document.createElement('article');
+    card.className='catalog-card pd-detail-card';
+    const badge=e.status==='found'?'Verified match':e.status==='searching'?'Searching…':e.status==='review'?'Needs review':e.status==='error'?'Lookup error':e.status==='not_found'?'Not found':'Waiting';
+    card.innerHTML=`<div class="pd-product-top"><div class="pd-detail-image">${hero?`<img src="${escAttr(hero)}" alt="${escAttr(data.title)}" onerror="this.remove()">`:'<span>No verified image yet</span>'}</div><div class="pd-product-summary"><div class="catalog-top"><div><div class="eyebrow">${escapeHtml(data.brand||g.item)}</div><h3>${escapeHtml(data.title)}</h3><div class="catalog-model">Model # ${escapeHtml(g.model)} · ${g.qty} unit${g.qty===1?'':'s'}</div></div><span class="status-pill ${e.status==='found'?'good':e.status==='searching'||e.status==='review'?'work':'bad'}">${badge}</span></div><div class="money-meta"><span>MSRP ${money(g.msrp)}</span><span class="private">Internal cost ${money(g.cost)}</span></div><section class="pd-section"><h4>Dimensions</h4>${productDimensionsMarkup({...data,dimensions:e.dimensions||{}})}</section></div></div><section class="pd-section pd-about"><h4>About This Product</h4><p>${escapeHtml(aboutText(data,g))}</p></section><section class="pd-section"><h4>Highlights</h4>${featureMarkup(data.features,12)}</section>${groupspec.dimensions.length?`<section class="pd-section"><h4>Full Dimensions</h4>${specTable(groupspec.dimensions)}</section>`:''}<section class="pd-section"><h4>Product Details</h4>${groupspec.details.length?specTable(groupspec.details):'<div class="hint">No additional verified product details found yet.</div>'}</section><section class="pd-section"><h4>Stock Photo</h4><p class="hint">Choose a verified exact-model photo when one is available.</p>${imagePickerMarkup(g,data)}</section><div class="source-line">${data.source_url?`Verified source: ${escapeHtml(data.source_url)}`:'No verified source confirmed'}${e.detail_sources?.length?`<br>Additional detail source${e.detail_sources.length===1?'':'s'}: ${e.detail_sources.map(escapeHtml).join(' · ')}`:''}${e.diagnostic?`<br>Search: ${escapeHtml(e.diagnostic)}`:''}</div><div class="catalog-actions"><button class="btn secondary retry" data-model="${escAttr(g.model)}">Research Again</button><button class="btn secondary preview-one" data-model="${escAttr(g.model)}">Customer Preview</button></div>`;
+    wrap.appendChild(card);
+  });
+  wrap.querySelectorAll('.retry').forEach(btn=>btn.onclick=async()=>{const g=gs.find(x=>x.model===btn.dataset.model);if(!g)return;btn.disabled=true;btn.textContent='Researching…';await enrichModel(g,true);renderCatalog();bindProductDetailsComplete();});
+  wrap.querySelectorAll('.preview-one').forEach(btn=>btn.onclick=()=>{show('customer');setTimeout(()=>renderCustomerPreview(btn.dataset.model),0);});
+  wrap.querySelectorAll('.pi-stock-choice').forEach(btn=>btn.onclick=()=>setStockImage(btn.dataset.model,btn.dataset.url));
+  setTimeout(bindProductDetailsComplete,0);
+};
+
+const pdBaseUpdateStats=updateStats;
+updateStats=function(){pdBaseUpdateStats();ensurePremierTotal();};
+
+const pdBaseSavePriceInput=savePriceInput;
+savePriceInput=function(input){pdBaseSavePriceInput(input);ensurePremierTotal();};
+
+const pdCss=document.createElement('style');pdCss.textContent=`
+#home .shipment-value{align-items:center}.pd-total-values{display:flex;gap:28px;align-items:center}.pd-total-block small{display:block;color:#cfdae5;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.07em}.pd-total-block strong{display:block;font-size:30px;line-height:1;margin-top:4px}.pd-detail-card{padding:18px}.pd-product-top{display:grid;grid-template-columns:220px 1fr;gap:20px}.pd-detail-image{min-height:220px;border:1px solid var(--line);border-radius:16px;background:#f7f8f9;display:grid;place-items:center;overflow:hidden;color:var(--muted);font-size:11px}.pd-detail-image img{width:100%;height:100%;max-height:280px;object-fit:contain;padding:12px}.pd-product-summary h3{font-size:22px;line-height:1.3;margin:4px 0 6px}.pd-section{border-top:1px solid var(--line);padding:17px 0}.pd-section h4{font-size:16px;margin:0 0 10px}.pd-section p{margin:0;color:#3f4d59;line-height:1.65;font-size:14px}.pd-about p{font-size:15px;max-width:900px}.pd-dimensions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.pd-dimensions>div{background:#f5f7f9;border-radius:12px;padding:11px}.pd-dimensions span{display:block;font-size:10px;font-weight:900;color:#667085;text-transform:uppercase;letter-spacing:.04em}.pd-dimensions strong{display:block;font-size:16px;margin-top:3px}.pd-detail-card .wf-spec-table{max-width:100%}@media(max-width:760px){#home .shipment-value{align-items:flex-start}.pd-total-values{width:100%;justify-content:space-between;gap:15px}.pd-total-block strong{font-size:24px}.pd-product-top{grid-template-columns:1fr}.pd-dimensions{grid-template-columns:repeat(3,1fr)}.pd-about p{font-size:14px}}@media(max-width:480px){.pd-dimensions{grid-template-columns:1fr}.pd-total-values{flex-direction:column;align-items:flex-start}}
+`;document.head.appendChild(pdCss);
+
+ensurePremierTotal();
+if(state?.units?.length&&state.lookupVersion!==PRODUCT_DETAILS_WORKFLOW_VERSION){
+  state.enrichment={};state.websiteDrafts={};state.lookupVersion=PRODUCT_DETAILS_WORKFLOW_VERSION;
+  const w=streamlinedWorkflow();w.detailsReviewed=false;w.reviewed=false;w.syncedAt=null;save();setTimeout(()=>researchAllModels(false),350);
+}
