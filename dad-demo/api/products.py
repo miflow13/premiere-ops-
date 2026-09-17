@@ -19,6 +19,10 @@ def auth_headers(consumer_key, consumer_secret):
 def product_view(item):
     images = item.get("images") or []
     image = images[0].get("src") if images and isinstance(images[0], dict) else ""
+    categories = []
+    for category in item.get("categories") or []:
+        if isinstance(category, dict) and category.get("name"):
+            categories.append({"id": category.get("id"), "name": category.get("name")})
     return {
         "id": item.get("id"),
         "name": item.get("name") or "Untitled product",
@@ -28,10 +32,13 @@ def product_view(item):
         "regular_price": item.get("regular_price") or "",
         "sale_price": item.get("sale_price") or "",
         "price": item.get("price") or "",
+        "on_sale": bool(item.get("on_sale")),
         "stock_status": item.get("stock_status") or "",
         "stock_quantity": item.get("stock_quantity"),
         "manage_stock": bool(item.get("manage_stock")),
+        "categories": categories,
         "image": image or "",
+        "date_created": item.get("date_created") or "",
         "date_modified": item.get("date_modified") or "",
     }
 
