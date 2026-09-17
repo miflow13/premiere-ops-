@@ -56,6 +56,7 @@ class handler(BaseHTTPRequestHandler):
             base = os.getenv("WC_BASE_URL", "").rstrip("/")
             ck = os.getenv("WC_CONSUMER_KEY", "")
             cs = os.getenv("WC_CONSUMER_SECRET", "")
+            write_enabled = os.getenv("WC_WRITE_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
 
             model = str(data.get("model") or "").strip()
             requested_status = str(data.get("status") or "draft").lower()
@@ -101,6 +102,17 @@ class handler(BaseHTTPRequestHandler):
                         "action": "upsert",
                         "payload": product,
                         "message": "WooCommerce credentials are not configured; this is a safe sync simulation.",
+                    },
+                )
+
+            if not write_enabled:
+                return self._json(
+                    403,
+                    {
+                        "live": False,
+                        "demo": False,
+                        "write_enabled": False,
+                        "error": "Live WooCommerce writes are locked. Set WC_WRITE_ENABLED=true only after the app is secured and a Read/Write WooCommerce key is installed.",
                     },
                 )
 
