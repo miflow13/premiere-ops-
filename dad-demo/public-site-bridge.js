@@ -1,5 +1,6 @@
 const PUBLIC_SITE_CACHE_MS=5*60*1000;
 let publicSiteCache={loadedAt:0,data:null};
+let wooApiCapabilities={configured:false,writable:false};
 
 async function fetchPublicSiteInventory(force=false){
   if(!force&&publicSiteCache.data&&Date.now()-publicSiteCache.loadedAt<PUBLIC_SITE_CACHE_MS)return publicSiteCache.data;
@@ -13,7 +14,8 @@ async function wooBackendAvailable(){
   try{
     const response=await fetch('/api/products?page=1&per_page=1&status=publish');
     const result=await response.json();
-    return Boolean(response.ok&&result.configured);
+    wooApiCapabilities={configured:Boolean(response.ok&&result.configured),writable:Boolean(response.ok&&result.configured&&result.writable)};
+    return wooApiCapabilities.configured;
   }catch{return false;}
 }
 
@@ -21,8 +23,8 @@ async function wooBackendAvailable(){
 const psbBaseLoadLiveStorePrices=loadLiveStorePrices;
 loadLiveStorePrices=async function(reset=true){
   ensureLiveStoreScreen();
-  const writable=await wooBackendAvailable();
-  if(writable){liveStoreState.writable=true;liveStoreState.source='woocommerce-api';return psbBaseLoadLiveStorePrices(reset);}
+  const connected=await wooBackendAvailable();
+  if(connected){liveStoreState.writable=wooApiCapabilities.writable;liveStoreState.source='woocommerce-api';return psbBaseLoadLiveStorePrices(reset);}
   if(liveStoreState.loading)return;
   liveStoreState.loading=true;liveStoreState.writable=false;liveStoreState.source='public-site';
   const status=document.getElementById('livePriceStatus'),meta=document.getElementById('livePriceMeta'),notice=document.getElementById('livePriceNotice'),more=document.getElementById('loadMoreLivePrices');
@@ -47,15 +49,17 @@ loadLiveStorePrices=async function(reset=true){
 const psbBaseRenderLiveStoreRows=renderLiveStoreRows;
 renderLiveStoreRows=function(){
   psbBaseRenderLiveStoreRows();
-  if(liveStoreState.source!=='public-site')return;
+  if(liveStoreState.source!=='public-site'&&liveStoreState.writable!==false)return;
   document.querySelectorAll('#livePriceList .lsp-row').forEach(row=>{
-    row.querySelectorAll('input').forEach(input=>{input.readOnly=true;input.title='Connect the WooCommerce API to edit live prices';});
-    const button=row.querySelector('.lsp-update');if(button){button.disabled=true;button.textContent='Connect WooCommerce to Edit';}
+    const readOnlyMessage=liveStoreState.source==='public-site'?'Connect the WooCommerce API to edit live prices':'Read-only WooCommerce connection. Live writes are intentionally locked.';
+    row.querySelectorAll('input').forEach(input=>{input.readOnly=true;input.title=readOnlyMessage;});
+    const button=row.querySelector('.lsp-update');if(button){button.disabled=true;button.textContent=liveStoreState.source==='public-site'?'Connect WooCommerce to Edit':'Read Only';}
   });
 };
 const psbBaseUpdateLiveWebsiteProduct=updateLiveWebsiteProduct;
 updateLiveWebsiteProduct=async function(button){
-  if(liveStoreState.source==='public-site'||liveStoreState.writable===false){toast('Live price editing will turn on when the WooCommerce API is connected');return;}
+  if(liveStoreState.source==='public-site'){toast('Live price editing will turn on when the WooCommerce API is connected');return;}
+  if(liveStoreState.writable===false){toast('WooCommerce is connected read-only. Live writes are still locked.');return;}
   return psbBaseUpdateLiveWebsiteProduct(button);
 };
 
@@ -63,8 +67,8 @@ updateLiveWebsiteProduct=async function(button){
 const psbBaseLoadOperationsDashboard=loadOperationsDashboard;
 loadOperationsDashboard=async function(force=false){
   ensureOperationsDashboard();
-  const writable=await wooBackendAvailable();
-  if(writable){opsDashboardState.source='woocommerce-api';opsDashboardState.writable=true;return psbBaseLoadOperationsDashboard(force);}
+  const connected=await wooBackendAvailable();
+  if(connected){opsDashboardState.source='woocommerce-api';opsDashboardState.writable=wooApiCapabilities.writable;return psbBaseLoadOperationsDashboard(force);}
   if(opsDashboardState.loading)return;
   if(opsDashboardState.lastLoaded&&!force&&Date.now()-opsDashboardState.lastLoaded<60000){renderOperationsDashboard();return;}
   opsDashboardState.loading=true;opsDashboardState.error='';opsDashboardState.source='public-site';opsDashboardState.writable=false;
