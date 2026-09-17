@@ -36,6 +36,9 @@ class handler(BaseHTTPRequestHandler):
             }
             if data.get("sale_price") not in (None,""):
                 product["sale_price"]=str(data.get("sale_price"))
+            image_url=str(data.get("image_url") or "").strip()
+            if image_url.startswith(("http://","https://")):
+                product["images"]=[{"src":image_url}]
             if not(base and ck and cs):
                 return self._json(200,{"live":False,"demo":True,"status":"draft","payload":product,"message":"WooCommerce credentials are not configured; this is a safe draft simulation."})
             url=base+"/wp-json/wc/v3/products"
