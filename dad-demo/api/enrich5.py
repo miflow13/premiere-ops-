@@ -7,6 +7,9 @@ import json
 import os
 import re
 import urllib.parse
+import urllib.error
+import ipaddress
+import time
 
 _here = os.path.dirname(__file__)
 _spec = importlib.util.spec_from_file_location(
@@ -29,15 +32,134 @@ RETAILERS = (
     "designerappliances.com",
     "airportappliance.com",
     "us-appliance.com",
+    "grandappliance.com",
+    "appliancefactory.com",
+    "brandsmartusa.com",
+    "abcwarehouse.com",
+    "applianceconnection.net",
+    "ferguson.com",
+    "wayfair.com",
 )
+
+EXTRA_BRANDS = {
+    "speed queen": ("speedqueen.com",),
+    "speedqueen": ("speedqueen.com",),
+    "fisher & paykel": ("fisherpaykel.com",),
+    "fisher paykel": ("fisherpaykel.com",),
+    "thermador": ("thermador.com",),
+    "viking": ("vikingrange.com",),
+    "dacor": ("dacor.com",),
+    "monogram": ("monogram.com",),
+    "midea": ("midea.com",),
+    "hisense": ("hisense-usa.com",),
+    "insignia": ("insigniaproducts.com",),
+    "kenmore": ("kenmore.com",),
+    "summit": ("summitappliance.com",),
+    "summit appliance": ("summitappliance.com",),
+    "danby": ("danby.com",),
+    "avanti": ("avantiproducts.com",),
+    "beko": ("beko.com",),
+    "blomberg": ("blombergappliances.com",),
+    "smeg": ("smeg.com",),
+    "bertazzoni": ("bertazzoni.com",),
+    "thor": ("thorkitchen.com",),
+    "zline": ("zlinekitchen.com",),
+    "forno": ("forno.ca",),
+    "cosmo": ("cosmoappliances.com",),
+    "zephyr": ("zephyronline.com",),
+    "sharp": ("sharpusa.com",),
+    "hotpoint": ("geappliances.com",),
+}
+
+EXTRA_DOMAIN_BRAND = {
+    "speedqueen.com": "Speed Queen",
+    "fisherpaykel.com": "Fisher & Paykel",
+    "thermador.com": "Thermador",
+    "vikingrange.com": "Viking",
+    "dacor.com": "Dacor",
+    "monogram.com": "Monogram",
+    "midea.com": "Midea",
+    "hisense-usa.com": "Hisense",
+    "insigniaproducts.com": "Insignia",
+    "kenmore.com": "Kenmore",
+    "summitappliance.com": "Summit",
+    "danby.com": "Danby",
+    "avantiproducts.com": "Avanti",
+    "beko.com": "Beko",
+    "blombergappliances.com": "Blomberg",
+    "smeg.com": "SMEG",
+    "bertazzoni.com": "Bertazzoni",
+    "thorkitchen.com": "THOR Kitchen",
+    "zlinekitchen.com": "ZLINE",
+    "forno.ca": "Forno",
+    "cosmoappliances.com": "Cosmo",
+    "zephyronline.com": "Zephyr",
+    "sharpusa.com": "Sharp",
+}
+
+# Extend the base resolver's brand vocabulary so manifest brand hints feed into
+# direct manufacturer probing as well as general web discovery.
+_base.BRANDS.update(EXTRA_BRANDS)
+_base.DOMAIN_BRAND.update(EXTRA_DOMAIN_BRAND)
 
 MANUFACTURER_DOMAINS = tuple(getattr(_base, "DOMAIN_BRAND", {}).keys())
 TRUSTED_PRODUCT_DOMAINS = tuple(dict.fromkeys(RETAILERS + MANUFACTURER_DOMAINS))
-
+BLOCKED_DISCOVERY_HOSTS = (
+    "facebook.com", "instagram.com", "pinterest.com", "youtube.com",
+    "tiktok.com", "reddit.com", "ebay.com", "amazon.com", "walmart.com",
+    "bing.com", "google.com", "duckduckgo.com", "yahoo.com",
+)
 
 def _host_matches(host, domains):
     host = str(host or "").lower().split(":", 1)[0].rstrip(".")
     return any(host == domain or host.endswith("." + domain) for domain in domains)
+
+
+def _is_public_web_url(url):
+    try:
+        parsed = urllib.parse.urlparse(str(url or ""))
+        if parsed.scheme not in {"http", "https"}:
+            return False
+        host = (parsed.hostname or "").lower().rstrip(".")
+        if not host or host == "localhost" or host.endswith(".local"):
+            return False
+        if _host_matches(host, BLOCKED_DISCOVERY_HOSTS):
+            return False
+        try:
+            ip = ipaddress.ip_address(host)
+            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
+                return False
+        except ValueError:
+            pass
+        return "." in host
+    except Exception:
+        return False
+
+
+def _transient_error(exc):
+    if isinstance(exc, (TimeoutError, ConnectionError)):
+        return True
+    if isinstance(exc, urllib.error.HTTPError):
+        return exc.code in {408, 425, 429, 500, 502, 503, 504}
+    return "timeout" in str(exc).lower()
+
+
+def _fetch_with_retry(url, timeout=4, max_bytes=900000, headers=None, attempts=2):
+    last = None
+    for attempt in range(max(1, attempts)):
+        try:
+            return _base.fetch(
+                url,
+                timeout=timeout,
+                max_bytes=max_bytes,
+                headers=headers,
+            )
+        except Exception as exc:
+            last = exc
+            if attempt + 1 >= attempts or not _transient_error(exc):
+                raise
+            time.sleep(0.15 * (attempt + 1))
+    raise last
 
 
 def _normalize_input_model(value):
@@ -442,7 +564,12 @@ def _marketing_description(page, fallback=""):
 
 def _fetch_fast(url):
     try:
-        page, ctype = _base.fetch(url, timeout=3, max_bytes=1500000)
+        page, ctype = _fetch_with_retry(
+            url,
+            timeout=4,
+            max_bytes=1500000,
+            attempts=2,
+        )
         return page, ctype, "direct"
     except Exception as direct:
         headers = {"Accept": "text/plain"}
@@ -450,18 +577,18 @@ def _fetch_fast(url):
         if key:
             headers["Authorization"] = f"Bearer {key}"
         try:
-            page, ctype = _base.fetch(
+            page, ctype = _fetch_with_retry(
                 "https://r.jina.ai/" + url,
-                timeout=6,
+                timeout=7,
                 max_bytes=1500000,
                 headers=headers,
+                attempts=2,
             )
             return page, ctype, "reader"
         except Exception as reader:
             raise RuntimeError(
                 f"direct={type(direct).__name__};reader={type(reader).__name__}"
             )
-
 
 def _merge_specs(primary, candidate):
     out = _normalize_specs(primary)
@@ -473,11 +600,19 @@ def _merge_specs(primary, candidate):
 
 
 def _evaluate_retailer(url, model, hint):
-    page, _, via = _fetch_fast(url)
-    host = urllib.parse.urlparse(url).netloc.lower().replace("www.", "")
-    if not _host_matches(host, TRUSTED_PRODUCT_DOMAINS):
+    if not _is_public_web_url(url):
         return None
 
+    host = urllib.parse.urlparse(url).netloc.lower().replace("www.", "")
+    trusted = _host_matches(host, TRUSTED_PRODUCT_DOMAINS)
+
+    # Unknown sites are only eligible when the exact model is visible in the
+    # URL itself. This keeps broad discovery useful without letting an arbitrary
+    # search result become a verified product.
+    if not trusted and _model_match_strength(model, url) != "exact":
+        return None
+
+    page, _, via = _fetch_fast(url)
     item = _base.evaluate(url, page, (), via, model, hint)
     match_strength = (
         "exact"
@@ -487,11 +622,21 @@ def _evaluate_retailer(url, model, hint):
     if not match_strength:
         return None
 
+    if not trusted:
+        product = _base.product_jsonld(page) if "<script" in page.lower() else None
+        human_text = _clean(page)[:8000]
+        product_signal = bool(
+            product
+            or _base.APPLIANCE_WORDS.search(item.get("title") or "")
+            or _base.APPLIANCE_WORDS.search(human_text)
+        )
+        if not product_signal:
+            return None
+
     item["exact"] = match_strength == "exact"
     item["_match_strength"] = match_strength
+    item["_trusted_source"] = trusted
 
-    # The direct fetch is raw HTML. Running the markdown line parser over
-    # raw HTML mistakes CSS declarations for product specifications.
     markdown_specs = _markdown_specs(page) if via == "reader" else {}
     item["specs"] = _merge_specs(
         item.get("specs") or {},
@@ -535,25 +680,28 @@ def _extract_search_urls(page):
 
 def _run_search(engine, query, key=""):
     if engine == "jina":
-        page, _ = _base.fetch(
+        page, _ = _fetch_with_retry(
             "https://s.jina.ai/?" + urllib.parse.urlencode({"q": query}),
             timeout=4,
             max_bytes=900000,
             headers={"Authorization": f"Bearer {key}"},
+            attempts=2,
         )
     elif engine == "bing":
-        page, _ = _base.fetch(
+        page, _ = _fetch_with_retry(
             "https://www.bing.com/search?"
             + urllib.parse.urlencode({"q": query, "count": "15"}),
             timeout=4,
             max_bytes=900000,
+            attempts=2,
         )
     else:
-        page, _ = _base.fetch(
+        page, _ = _fetch_with_retry(
             "https://lite.duckduckgo.com/lite/?"
             + urllib.parse.urlencode({"q": query}),
             timeout=4,
             max_bytes=900000,
+            attempts=2,
         )
     return _extract_search_urls(page)
 
@@ -571,6 +719,7 @@ def _search_retailer_urls(model, hint):
     queries = [
         f'"{primary}" {kind}',
         f'"{compact}" {kind} specifications',
+        f'{compact} {kind} model',
         f'"{primary}" appliance manufacturer',
         f'"{primary}" ({retailer_filter})',
     ]
@@ -582,7 +731,7 @@ def _search_retailer_urls(model, hint):
     if len(variants) > 2:
         queries.append(f'"{variants[-1]}" {kind} specifications')
 
-    queries = list(dict.fromkeys(q for q in queries if q))[:5]
+    queries = list(dict.fromkeys(q for q in queries if q))[:6]
     tasks = []
     for index, query in enumerate(queries, 1):
         # Bing and DuckDuckGo complement each other. Run them concurrently
@@ -610,14 +759,32 @@ def _search_retailer_urls(model, hint):
                 diagnostics.append(f"search:{engine}:q{index}:{type(exc).__name__}")
 
     links = []
+    open_discovery = 0
     for url in found_urls:
         url = _unwrap_search_url(url)
-        host = urllib.parse.urlparse(url).netloc.lower()
-        if not _host_matches(host, TRUSTED_PRODUCT_DOMAINS):
+        if not _is_public_web_url(url):
             continue
+        host = urllib.parse.urlparse(url).netloc.lower()
         path = urllib.parse.urlparse(url).path.lower()
         if re.search(r"/questions?/|/reviews?/|/search|searchpage|/cart|/account", path):
             continue
+
+        trusted = _host_matches(host, TRUSTED_PRODUCT_DOMAINS)
+        exact_in_url = _model_match_strength(model, url) == "exact"
+        product_like = bool(
+            re.search(
+                r"/p/|/pd/|product|appliance|refriger|washer|dryer|range|"
+                r"dishwasher|freezer|microwave|oven|cooktop",
+                path,
+            )
+        )
+
+        # Known sources are always eligible. Unknown sites only enter the
+        # candidate pool if the exact model appears in a product-looking URL.
+        if not trusted and not (exact_in_url and product_like):
+            continue
+        if not trusted:
+            open_discovery += 1
         if url not in links:
             links.append(url)
 
@@ -626,11 +793,13 @@ def _search_retailer_urls(model, hint):
         path = urllib.parse.urlparse(url).path.lower()
         compact_url = _compact_model(url)
         model_in_url = any(_compact_model(v) in compact_url for v in variants if _compact_model(v))
-        product_like = bool(re.search(r"/p/|/pd/|product|appliance|refriger|washer|dryer|range|dishwasher", path))
+        product_like = bool(re.search(r"/p/|/pd/|product|appliance|refriger|washer|dryer|range|dishwasher|freezer|microwave|oven|cooktop", path))
         manufacturer = _host_matches(host, MANUFACTURER_DOMAINS)
+        trusted = _host_matches(host, TRUSTED_PRODUCT_DOMAINS)
         return (
             0 if model_in_url else 1,
             0 if manufacturer else 1,
+            0 if trusted else 1,
             0 if product_like else 1,
             host,
         )
@@ -650,17 +819,18 @@ def _search_retailer_urls(model, hint):
         if len(selected) >= 10:
             break
 
-    diagnostics.append(f"trusted:{len(links)}")
+    diagnostics.append(f"candidates:{len(links)}")
+    diagnostics.append(f"open:{open_discovery}")
     diagnostics.append(f"selected:{len(selected)}")
     return selected, diagnostics
 
 def _fetch_retailers(urls, model, hint):
-    selected = list(dict.fromkeys(urls))[:8]
+    selected = list(dict.fromkeys(urls))[:10]
     if not selected:
         return [], []
 
     items, diagnostics = [], []
-    with ThreadPoolExecutor(max_workers=min(6, len(selected))) as pool:
+    with ThreadPoolExecutor(max_workers=min(7, len(selected))) as pool:
         futures = {
             pool.submit(_evaluate_retailer, url, model, hint): url
             for url in selected
@@ -720,6 +890,7 @@ def _manufacturer_fallback(model, hint):
                 ][:10]
                 item["_retailer"] = False
                 item["_manufacturer"] = True
+                item["_trusted_source"] = True
                 item["_match_strength"] = match_strength
                 item["exact"] = match_strength == "exact"
                 return item, diagnostics
@@ -893,16 +1064,21 @@ def _aggregate(model, hint, retailers, manufacturer, diagnostics):
 
     match_strengths = [item.get("_match_strength", "exact") for item in items]
     exact_match = any(strength == "exact" for strength in match_strengths)
+    trusted_exact = any(
+        item.get("_match_strength", "exact") == "exact"
+        and item.get("_trusted_source", True)
+        for item in items
+    )
 
     return {
         # Exact matches can proceed automatically. A base/revision-only match
         # is useful but is surfaced for human review instead of silently
         # treating a sibling engineering revision as identical.
-        "status": "found" if exact_match else "review",
+        "status": "found" if trusted_exact else "review",
         "model": model,
         "confidence": (
-            "high" if exact_match and retailers and enough_details
-            else "medium" if exact_match
+            "high" if trusted_exact and retailers and enough_details
+            else "medium" if trusted_exact
             else "low"
         ),
         "match_strength": "exact" if exact_match else "revision",
