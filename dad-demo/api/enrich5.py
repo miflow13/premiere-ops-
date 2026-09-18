@@ -610,10 +610,20 @@ def _evaluate_retailer(url, model, hint):
     host = urllib.parse.urlparse(url).netloc.lower().replace("www.", "")
     trusted = _host_matches(host, TRUSTED_PRODUCT_DOMAINS)
 
-    # Unknown sites are only eligible when the exact model is visible in the
-    # URL itself. This keeps broad discovery useful without letting an arbitrary
-    # search result become a verified product.
-    if not trusted and _model_match_strength(model, url) != "exact":
+    # Unknown dealer pages are allowed into evaluation when they look like
+    # product pages. They still cannot become a match unless the fetched page
+    # itself contains the exact model and appliance/product signals.
+    path = urllib.parse.urlparse(url).path.lower()
+    product_like = bool(
+        re.search(
+            r"/p/|/pd/|/product|/products|/item|/shop|/catalog|/appliance|"
+            r"refriger|washer|dryer|range|dishwasher|freezer|microwave|oven|cooktop",
+            path,
+        )
+    )
+    if not trusted and not (
+        product_like or _model_match_strength(model, url) == "exact"
+    ):
         return None
 
     page, _, via = _fetch_fast(url)
@@ -627,6 +637,11 @@ def _evaluate_retailer(url, model, hint):
         return None
 
     if not trusted:
+        # An unrecognized dealer can only qualify on the full exact model.
+        # Revision/base matches remain limited to known manufacturer/retailer
+        # sources.
+        if _model_match_strength(model, url, page, item.get("title") or "") != "exact":
+            return None
         product = _base.product_jsonld(page) if "<script" in page.lower() else None
         human_text = _clean(page)[:8000]
         product_signal = bool(
@@ -710,7 +725,7 @@ def _run_search(engine, query, key=""):
     return _extract_search_urls(page)
 
 
-def _search_retailer_urls(model, hint):
+def _search_retailer_urls(model, hint, force_deep=False):
     key = os.getenv("JINA_API_KEY", "").strip()
     diagnostics = []
     variants = _model_variants(model)
@@ -798,7 +813,7 @@ def _search_retailer_urls(model, hint):
                     path,
                 )
             )
-            if not trusted and not (exact_in_url and product_like):
+            if not trusted and not (exact_in_url or product_like):
                 continue
             if not trusted:
                 open_discovery += 1
@@ -857,12 +872,12 @@ def _search_retailer_urls(model, hint):
 
     # Easy models stop here. Only weak/empty discovery falls through to the
     # broader search wave.
-    if not (has_manufacturer or len(hosts) >= 2 or len(selected) >= 3):
+    if force_deep or not (has_manufacturer or len(hosts) >= 2 or len(selected) >= 3):
         deep_found = run_wave(deep_queries, "deep")
         selected, links, open_discovery = select_candidates(
             fast_found + deep_found
         )
-        diagnostics.append("mode:deep")
+        diagnostics.append("mode:deep-forced" if force_deep else "mode:deep")
     else:
         diagnostics.append("mode:fast")
 
@@ -1221,9 +1236,7 @@ def _url_evidence_result(model, hint, urls, diagnostics):
 
 
 def resolve(model, hint):
-    # Direct manufacturer probing and general web discovery are independent,
-    # so overlap them. This cuts the common lookup path from two serial network
-    # phases down to one.
+    # Manufacturer probing and the fast discovery wave can run together.
     with ThreadPoolExecutor(max_workers=2) as pool:
         search_future = pool.submit(_search_retailer_urls, model, hint)
         manufacturer_future = pool.submit(_manufacturer_fallback, model, hint)
@@ -1233,6 +1246,34 @@ def resolve(model, hint):
     retailers, retailer_diag = _fetch_retailers(retailer_urls, model, hint)
     diagnostics.extend(retailer_diag)
     diagnostics.extend(manufacturer_diag)
+
+    # A fast search can find plausible URLs that later turn out to be blocked,
+    # redirected, or the wrong sibling model. In that case, do not convert
+    # "search results existed" into "product not found" — run the broader wave
+    # and evaluate fresh sources.
+    fast_only = "mode:fast" in diagnostics
+    if not retailers and not manufacturer and fast_only:
+        diagnostics.append("fallback:deep-after-fast-miss")
+        deep_urls, deep_diag = _search_retailer_urls(
+            model,
+            hint,
+            force_deep=True,
+        )
+        diagnostics.extend(deep_diag)
+        fresh_urls = [
+            url for url in deep_urls
+            if url not in set(retailer_urls)
+        ]
+        if not fresh_urls:
+            fresh_urls = deep_urls
+        deep_retailers, deep_retailer_diag = _fetch_retailers(
+            fresh_urls,
+            model,
+            hint,
+        )
+        diagnostics.extend(deep_retailer_diag)
+        retailers.extend(deep_retailers)
+        retailer_urls = list(dict.fromkeys(retailer_urls + deep_urls))
 
     result = _aggregate(
         model,
