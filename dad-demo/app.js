@@ -248,6 +248,7 @@ function renderReview(){
     el.innerHTML=`<div><div class="model">${escapeHtml(g.model)}</div><div class="desc">${escapeHtml(g.item)}${g.description?`<br>${escapeHtml(g.description)}`:''}</div><div class="money-meta"><span>MSRP ${money(g.msrp)}</span><span class="private">Internal cost ${money(g.cost)}</span></div><div style="margin-top:9px"><span class="tag">${g.qty} unit${g.qty>1?'s':''}</span></div></div><div class="badge">Rows ${g.sourceRows.join(', ')}</div>`;
     list.appendChild(el);
   });
+  window.premierRuntime?.emit('render:review:after',{groups:gs});
 }
 
 async function enrichModel(g,force=false){
@@ -397,6 +398,7 @@ function renderUnit(){
   document.getElementById('unitDesc').textContent=`${u.item}${u.description?' · '+u.description:''}`;
   document.getElementById('prevUnit').disabled=unitIndex===0;
   renderPhotoStatus();renderPhotoPreviews();
+  window.premierRuntime?.emit('render:unit:after',{unit:u,index:unitIndex});
 }
 function renderPhotoStatus(){
   const u=state.units[unitIndex];
@@ -404,6 +406,7 @@ function renderPhotoStatus(){
     const yes=u.photos[kind],el=document.getElementById(id);
     el.textContent=yes?'✓ Added':kind==='damage'?'Optional':'Not added';el.className='photo-status'+(yes?' done':'');
   }
+  window.premierRuntime?.emit('render:photo-status:after',{unit:u,index:unitIndex});
 }
 function renderPhotoPreviews(){
   const u=state.units[unitIndex];
