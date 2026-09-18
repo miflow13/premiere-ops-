@@ -1,4 +1,4 @@
-const PREMIER_SHARED_PERSISTENCE_VERSION=1;
+const PREMIER_SHARED_PERSISTENCE_VERSION=2;
 
 const spBaseSave=save;
 const spBaseLoadManifestHistory=loadManifestHistory;
@@ -10,6 +10,7 @@ const spBaseSaveFinishLater=saveFinishLater;
 let sharedPersistenceConfigured=false;
 window.PREMIER_SHARED_STORAGE_CONFIGURED=false;
 let sharedRemoteRows=[];
+let sharedDeletedIds=new Set();
 let sharedSaveTimer=null;
 let sharedSaving=false;
 let sharedSaveQueued=false;
@@ -20,29 +21,44 @@ function sharedDateValue(value){
 }
 
 function sharedMergedHistory(){
-  const local=spBaseLoadManifestHistory();
-  const byId=new Map(local.map(row=>[row.id,row]));
+  const local=spBaseLoadManifestHistory()
+    .filter(row=>!sharedDeletedIds.has(row.id));
 
-  for(const remote of sharedRemoteRows){
-    const localRow=byId.get(remote.id);
-    const remoteNewer=!localRow||sharedDateValue(remote.savedAt)>sharedDateValue(localRow.savedAt)+500;
-    if(remoteNewer){
-      byId.set(remote.id,{
-        ...remote,
-        snapshot:localRow?.snapshot||null,
-        _remoteNewer:true,
-      });
-    }else if(localRow){
-      byId.set(remote.id,{...remote,...localRow,shared:true});
-    }else{
-      byId.set(remote.id,remote);
-    }
+  if(!sharedPersistenceConfigured){
+    return local
+      .sort((a,b)=>sharedDateValue(b.savedAt)-sharedDateValue(a.savedAt))
+      .slice(0,PREMIER_HISTORY_LIMIT);
   }
 
-  return [...byId.values()]
+  const localById=new Map(local.map(row=>[row.id,row]));
+  const remoteIds=new Set(sharedRemoteRows.map(row=>row.id));
+  const merged=[];
+
+  for(const remote of sharedRemoteRows){
+    const localRow=localById.get(remote.id);
+    merged.push({
+      ...localRow,
+      ...remote,
+      snapshot:localRow?.snapshot||null,
+      shared:true,
+      _remoteNewer:!localRow||sharedDateValue(remote.savedAt)>sharedDateValue(localRow.savedAt)+500,
+    });
+  }
+
+  // Preserve genuinely local-only work if it has never successfully reached
+  // the server. Once a row has been synced, absence from the remote list means
+  // the server is authoritative and the stale local copy must not reappear.
+  for(const row of local){
+    if(remoteIds.has(row.id)||sharedDeletedIds.has(row.id))continue;
+    if(row._sharedSynced)continue;
+    merged.push({...row,_localPending:true});
+  }
+
+  return merged
     .sort((a,b)=>sharedDateValue(b.savedAt)-sharedDateValue(a.savedAt))
     .slice(0,PREMIER_HISTORY_LIMIT);
 }
+
 
 loadManifestHistory=function(){
   return sharedMergedHistory();
@@ -66,14 +82,130 @@ function sharedSetUi(){
   }
 }
 
+function sharedWriteLocalRows(rows){
+  spBaseSaveManifestHistory(
+    rows
+      .filter(row=>!sharedDeletedIds.has(row.id))
+      .slice(0,PREMIER_HISTORY_LIMIT)
+  );
+}
+
+function sharedMarkLocalSynced(id,savedAt=''){
+  const rows=spBaseLoadManifestHistory();
+  let changed=false;
+  const next=rows.map(row=>{
+    if(row.id!==id)return row;
+    changed=true;
+    return {
+      ...row,
+      _sharedSynced:true,
+      _sharedSavedAt:savedAt||row._sharedSavedAt||'',
+    };
+  });
+  if(changed)sharedWriteLocalRows(next);
+}
+
+function sharedDropLocalId(id){
+  const rows=spBaseLoadManifestHistory().filter(row=>row.id!==id);
+  sharedWriteLocalRows(rows);
+}
+
+function sharedClearActiveDeleted(id,notify=true){
+  sharedDeletedIds.add(id);
+  sharedDropLocalId(id);
+
+  if(state?.units?.length&&state.manifestId===id){
+    try{clearSessionPhotos();}catch{}
+    localStorage.removeItem(PREMIER_ACTIVE_KEY);
+    state=null;selectedManifest=null;priceIndex=0;unitIndex=0;
+    try{
+      if(typeof manifestFile!=='undefined'&&manifestFile)manifestFile.value='';
+      const fileName=document.getElementById('fileName');
+      if(fileName)fileName.textContent='';
+      if(typeof processManifest!=='undefined'&&processManifest)processManifest.style.display='none';
+    }catch{}
+    if(notify)toast('This shipment was deleted on another device.');
+    try{show('landing');}catch{}
+  }
+}
+
+async function sharedAdoptRemoteActiveIfNewer(){
+  if(!sharedPersistenceConfigured||!state?.units?.length||!state.manifestId)return false;
+  const remoteRow=sharedRemoteRows.find(row=>row.id===state.manifestId);
+  if(!remoteRow)return false;
+
+  const remoteTime=sharedDateValue(remoteRow.savedAt);
+  const localTime=sharedDateValue(state.savedAt);
+  if(!remoteTime||remoteTime<=localTime+500)return false;
+
+  try{
+    const remote=await sharedFetchShipment(state.manifestId);
+    if(!remote?.snapshot)return false;
+
+    try{clearSessionPhotos();}catch{}
+    state=cloneJson(remote.snapshot);
+    state.sharedRevision=remote.savedAt||state.sharedRevision||'';
+    manifestIdentity(state);
+
+    localStorage.setItem(PREMIER_ACTIVE_KEY,JSON.stringify(state));
+    const localRows=spBaseLoadManifestHistory().filter(row=>row.id!==state.manifestId);
+    spBaseSaveManifestHistory([
+      {
+        ...remote,
+        snapshot:cloneJson(state),
+        _sharedSynced:true,
+        _sharedSavedAt:remote.savedAt||'',
+      },
+      ...localRows,
+    ]);
+
+    priceIndex=0;unitIndex=0;
+    try{await restorePhotosForManifest(state.manifestId);}catch{}
+    if(currentScreen==='home')updateStats();
+    else if(currentScreen==='history')spBaseRenderManifestHistory();
+    else if(currentScreen==='catalog')renderCatalog();
+    else if(currentScreen==='review')renderReview();
+
+    toast('Updated from another device');
+    return true;
+  }catch(error){
+    if(error?.deleted){
+      sharedClearActiveDeleted(state?.manifestId||'',true);
+      return false;
+    }
+    console.warn('Could not refresh active shipment from shared storage',error);
+    return false;
+  }
+}
+
 async function sharedRefreshHistory(render=true){
   try{
     const response=await fetch('/api/shipments',{cache:'no-store'});
     const result=await response.json();
     if(!response.ok)throw new Error(result.error||`Shared storage error ${response.status}`);
+
     sharedPersistenceConfigured=Boolean(result.configured);
     window.PREMIER_SHARED_STORAGE_CONFIGURED=sharedPersistenceConfigured;
     sharedRemoteRows=Array.isArray(result.shipments)?result.shipments:[];
+    sharedDeletedIds=new Set(
+      Array.isArray(result.deleted_ids)?result.deleted_ids:[]
+    );
+
+    // Remove locally cached rows the server says are deleted.
+    if(sharedDeletedIds.size){
+      const local=spBaseLoadManifestHistory();
+      sharedWriteLocalRows(local.filter(row=>!sharedDeletedIds.has(row.id)));
+      if(state?.manifestId&&sharedDeletedIds.has(state.manifestId)){
+        sharedClearActiveDeleted(state.manifestId,true);
+      }
+    }
+
+    // Any ID present remotely has successfully been shared at least once.
+    for(const remote of sharedRemoteRows){
+      sharedMarkLocalSynced(remote.id,remote.savedAt||'');
+    }
+
+    await sharedAdoptRemoteActiveIfNewer();
     sharedSetUi();
     if(render&&currentScreen==='history')spBaseRenderManifestHistory();
     return result;
@@ -85,6 +217,7 @@ async function sharedRefreshHistory(render=true){
     return null;
   }
 }
+
 
 function sharedScheduleSave(delay=800){
   if(!state?.units?.length)return;
@@ -108,8 +241,14 @@ async function sharedFlushShipment(){
       cache:'no-store'
     });
     const result=await response.json();
+
+    if(response.status===410&&result.deleted){
+      sharedClearActiveDeleted(result.id||snapshot.manifestId,true);
+      return false;
+    }
     if(response.status===503&&!result.configured){
       sharedPersistenceConfigured=false;
+      window.PREMIER_SHARED_STORAGE_CONFIGURED=false;
       sharedSetUi();
       return false;
     }
@@ -122,6 +261,11 @@ async function sharedFlushShipment(){
         result.shipment,
         ...sharedRemoteRows.filter(row=>row.id!==result.shipment.id)
       ];
+      sharedMarkLocalSynced(result.shipment.id,result.shipment.savedAt||'');
+      if(state?.manifestId===result.shipment.id){
+        state.sharedRevision=result.shipment.savedAt||state.sharedRevision||'';
+        try{localStorage.setItem(PREMIER_ACTIVE_KEY,JSON.stringify(state));}catch{}
+      }
     }
     sharedSetUi();
     return true;
@@ -137,6 +281,7 @@ async function sharedFlushShipment(){
   }
 }
 
+
 save=function(){
   spBaseSave();
   sharedScheduleSave();
@@ -145,26 +290,64 @@ save=function(){
 async function sharedFetchShipment(id){
   const response=await fetch('/api/shipments?id='+encodeURIComponent(id),{cache:'no-store'});
   const result=await response.json();
-  if(!response.ok)throw new Error(result.error||`Could not open shipment (${response.status})`);
+  if(!response.ok){
+    const error=new Error(result.error||`Could not open shipment (${response.status})`);
+    error.deleted=Boolean(result.deleted);
+    error.id=result.id||id;
+    error.status=response.status;
+    throw error;
+  }
   return result.shipment;
 }
 
 resumeManifest=async function(id){
-  const row=loadManifestHistory().find(item=>item.id===id);
-  if(row?._remoteNewer||!row?.snapshot){
+  if(sharedPersistenceConfigured){
     try{
       const remote=await sharedFetchShipment(id);
       if(remote?.snapshot){
+        const snapshot=cloneJson(remote.snapshot);
+        snapshot.sharedRevision=remote.savedAt||snapshot.sharedRevision||'';
         const local=spBaseLoadManifestHistory().filter(item=>item.id!==id);
-        spBaseSaveManifestHistory([{...remote,_remoteNewer:false},...local]);
+        spBaseSaveManifestHistory([
+          {
+            ...remote,
+            snapshot,
+            _remoteNewer:false,
+            _sharedSynced:true,
+            _sharedSavedAt:remote.savedAt||'',
+          },
+          ...local,
+        ]);
       }
     }catch(error){
+      if(error.deleted){
+        sharedClearActiveDeleted(error.id||id,false);
+        toast('That shipment was deleted on another device.');
+        spBaseRenderManifestHistory();
+        return;
+      }
       toast(error.message||'Could not load shared shipment');
       return;
     }
+  }else{
+    const row=loadManifestHistory().find(item=>item.id===id);
+    if(row?._remoteNewer||!row?.snapshot){
+      try{
+        const remote=await sharedFetchShipment(id);
+        if(remote?.snapshot){
+          const local=spBaseLoadManifestHistory().filter(item=>item.id!==id);
+          spBaseSaveManifestHistory([{...remote,_remoteNewer:false},...local]);
+        }
+      }catch(error){
+        toast(error.message||'Could not load shipment');
+        return;
+      }
+    }
   }
+
   return spBaseResumeManifest(id);
 };
+
 
 deleteManifest=async function(id,name='Shipment'){
   const rows=loadManifestHistory();
@@ -198,6 +381,7 @@ deleteManifest=async function(id,name='Shipment'){
       });
       const result=await response.json();
       if(!response.ok)throw new Error(result.error||'Could not delete shared shipment');
+      sharedDeletedIds.add(id);
     }catch(error){
       console.warn(error);
       toast('Deleted locally, but shared delete needs retry');
@@ -233,6 +417,25 @@ window.addEventListener('pagehide',()=>{
 
 setTimeout(async()=>{
   await sharedRefreshHistory(false);
-  if(state?.units?.length)sharedScheduleSave(250);
+
+  // Only push the local active copy after checking whether the server has a
+  // newer version or a deletion tombstone.
+  if(state?.units?.length&&!sharedDeletedIds.has(state.manifestId)){
+    const remote=sharedRemoteRows.find(row=>row.id===state.manifestId);
+    if(remote){
+      state.sharedRevision=remote.savedAt||state.sharedRevision||'';
+      sharedMarkLocalSynced(remote.id,remote.savedAt||'');
+    }
+    sharedScheduleSave(350);
+  }
   sharedSetUi();
 },120);
+
+setInterval(()=>{
+  if(document.visibilityState!=='visible'||!window.PREMIER_SESSION_AUTHENTICATED)return;
+  sharedRefreshHistory(currentScreen==='history');
+},15000);
+
+window.addEventListener('focus',()=>{
+  if(window.PREMIER_SESSION_AUTHENTICATED)sharedRefreshHistory(currentScreen==='history');
+});
