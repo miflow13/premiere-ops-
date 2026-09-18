@@ -22,7 +22,7 @@ function diWebsiteValue(){
 }
 function diActiveManifestStats(){
   if(!state?.units?.length)return {active:false,unresolved:0,unpriced:0,missingPhoto:0,pricedUnits:0,potentialProfit:0,cost:0,premierValue:0};
-  if(state.workflow?.syncedAt)return {active:false,unresolved:0,unpriced:0,missingPhoto:0,pricedUnits:0,potentialProfit:0,cost:0,premierValue:0};
+  if((typeof shipmentIsComplete==='function'&&shipmentIsComplete())||state.workflow?.syncedAt||state.workflow?.completedAt)return {active:false,unresolved:0,unpriced:0,missingPhoto:0,pricedUnits:0,potentialProfit:0,cost:0,premierValue:0};
   const gs=groups();
   const unresolved=gs.filter(g=>['not_found','error'].includes(state.enrichment?.[g.model]?.status)).length;
   const unpriced=gs.filter(g=>{const v=state.units[g.indexes[0]]?.premier;return v===null||v===undefined||v==='';}).length;
