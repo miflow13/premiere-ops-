@@ -1,5 +1,6 @@
-const LIVE_PRODUCT_EDITOR_VERSION=1;
+const LIVE_PRODUCT_EDITOR_VERSION=2;
 const lpeDrafts=new Map();
+const lpeOpenEditors=new Set();
 let lpeBulkRunning=false;
 
 function lpeWriteReady(){
@@ -99,6 +100,20 @@ async function premierUploadImageBlob(blob,filename='product-photo.jpg'){
 }
 window.premierUploadImageBlob=premierUploadImageBlob;
 
+async function lpeProcessPhotoForUpload(file,mode='original'){
+  if(mode!=='cutout')return {blob:file,filename:file.name||'product-photo.jpg',processed:false};
+  if(typeof loadBackgroundRemoval!=='function'||typeof blueCompositeBlob!=='function'){
+    throw new Error('Background removal is still loading. Refresh and try again.');
+  }
+  const mod=await loadBackgroundRemoval();
+  const removeBackground=mod?.default||mod?.removeBackground;
+  if(typeof removeBackground!=='function')throw new Error('Background remover could not load.');
+  const transparent=await removeBackground(file);
+  const showroom=await blueCompositeBlob(transparent);
+  const base=String(file.name||'product-photo').replace(/\.[^.]+$/,'').replace(/[^a-z0-9_-]+/gi,'-');
+  return {blob:showroom,filename:`${base||'product-photo'}-showroom.jpg`,processed:true};
+}
+
 async function premierCollectShipmentImages(g,data,first){
   const urls=[];
   state.wooUploadedImages=state.wooUploadedImages||{};
@@ -158,9 +173,14 @@ function lpeEditorMarkup(product){
         </div>
       </div>
       <section class="lpe-photos">
-        <div class="lpe-section-head"><div><strong>Website photos</strong><small>Add, remove, or choose the main image.</small></div>
-          <label class="btn secondary compact lpe-upload-photo ${canWrite?'':'disabled'}">＋ Add Photo<input type="file" class="lpe-photo-input" accept="image/jpeg,image/png,image/webp" hidden ${canWrite?'':'disabled'}></label>
+        <div class="lpe-section-head">
+          <div><strong>Website photos</strong><small>Add, remove, reorder, or turn a real appliance photo into the same Premier showroom image used during intake.</small></div>
+          <div class="lpe-photo-buttons">
+            <label class="btn secondary compact lpe-upload-photo ${canWrite?'':'disabled'}">＋ Add Photo<input type="file" class="lpe-photo-input" data-mode="original" accept="image/jpeg,image/png,image/webp" hidden ${canWrite?'':'disabled'}></label>
+            <label class="btn secondary compact lpe-upload-photo lpe-cutout ${canWrite?'':'disabled'}">✂ Remove Background<input type="file" class="lpe-photo-input" data-mode="cutout" accept="image/jpeg,image/png,image/webp" hidden ${canWrite?'':'disabled'}></label>
+          </div>
         </div>
+        <div class="lpe-photo-help">Remove Background cuts out the appliance in your browser and places it into Premier's showroom background before upload.</div>
         <div class="lpe-photo-grid">${draft.images.length?draft.images.map(lpeImageMarkup).join(''):'<div class="lpe-no-photos">No website photos yet.</div>'}</div>
       </section>
       <div class="lpe-save-row">
@@ -174,6 +194,9 @@ function lpeWireEditor(row,product){
   const editor=row.querySelector('.lpe-editor');if(!editor)return;
   const draft=lpeDraft(product);
   const title=editor.querySelector('.lpe-title'),description=editor.querySelector('.lpe-description'),status=editor.querySelector('.lpe-save-status');
+  const productId=Number(product.id);
+  editor.open=lpeOpenEditors.has(productId);
+  editor.addEventListener('toggle',()=>{if(editor.open)lpeOpenEditors.add(productId);else lpeOpenEditors.delete(productId);});
   title?.addEventListener('input',()=>{draft.name=title.value;lpeMarkDirty(product.id);});
   description?.addEventListener('input',()=>{draft.description=description.value;lpeMarkDirty(product.id);});
 
@@ -190,24 +213,28 @@ function lpeWireEditor(row,product){
 
   editor.querySelectorAll('.lpe-remove-image').forEach(button=>button.onclick=()=>{
     const index=Number(button.closest('.lpe-photo').dataset.index);
-    draft.images.splice(index,1);draft.dirty=true;renderLiveStoreRows();
+    draft.images.splice(index,1);draft.dirty=true;lpeOpenEditors.add(productId);renderLiveStoreRows();
   });
   editor.querySelectorAll('.lpe-main-photo').forEach(button=>button.onclick=()=>{
     const index=Number(button.closest('.lpe-photo').dataset.index),[image]=draft.images.splice(index,1);
-    if(image)draft.images.unshift(image);draft.dirty=true;renderLiveStoreRows();
+    if(image)draft.images.unshift(image);draft.dirty=true;lpeOpenEditors.add(productId);renderLiveStoreRows();
   });
-  editor.querySelector('.lpe-photo-input')?.addEventListener('change',async event=>{
+  editor.querySelectorAll('.lpe-photo-input').forEach(input=>input.addEventListener('change',async event=>{
     const file=event.target.files?.[0];if(!file)return;
-    const label=event.target.closest('label'),original=label.childNodes[0]?.textContent||'＋ Add Photo';
-    label.classList.add('disabled');status.textContent='Preparing and uploading photo…';
+    const mode=event.target.dataset.mode||'original',label=event.target.closest('label');
+    label.classList.add('disabled');
+    status.textContent=mode==='cutout'?'Removing background and building showroom image…':'Preparing and uploading photo…';
     try{
-      const uploaded=await premierUploadImageBlob(file,file.name||`${product.sku||product.id}-photo.jpg`);
-      draft.images.push({id:null,src:uploaded.url,name:file.name||'',alt:''});draft.dirty=true;
-      status.textContent='Photo added. Click Update Listing to publish it.';
+      const prepared=await lpeProcessPhotoForUpload(file,mode);
+      status.textContent=prepared.processed?'Uploading showroom image…':'Uploading photo…';
+      const uploaded=await premierUploadImageBlob(prepared.blob,prepared.filename||`${product.sku||product.id}-photo.jpg`);
+      draft.images.push({id:null,src:uploaded.url,name:prepared.filename||file.name||'',alt:''});draft.dirty=true;
+      status.textContent=prepared.processed?'Showroom photo ready. Click Update Listing to publish it.':'Photo added. Click Update Listing to publish it.';
+      lpeOpenEditors.add(productId);
       renderLiveStoreRows();
     }catch(error){status.textContent=error.message;toast(error.message);}
     finally{event.target.value='';label.classList.remove('disabled');}
-  });
+  }));
   editor.querySelector('.lpe-save')?.addEventListener('click',async event=>{
     const button=event.currentTarget;
     if(!lpeWriteReady()){toast('Sign in with live editing enabled first');return;}
@@ -227,6 +254,7 @@ function lpeWireEditor(row,product){
       const index=liveStoreState.products.findIndex(x=>Number(x.id)===Number(product.id));
       if(index>=0)liveStoreState.products[index]={...liveStoreState.products[index],...updated};
       lpeDrafts.delete(Number(product.id));
+      lpeOpenEditors.add(Number(product.id));
       renderLiveStoreRows();toast('Website listing updated ✓');
     }catch(error){
       status.textContent=error.message;toast(error.message);button.disabled=false;button.textContent='Update Listing';
@@ -246,7 +274,7 @@ function lpeEnsureToolbar(){
   const screen=document.getElementById('live-prices');if(!screen)return;
   const h2=screen.querySelector('.head h2'),p=screen.querySelector('.head p');
   if(h2)h2.textContent='Website Inventory';
-  if(p)p.textContent='Edit live WooCommerce prices, titles, descriptions, and product photos from one place.';
+  if(p)p.textContent='Find an appliance, make the change, then update the website. Prices, titles, descriptions, and photos are all in one place.';
   const toolbar=screen.querySelector('.lsp-toolbar');
   if(toolbar&&!document.getElementById('lpeFillDescriptions')){
     const button=document.createElement('button');button.id='lpeFillDescriptions';button.className='btn secondary';button.textContent='✨ Fill Missing Descriptions';
@@ -326,10 +354,10 @@ lpeCss.textContent=`
 .lpe-fields input,.lpe-fields textarea{width:100%;border:1px solid #cfd6dd;border-radius:12px;background:#fff;padding:10px 12px;font:inherit;color:var(--ink)}
 .lpe-fields input{height:45px}.lpe-fields textarea{resize:vertical;min-height:105px;line-height:1.5}
 .lpe-description-actions{display:flex;align-items:center;gap:9px}.lpe-description-actions span{font-size:9px;color:var(--muted)}
-.lpe-section-head{display:flex;justify-content:space-between;align-items:center;gap:10px}.lpe-section-head strong{display:block;font-size:12px}.lpe-section-head small{display:block;color:var(--muted);font-size:9px;margin-top:2px}
+.lpe-section-head{display:flex;justify-content:space-between;align-items:center;gap:12px}.lpe-section-head strong{display:block;font-size:12px}.lpe-section-head small{display:block;color:var(--muted);font-size:9px;margin-top:2px;max-width:620px}.lpe-photo-buttons{display:flex;gap:7px;flex-wrap:wrap;justify-content:flex-end}.lpe-cutout{background:#edf4f8!important;border-color:#cbdbe7!important;color:var(--navy)!important}.lpe-photo-help{margin-top:8px;padding:8px 10px;border-radius:10px;background:#f7f9fb;color:var(--muted);font-size:8px;line-height:1.45}
 .lpe-photo-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin-top:9px}.lpe-photo{border:1px solid var(--line);border-radius:11px;overflow:hidden;background:#f6f8fa}.lpe-photo img{display:block;width:100%;aspect-ratio:1;object-fit:contain;background:#fff}.lpe-photo-actions{display:flex;gap:5px;align-items:center;padding:6px}.lpe-photo-actions .btn{font-size:8px;padding:6px;min-height:28px}.lpe-main-badge{font-size:8px;font-weight:900;color:var(--good);background:var(--goodbg);padding:5px 7px;border-radius:999px}.lpe-no-photos{grid-column:1/-1;padding:18px;text-align:center;color:var(--muted);font-size:10px;border:1px dashed var(--line);border-radius:11px}
 .lpe-upload-photo.disabled{opacity:.5;pointer-events:none}.lpe-save-row{display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid var(--line);padding-top:12px}.lpe-save-status{color:var(--muted);font-size:9px}.lpe-save{min-width:145px}
-@media(max-width:900px){.lpe-photo-grid{grid-template-columns:repeat(3,1fr)}}@media(max-width:600px){.lpe-description-actions,.lpe-save-row,.lpe-section-head{align-items:stretch;flex-direction:column}.lpe-photo-grid{grid-template-columns:repeat(2,1fr)}.lpe-save{width:100%}}
+@media(max-width:900px){.lpe-photo-grid{grid-template-columns:repeat(3,1fr)}}@media(max-width:600px){.lpe-description-actions,.lpe-save-row,.lpe-section-head{align-items:stretch;flex-direction:column}.lpe-photo-buttons{display:grid;grid-template-columns:1fr}.lpe-photo-buttons .btn{width:100%;justify-content:center}.lpe-photo-grid{grid-template-columns:repeat(2,1fr)}.lpe-save{width:100%}}
 `;
 document.head.appendChild(lpeCss);
 
