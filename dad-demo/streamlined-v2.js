@@ -186,7 +186,13 @@ async function syncShipmentToWoo(){
   async function worker(){while(cursor<gs.length){const g=gs[cursor++];try{const result=await syncOneProduct(g);results.push({model:g.model,...result});state.websiteDrafts[g.model]=result;}catch(error){errors.push({model:g.model,error:error.message});}save();}}
   await Promise.all(Array.from({length:Math.min(4,gs.length)},()=>worker()));
   w.syncResults={results,errors,at:new Date().toISOString()};
-  if(errors.length){save();toast(`${errors.length} product${errors.length===1?'':'s'} failed to sync`);renderGuidedDashboard();return;}
+  if(errors.length){
+    save();
+    const first=errors[0],more=errors.length>1?` · +${errors.length-1} more`:'';
+    toast(`Sync failed · ${first.model}: ${first.error}${more}`);
+    renderGuidedDashboard();
+    return;
+  }
   w.syncedAt=new Date().toISOString();w.completedAt=w.syncedAt;state.status='Published to Website';save();toast('Shipment synced to WooCommerce');renderGuidedDashboard();
 }
 
