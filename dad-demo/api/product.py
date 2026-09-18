@@ -11,6 +11,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from auth_guard import session_valid, write_enabled
+from product_text import clean_product_title
 
 
 def auth_headers(ck, cs):
@@ -147,10 +148,10 @@ class handler(BaseHTTPRequestHandler):
 
             update = {}
             if "name" in data:
-                name = str(data.get("name") or "").strip()
+                name = clean_product_title(data.get("name"))
                 if not name:
                     return self._json(400, {"error": "Product title cannot be blank."})
-                update["name"] = name[:240]
+                update["name"] = name
             if "description" in data:
                 update["description"] = replace_overview(existing.get("description") or "", data.get("description"))
             if "images" in data:
