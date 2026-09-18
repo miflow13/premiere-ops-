@@ -1,0 +1,26 @@
+name: Premier Intake code checks
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "dad-demo/**/*.py"
+      - "dad-demo/**/*.js"
+      - ".github/workflows/code-check.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Check Python API syntax
+        run: python -m py_compile dad-demo/api/*.py
+      - name: Check JavaScript syntax
+        run: |
+          for file in dad-demo/*.js; do
+            node --check "$file"
+          done
