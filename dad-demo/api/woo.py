@@ -14,6 +14,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from auth_guard import session_valid, write_enabled as live_write_enabled
+from product_text import clean_product_title
 
 
 def html_description(description, features, specs, brand="", model="", item=""):
@@ -171,7 +172,7 @@ class handler(BaseHTTPRequestHandler):
             specs = data.get("specs") or {}
 
             product = {
-                "name": data.get("title") or model or "Appliance",
+                "name": clean_product_title(data.get("title")) or model or "Appliance",
                 "type": "simple",
                 "status": status,
                 "sku": model,
