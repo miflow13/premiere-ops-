@@ -8,6 +8,7 @@ const spBaseResumeManifest=resumeManifest;
 const spBaseSaveFinishLater=saveFinishLater;
 
 let sharedPersistenceConfigured=false;
+window.PREMIER_SHARED_STORAGE_CONFIGURED=false;
 let sharedRemoteRows=[];
 let sharedSaveTimer=null;
 let sharedSaving=false;
@@ -71,12 +72,14 @@ async function sharedRefreshHistory(render=true){
     const result=await response.json();
     if(!response.ok)throw new Error(result.error||`Shared storage error ${response.status}`);
     sharedPersistenceConfigured=Boolean(result.configured);
+    window.PREMIER_SHARED_STORAGE_CONFIGURED=sharedPersistenceConfigured;
     sharedRemoteRows=Array.isArray(result.shipments)?result.shipments:[];
     sharedSetUi();
     if(render&&currentScreen==='history')spBaseRenderManifestHistory();
     return result;
   }catch(error){
     sharedPersistenceConfigured=false;
+    window.PREMIER_SHARED_STORAGE_CONFIGURED=false;
     sharedSetUi();
     console.warn('Shared shipment history unavailable',error);
     return null;
@@ -113,6 +116,7 @@ async function sharedFlushShipment(){
     if(!response.ok)throw new Error(result.error||`Shared save failed (${response.status})`);
 
     sharedPersistenceConfigured=Boolean(result.configured);
+    window.PREMIER_SHARED_STORAGE_CONFIGURED=sharedPersistenceConfigured;
     if(result.shipment){
       sharedRemoteRows=[
         result.shipment,
