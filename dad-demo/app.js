@@ -95,7 +95,11 @@ function groups(){
 }
 function totalMsrp(){return state?.units?.reduce((sum,u)=>sum+(Number(u.msrp)||0),0)||0;}
 function show(id){
+  const requested=id;
+  id=window.premierRuntime?.resolveRoute(id)||id;
   if(['home','review','catalog','prices','photos','customer'].includes(id)&&!state?.units?.length)id='upload';
+  const from=currentScreen;
+  window.premierRuntime?.emit('route:before',{from,to:id,requested});
   currentScreen=id;
   document.querySelectorAll('.screen').forEach(el=>el.classList.toggle('active',el.id===id));
   window.scrollTo({top:0,behavior:'smooth'});
@@ -106,6 +110,7 @@ function show(id){
   if(id==='prices'){priceIndex=0;renderPrice();}
   if(id==='photos'){unitIndex=Math.min(unitIndex,Math.max(0,state.units.length-1));renderUnit();}
   if(id==='customer')renderCustomerPreview();
+  window.premierRuntime?.emit('route:after',{from,to:id,requested});
 }
 document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>show(b.dataset.go));
 document.getElementById('brandHome').onclick=()=>show('landing');
