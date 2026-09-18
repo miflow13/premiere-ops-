@@ -103,8 +103,7 @@ async function updateLiveWebsiteProduct(button){
   }catch(error){toast(error.message);button.disabled=false;button.textContent='Update Website';}
 }
 
-const lspBaseShow=show;
-show=function(id){ensureLiveStoreEntryPoints();lspBaseShow(id);if(id==='live-prices'&&!liveStoreState.loaded)loadLiveStorePrices(true);};
+PremierHooks.on('screen:shown',({id})=>{ensureLiveStoreEntryPoints();if(id==='live-prices'&&!liveStoreState.loaded)loadLiveStorePrices(true);});
 const lspBaseRefresh=typeof refreshPersistenceControls==='function'?refreshPersistenceControls:null;
 if(lspBaseRefresh){refreshPersistenceControls=function(){lspBaseRefresh();ensureLiveStoreEntryPoints();};}
 
