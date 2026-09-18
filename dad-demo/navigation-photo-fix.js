@@ -107,13 +107,7 @@ window.premierRuntime?.on('route:after',({to})=>{
   if(to==='photos')setTimeout(npRefreshPhotoScreen,0);
 });
 
-if(typeof refreshPersistenceControls==='function'){
-  const npBaseRefreshControls=refreshPersistenceControls;
-  refreshPersistenceControls=function(){
-    npBaseRefreshControls();
-    npEnsureHeader();
-  };
-}
+window.premierRuntime?.on('persistence:controls:after',()=>npEnsureHeader());
 window.premierRuntime?.on('photos:restored',()=>{
   if(currentScreen==='photos'&&state?.units?.length)renderUnit();
 });
