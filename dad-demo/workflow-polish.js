@@ -62,8 +62,7 @@ function enhancePricingList(){
   });
 }
 
-const wpBaseRenderPricingList=renderPricingList;
-renderPricingList=function(){wpBaseRenderPricingList();enhancePricingList();renderWorkflowStrip('prices');};
+PremierHooks.on('pricing-list:rendered',()=>{enhancePricingList();renderWorkflowStrip('prices');});
 
 function polishWorkflowState(){
   if(!state?.units?.length)return {details:false,review:false,prices:false,photos:false};
