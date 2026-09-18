@@ -5,6 +5,15 @@ const root=path.resolve(__dirname,'..');
 const gate=fs.readFileSync(path.join(root,'access-gate.js'),'utf8');
 const localScripts=[...gate.matchAll(/'\.\/([^']+\.js)'/g)].map(match=>match[1]);
 const failures=[];
+const dashboardV2=fs.readFileSync(path.join(root,'dashboard-v2.js'),'utf8');
+const dashboardV2CssPath=path.join(root,'dashboard-v2.css');
+
+if(!fs.existsSync(dashboardV2CssPath)){
+  failures.push('dashboard-v2.css: visible dashboard styling must live in a stylesheet');
+}
+if(/createElement\(['\"]style['\"]\)/.test(dashboardV2)){
+  failures.push('dashboard-v2.js: do not inject dashboard CSS from JavaScript; keep it in dashboard-v2.css');
+}
 
 if(!gate.includes("payload?.authenticated===false")){
   failures.push('access-gate.js: session expiry must require an explicit authenticated:false API response');

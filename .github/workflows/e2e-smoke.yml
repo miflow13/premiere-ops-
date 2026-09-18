@@ -6,6 +6,7 @@ on:
       - "test/e2e-*"
       - "fix/**"
       - "feat/**"
+      - "refactor/**"
     paths:
       - "dad-demo/**"
       - ".github/workflows/e2e-smoke.yml"

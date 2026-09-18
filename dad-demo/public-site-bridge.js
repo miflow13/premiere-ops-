@@ -136,7 +136,7 @@ window.premierRuntime?.on('operations-dashboard:load:before',async context=>{
 window.premierRuntime?.on('render:operations-dashboard:after',()=>{
   if(opsDashboardState.source!=='public-site')return;
   const notice=document.getElementById('opsConnectionNotice');
-  if(notice&&!opsDashboardState.error)notice.innerHTML='<div class="note"><strong>Live public website data:</strong> dashboard inventory and prices are being read from premierappliancesolution.com now. Exact physical stock quantities and write actions will become available when the WooCommerce API is connected.</div>';
+  if(notice&&!opsDashboardState.error)notice.innerHTML='<div class="note"><strong>Live public website data:</strong> dashboard inventory and prices are being read from premierappliancesolution.com now. Write actions become available when the WooCommerce API is connected.</div>';
   const cards=[...document.querySelectorAll('#opsMetrics .ops-metric')];
   if(cards[1]){
     const value=cards[1].querySelector('strong'),label=cards[1].querySelector('b'),note=cards[1].querySelector('small');
@@ -146,11 +146,9 @@ window.premierRuntime?.on('render:operations-dashboard:after',()=>{
   }
   if(cards[2]){
     const value=cards[2].querySelector('strong'),label=cards[2].querySelector('b'),note=cards[2].querySelector('small');
-    if(value)value.textContent='—';if(label)label.textContent='Low stock';if(note)note.textContent='Exact quantities are not exposed on the public website';
+    if(value)value.textContent='—';if(label)label.textContent='Added this week';if(note)note.textContent='Website publish dates require the WooCommerce API';
   }
   const meta=document.getElementById('opsBreakdownMeta');if(meta)meta.textContent=`${opsDashboardState.total||0} live website listings`;
-  document.querySelectorAll('#opsBreakdown .ops-bar-row span').forEach(span=>{span.textContent=span.textContent.replace(/tracked units?/gi,'listings');});
-  const low=document.getElementById('opsLowStock');if(low)low.innerHTML='<div class="ops-empty">The public store shows what is listed, but not exact quantity-on-hand. Low-stock alerts will become exact when WooCommerce stock data is connected.</div>';
   const weekly=document.querySelectorAll('#opsWeeklyActivity .ops-weekly > div');if(weekly[1]){const value=weekly[1].querySelector('strong');if(value)value.textContent='—';const label=weekly[1].querySelector('span');if(label)label.textContent='website additions (API needed for dates)';}
 });
 

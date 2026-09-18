@@ -6,6 +6,8 @@ on:
     paths:
       - "dad-demo/**/*.py"
       - "dad-demo/**/*.js"
+      - "dad-demo/**/*.css"
+      - "dad-demo/**/*.html"
       - ".github/workflows/code-check.yml"
   workflow_dispatch:
 

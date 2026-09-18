@@ -48,8 +48,6 @@ function diAttentionItems(){
   if(active.unresolved)items.push({count:active.unresolved,label:`product lookup${active.unresolved===1?'':'s'} need attention`,go:'fixes'});
   if(active.unpriced)items.push({count:active.unpriced,label:`model${active.unpriced===1?'':'s'} need a Premier price`,go:'prices'});
   if(active.missingPhoto)items.push({count:active.missingPhoto,label:`unit${active.missingPhoto===1?'':'s'} missing a listing image`,go:'photos'});
-  const low=(opsDashboardState?.source==='woocommerce-api'&&typeof opsLowStock==='function')?(opsDashboardState.products||[]).filter(opsLowStock).length:0;
-  if(low)items.push({count:low,label:`website item${low===1?'':'s'} low or out of stock`,go:'live-prices'});
   const unfinished=diIncompleteHistoryCount();
   if(!active.active&&unfinished)items.push({count:unfinished,label:`saved shipment${unfinished===1?'':'s'} still in progress`,go:'history'});
   return items;
