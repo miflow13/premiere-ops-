@@ -163,7 +163,13 @@ async function resumeManifest(id){
   // Keep the exact saved finder state from the originating device. Missing or
   // failed models can be retried explicitly from Product Details.
 }
-function saveFinishLater(){if(!state?.units?.length)return;upsertManifestHistory('finish-later');localStorage.setItem(PREMIER_ACTIVE_KEY,JSON.stringify(state));show('landing');toast('Saved. You can finish this shipment later.');}
+function saveFinishLater(){
+  if(!state?.units?.length)return;
+  save({reason:'finish-later',immediate:true});
+  window.premierRuntime?.emit('shipment:save-later',{manifestId:state.manifestId});
+  show('landing');
+  toast('Saved. You can finish this shipment later.');
+}
 function startNewManifest(){
   if(state?.units?.length)upsertManifestHistory('new-manifest');
   if(!confirm('Start a new manifest? Your current shipment will stay in Manifest History.'))return;
