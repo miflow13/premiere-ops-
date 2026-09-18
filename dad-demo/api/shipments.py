@@ -52,10 +52,8 @@ def progress_for(snapshot):
     )
     done = sum(bool(x) for x in (details, review, prices, photos))
     label = (
-        "Synced"
-        if workflow.get("syncedAt")
-        else "Complete"
-        if workflow.get("completedAt")
+        "Complete"
+        if workflow.get("completedAt") or workflow.get("syncedAt")
         else f"{done}/4 steps"
     )
     return {"done": done, "total": 4, "label": label}
@@ -71,8 +69,8 @@ def summary_for(snapshot):
     total_msrp = sum(float(unit.get("msrp") or 0) for unit in units)
     workflow = dict(snapshot.get("workflow") or {})
     status = (
-        "Published to Website"
-        if workflow.get("syncedAt")
+        "Complete"
+        if workflow.get("completedAt") or workflow.get("syncedAt")
         else snapshot.get("status")
         or "In progress"
     )
