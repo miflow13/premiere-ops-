@@ -21,7 +21,7 @@ _spec.loader.exec_module(_base)
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from auth_guard import session_valid
-from product_text import clean_product_title
+from product_text import clean_product_title, clean_product_description
 
 RETAILERS = (
     "homedepot.com",
@@ -109,6 +109,35 @@ _base.DOMAIN_BRAND.update(EXTRA_DOMAIN_BRAND)
 
 MANUFACTURER_DOMAINS = tuple(getattr(_base, "DOMAIN_BRAND", {}).keys())
 TRUSTED_PRODUCT_DOMAINS = tuple(dict.fromkeys(RETAILERS + MANUFACTURER_DOMAINS))
+
+BRAND_DISPLAY = {
+    "ge profile": "GE Profile",
+    "ge": "GE Appliances",
+    "ge appliances": "GE Appliances",
+    "cafe": "Café",
+    "café": "Café",
+    "jenn-air": "JennAir",
+    "jennair": "JennAir",
+    "speedqueen": "Speed Queen",
+    "speed queen": "Speed Queen",
+    "fisher paykel": "Fisher & Paykel",
+    "fisher & paykel": "Fisher & Paykel",
+    "thor": "THOR Kitchen",
+}
+BRAND_ROOT_ALIASES = {
+    "ge profile": "ge",
+    "ge appliances": "ge",
+    "ge": "ge",
+    "jenn air": "jennair",
+    "jennair": "jennair",
+    "fisher and paykel": "fisher paykel",
+    "fisher paykel": "fisher paykel",
+    "speed queen": "speed queen",
+    "speedqueen": "speed queen",
+    "thor kitchen": "thor",
+    "thor": "thor",
+}
+
 BLOCKED_DISCOVERY_HOSTS = (
     "facebook.com", "instagram.com", "pinterest.com", "youtube.com",
     "tiktok.com", "reddit.com", "ebay.com", "amazon.com", "walmart.com",
@@ -118,6 +147,82 @@ BLOCKED_DISCOVERY_HOSTS = (
 def _host_matches(host, domains):
     host = str(host or "").lower().split(":", 1)[0].rstrip(".")
     return any(host == domain or host.endswith("." + domain) for domain in domains)
+
+
+def _brand_key(value):
+    text = html.unescape(str(value or "")).lower()
+    text = text.replace("&", " and ")
+    text = re.sub(r"\bappliances?\b", " appliances ", text)
+    text = re.sub(r"[^a-z0-9]+", " ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return BRAND_ROOT_ALIASES.get(text, text)
+
+
+def _brands_compatible(left, right):
+    if not left or not right:
+        return True
+    return _brand_key(left) == _brand_key(right)
+
+
+def _brand_from_hint(hint):
+    text = html.unescape(str(hint or "")).lower()
+    # Longest brand token wins so "GE Profile" is not reduced to "GE".
+    for token in sorted(getattr(_base, "BRANDS", {}), key=len, reverse=True):
+        if re.search(r"\b" + re.escape(token) + r"\b", text, re.I):
+            if token in BRAND_DISPLAY:
+                return BRAND_DISPLAY[token]
+            domains = getattr(_base, "BRANDS", {}).get(token) or ()
+            for domain in domains:
+                display = getattr(_base, "DOMAIN_BRAND", {}).get(domain)
+                if display:
+                    return display
+            return token.title()
+    return ""
+
+
+def _known_brand_in_title(title):
+    text = html.unescape(str(title or "")).lower()
+    found = []
+    for token in sorted(getattr(_base, "BRANDS", {}), key=len, reverse=True):
+        if len(token) < 2:
+            continue
+        if re.search(r"\b" + re.escape(token) + r"\b", text, re.I):
+            display = BRAND_DISPLAY.get(token, token.title())
+            if not any(_brands_compatible(display, x) for x in found):
+                found.append(display)
+    return found
+
+
+def _identity_score(item, expected_brand=""):
+    score = 0
+    if item.get("_manufacturer"):
+        score += 120
+    elif item.get("_retailer"):
+        score += 55
+    elif item.get("_trusted_source"):
+        score += 35
+    if item.get("_match_strength") == "exact":
+        score += 50
+    source = str(item.get("title_source") or "")
+    score += {
+        "product-jsonld": 40,
+        "h1": 24,
+        "og:title": 20,
+        "markdown-h1": 14,
+        "twitter:title": 10,
+        "reader-title": 4,
+        "html-title": 0,
+        "manifest": -5,
+    }.get(source, 0)
+    brand = str(item.get("brand") or "")
+    if expected_brand and brand:
+        score += 25 if _brands_compatible(expected_brand, brand) else -160
+    if item.get("_identity_conflict"):
+        score -= 200
+    title = clean_product_title(item.get("title") or "")
+    if _model_match_strength(item.get("model") or "", title=title) == "exact":
+        score += 12
+    return score
 
 
 def _is_public_web_url(url):
@@ -552,16 +657,16 @@ def _marketing_description(page, fallback=""):
         for raw in match.group(1).splitlines():
             if raw.lstrip().startswith(("-", "*", "•", "#", "|")):
                 continue
-            value = _clean(raw)
+            value = clean_product_description(raw, 700)
             if len(value) >= 35 and not BAD_PAGE.search(value):
                 paragraphs.append(value)
             if sum(map(len, paragraphs)) >= 1200:
                 break
-        description = " ".join(paragraphs)[:1600]
+        description = clean_product_description(" ".join(paragraphs), 1600)
         if len(description) >= 70:
             return description
 
-    fallback = _clean(fallback)
+    fallback = clean_product_description(fallback, 1600)
     if len(fallback) >= 70 and not BAD_PAGE.search(fallback):
         return fallback
     return ""
@@ -663,12 +768,31 @@ def _evaluate_retailer(url, model, hint):
         markdown_specs,
     )
     item["features"] = _features_from_page(page, item.get("features") or [])
-    description = _marketing_description(page, item.get("description") or "")
+    structured_description = clean_product_description(item.get("description") or "", 1600)
+    description = structured_description or _marketing_description(page, "")
     if description:
         item["description"] = description
+    item["title"] = clean_product_title(item.get("title") or "")
     item["_page_source"] = via
     item["_retailer"] = _host_matches(host, RETAILERS)
     item["_manufacturer"] = _host_matches(host, MANUFACTURER_DOMAINS)
+
+    expected_brand = _brand_from_hint(hint)
+    candidate_brand = _clean(item.get("brand") or "")
+    if expected_brand and candidate_brand and not _brands_compatible(expected_brand, candidate_brand):
+        item["_identity_conflict"] = True
+        # A retailer with a conflicting brand is not safe identity evidence.
+        # Manufacturer conflicts are retained only for human review.
+        if item["_retailer"] and not item["_manufacturer"]:
+            return None
+
+    title_brands = _known_brand_in_title(item.get("title") or "")
+    if expected_brand and title_brands and not any(
+        _brands_compatible(expected_brand, brand) for brand in title_brands
+    ):
+        item["_identity_conflict"] = True
+        if item["_retailer"] and not item["_manufacturer"]:
+            return None
     return item
 
 def _extract_search_urls(page):
@@ -955,11 +1079,17 @@ def _manufacturer_fallback(model, hint):
             for x in (_clean_feature(v) for v in item.get("features") or [])
             if x
         ][:10]
+        item["title"] = clean_product_title(item.get("title") or "")
+        item["description"] = clean_product_description(item.get("description") or "", 1600)
         item["_retailer"] = False
         item["_manufacturer"] = True
         item["_trusted_source"] = True
         item["_match_strength"] = match_strength
         item["exact"] = match_strength == "exact"
+        expected_brand = _brand_from_hint(hint)
+        candidate_brand = _clean(item.get("brand") or "")
+        if expected_brand and candidate_brand and not _brands_compatible(expected_brand, candidate_brand):
+            item["_identity_conflict"] = True
         return item, match_strength
 
     matches = []
