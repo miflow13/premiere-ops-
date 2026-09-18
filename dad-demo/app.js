@@ -29,8 +29,10 @@ function loadState(){
   return null;
 }
 function save(){
+  window.PremierHooks?.emit('state:before-save',{state});
   if(state)localStorage.setItem(STORE_KEY,JSON.stringify(state));
   updateStats();
+  window.PremierHooks?.emit('state:saved',{state});
 }
 function toast(message){
   const t=document.getElementById('toast');
@@ -95,6 +97,7 @@ function groups(){
 }
 function totalMsrp(){return state?.units?.reduce((sum,u)=>sum+(Number(u.msrp)||0),0)||0;}
 function show(id){
+  id=window.PremierHooks?.pipe('screen:resolve',id,{state,currentScreen})??id;
   if(['home','review','catalog','prices','photos','customer'].includes(id)&&!state?.units?.length)id='upload';
   currentScreen=id;
   document.querySelectorAll('.screen').forEach(el=>el.classList.toggle('active',el.id===id));
@@ -106,6 +109,7 @@ function show(id){
   if(id==='prices'){priceIndex=0;renderPrice();}
   if(id==='photos'){unitIndex=Math.min(unitIndex,Math.max(0,state.units.length-1));renderUnit();}
   if(id==='customer')renderCustomerPreview();
+  window.PremierHooks?.emit('screen:shown',{id,state,currentScreen});
 }
 document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>show(b.dataset.go));
 document.getElementById('brandHome').onclick=()=>show('landing');
