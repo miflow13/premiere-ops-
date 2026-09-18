@@ -6,6 +6,7 @@ function guidedCounts(){
   const researched=gs.filter(g=>['found','review','not_found','error'].includes(state.enrichment?.[g.model]?.status)).length;
   const matched=gs.filter(g=>['found','review'].includes(state.enrichment?.[g.model]?.status)).length;
   const unresolved=gs.filter(g=>['not_found','error'].includes(state.enrichment?.[g.model]?.status)).length;
+  const active=gs.filter(g=>state.enrichment?.[g.model]?.status==='searching').length;
   const searching=gs.length-researched;
   const priced=gs.filter(g=>{
     const value=state.units[g.indexes[0]]?.premier;
@@ -16,13 +17,13 @@ function guidedCounts(){
     const tag=photoCount(u,'tag')>0;
     return main&&tag;
   }).length;
-  return {gs,workflow,researched,matched,unresolved,searching,priced,photoReady};
+  return {gs,workflow,researched,matched,unresolved,searching,active,priced,photoReady};
 }
 
 function guidedNextStep(){
   const c=guidedCounts();
   if(!c)return {key:'upload',label:'Add Manifest',sub:'Start by uploading a shipment manifest.',go:'upload'};
-  if(c.searching>0)return {key:'researching',label:`Researching ${c.researched} of ${c.gs.length} models…`,sub:'Premier Intake is finding titles, specifications, and stock photos automatically.',disabled:true};
+  if(c.searching>0)return {key:'researching',label:`Researching ${c.researched} of ${c.gs.length} models${c.active?` · ${c.active} active`:''}…`,sub:'Premier Intake is finding titles, specifications, and stock photos automatically.',disabled:true};
   if(c.unresolved>0)return {key:'catalog',label:`Fix ${c.unresolved} product match${c.unresolved===1?'':'es'}`,sub:'Only the models that need attention are blocking the shipment.',go:'catalog'};
   if(!c.workflow.reviewed)return {key:'review',label:'Review Shipment',sub:'Check the researched titles and key specifications, then approve the shipment.',go:'review'};
   if(c.priced<c.gs.length)return {key:'prices',label:`Continue Pricing · ${c.priced}/${c.gs.length}`,sub:'MSRP is already filled. Enter the Premier price and move to the next model.',go:'prices'};
@@ -35,7 +36,7 @@ function guidedStepRows(){
   const c=guidedCounts();if(!c)return[];
   const researchDone=c.searching===0&&c.unresolved===0;
   return [
-    {key:'research',title:'Product details',desc:c.searching?`${c.researched}/${c.gs.length} researched`:c.unresolved?`${c.unresolved} need attention`:`${c.matched}/${c.gs.length} matched`,done:researchDone,go:'catalog',auto:true},
+    {key:'research',title:'Product details',desc:c.searching?`${c.researched}/${c.gs.length} researched${c.active?` · ${c.active} active`:''}`:c.unresolved?`${c.unresolved} need attention`:`${c.matched}/${c.gs.length} matched`,done:researchDone,go:'catalog',auto:true},
     {key:'review',title:'Review shipment',desc:c.workflow.reviewed?'Approved':'Check names, specs, quantity, MSRP, and cost',done:Boolean(c.workflow.reviewed),go:'review'},
     {key:'prices',title:'Premier prices',desc:`${c.priced}/${c.gs.length} models priced`,done:c.priced===c.gs.length,go:'prices'},
     {key:'photos',title:'Photos & unit tags',desc:`${c.photoReady}/${state.units.length} units ready`,done:c.photoReady===state.units.length,go:'photos'}
