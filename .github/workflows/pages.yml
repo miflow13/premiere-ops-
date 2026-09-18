@@ -1,9 +1,9 @@
 name: Deploy Premier Intake to GitHub Pages
 
+# Premier Intake requires authenticated serverless APIs and is deployed on Vercel.
+# Keep this static build available only as an explicit UI-preview tool; it is
+# not a production deployment target.
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
 
 permissions:
