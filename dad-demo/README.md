@@ -1,23 +1,58 @@
-# Premier Intake dynamic workflow demo
+# Premier Intake
 
-This demo is intentionally not hardcoded to one shipment.
+Premier Intake is an internal operations tool for Premier Appliance Solutions. It turns appliance shipment manifests into researched, priced, photographed WooCommerce inventory and preserves completed shipments as documentation.
 
-## Flow
+## Production workflow
 
-1. Upload any XLSX/XLS/CSV manifest containing a recognizable model-number column.
-2. The browser importer creates one physical inventory unit per manifest row with a model number.
-3. Unique model numbers are sent to `api/enrich.py`, which searches public product pages and extracts a product title, description, brand, source, and specifications when an exact model match can be verified.
-4. Results are marked Verified, Needs review, or Not found. Missing details are not invented.
-5. Retail can start from manifest MSRP; Premier price stays blank until entered.
-6. Main photos are processed locally with background removal and a temporary `#2F6FA6` blue background. Photos can be removed and replaced.
-7. `api/woo.py` prepares WooCommerce product drafts containing the model/SKU, description, specifications, price, and stock quantity.
+1. Import an XLSX/XLS/CSV manifest.
+2. Research unique model numbers against exact-model public sources.
+3. Resolve only products that need human attention.
+4. Review shipment quantities and product information.
+5. Price inventory from one list. Current website price, MSRP, internal cost, and Premier price remain distinct.
+6. Add listing photos or use verified exact-model stock images. Main photos can have their background removed and be placed in Premier's showroom scene.
+7. Finish once and sync matching SKUs to WooCommerce.
+8. The shipment becomes **Complete** and is archived in Shipment History.
+9. Any later title, description, price, or photo changes happen through **Website Inventory** without reopening the shipment.
 
-Without WooCommerce environment variables, website draft creation is a safe simulation.
+## Website Inventory
 
-## Optional staging WooCommerce variables
+Website Inventory reads live WooCommerce products and supports:
 
+- retail and Premier/sale price editing
+- title editing
+- product description editing
+- exact-model description autofill
+- bulk fill of missing descriptions
+- cleanup of retailer/store names from product titles
+- adding/removing/reordering photos
+- choosing the main product photo
+- background removal + Premier showroom composition for new photos
+
+## Data and synchronization
+
+- Postgres is the shared authority for shipment snapshots/history.
+- Shared saves use revision checks so an older device cannot silently overwrite newer work.
+- Deleted shipments use tombstones to prevent stale clients from recreating them.
+- Completed shipments are immutable documentation records.
+- Browser localStorage/IndexedDB are local cache and photo-working layers.
+
+## Required environment variables
+
+- `PREMIER_APP_PASSWORD`
+- `DATABASE_URL` or `POSTGRES_URL`
 - `WC_BASE_URL`
 - `WC_CONSUMER_KEY`
 - `WC_CONSUMER_SECRET`
+- `WC_WRITE_ENABLED=true`
 
-Use a staging WooCommerce site and a dedicated least-privilege API key before enabling live draft creation. Do not use the owner's main WordPress password.
+Optional:
+
+- `JINA_API_KEY`
+
+Use a dedicated least-privilege WooCommerce API key. Do not use the owner's WordPress password.
+
+## Safety and quality
+
+Live WooCommerce mutations require both a signed-in Premier session and `WC_WRITE_ENABLED`. Product updates use exact WooCommerce SKU/model matching. Research results can be Found, Review, Not Found, or Error; weak model matches are not silently treated as exact.
+
+See [STABILITY_AUDIT.md](./STABILITY_AUDIT.md) for architecture risks and the next recommended hardening work.
