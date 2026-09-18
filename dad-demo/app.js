@@ -124,6 +124,7 @@ function updateStats(){
   const gs=groups();
   const found=gs.filter(g=>state.enrichment?.[g.model]?.status==='found').length;
   const done=gs.filter(g=>['found','review','not_found','error'].includes(state.enrichment?.[g.model]?.status)).length;
+  const active=gs.filter(g=>state.enrichment?.[g.model]?.status==='searching').length;
   const drafts=Object.keys(state.websiteDrafts||{}).length;
   document.getElementById('sUnits').textContent=state.units.length;
   document.getElementById('sModels').textContent=gs.length;
@@ -133,7 +134,7 @@ function updateStats(){
   document.getElementById('homeShipmentName').textContent=state.shipmentName;
   document.getElementById('homeMeta').textContent=`${state.units.length} appliances · ${gs.length} models · saved in this browser`;
   const pill=document.getElementById('researchPill');
-  if(researchRunning){pill.textContent=`Researching ${done}/${gs.length}`;pill.className='status-pill work';}
+  if(researchRunning){pill.textContent=`Researching ${done}/${gs.length}${active?` · ${active} active`:''}`;pill.className='status-pill work';}
   else if(done===gs.length){pill.textContent=`${found}/${gs.length} details found`;pill.className=found?'status-pill good':'status-pill bad';}
   else{pill.textContent=`${done}/${gs.length} researched`;pill.className='status-pill work';}
 }
@@ -256,14 +257,18 @@ async function researchAllModels(force=true){
   researchRunning=true;updateStats();
   const gs=groups();
   let cursor=0;
-  async function worker(){
+  async function worker(workerIndex){
+    // Stagger the first requests so three workers don't hit search providers
+    // in the exact same millisecond.
+    if(workerIndex)await new Promise(resolve=>setTimeout(resolve,workerIndex*180));
     while(cursor<gs.length){
       const i=cursor++;
       await enrichModel(gs[i],force);
       updateStats();
     }
   }
-  await Promise.all(Array.from({length:Math.min(2,gs.length)},()=>worker()));
+  const workerCount=Math.min(3,gs.length);
+  await Promise.all(Array.from({length:workerCount},(_,i)=>worker(i)));
   researchRunning=false;updateStats();
   if(currentScreen==='catalog')renderCatalog();
   toast('Model research finished');
