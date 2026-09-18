@@ -91,6 +91,9 @@ async function loadLiveStorePrices(reset=true){
 
 async function updateLiveWebsiteProduct(button){
   const row=button.closest('.lsp-row'),productId=Number(row.dataset.productId),product=liveStoreState.products.find(p=>Number(p.id)===productId);if(!product)return;
+  const context={button,row,product,productId};
+  if(window.premierRuntime?.check('website:product-write:guard',context)===false)return;
+  const before={regular:product.regular_price,sale:product.sale_price,name:product.name,model:product.sku};
   const regular=row.querySelector('.lsp-regular').value.trim(),sale=row.querySelector('.lsp-sale').value.trim();
   const regularNum=regular===''?null:Number(regular),saleNum=sale===''?null:Number(sale);
   if(regularNum!==null&&(!Number.isFinite(regularNum)||regularNum<0)){toast('Enter a valid retail price');return;}
@@ -100,8 +103,13 @@ async function updateLiveWebsiteProduct(button){
     const response=await fetch('/api/price',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({product_id:productId,model:product.sku||'',regular_price:regularNum,sale_price:saleNum})}),result=await response.json();
     if(!response.ok||result.error)throw new Error(result.error||`Update failed (${response.status})`);
     product.regular_price=result.regular_price??regular;product.sale_price=result.sale_price??sale;product.price=(product.sale_price||product.regular_price||'');product.permalink=result.permalink||product.permalink;product.status=result.status||product.status;
+    window.premierRuntime?.emit('website:product-write:after',{product,before,result});
     renderLiveStoreRows();toast(result.live?'Website price updated ✓':'Demo price update saved');
-  }catch(error){toast(error.message);button.disabled=false;button.textContent='Update Website';}
+    return result;
+  }catch(error){
+    window.premierRuntime?.emit('website:product-write:error',{product,before,error});
+    toast(error.message);button.disabled=false;button.textContent='Update Website';
+  }
 }
 
 window.premierRuntime?.on('route:after',({to})=>{
