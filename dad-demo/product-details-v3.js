@@ -1,4 +1,4 @@
-const PRODUCT_DETAILS_WORKFLOW_VERSION=21;
+const PRODUCT_DETAILS_WORKFLOW_VERSION=22;
 
 function allPremierPricesEntered(){
   if(!state?.units?.length)return false;
@@ -90,14 +90,14 @@ enrichModel=async function(g,force=false){
 
   try{
     try{
-      state.enrichment[g.model]=await lookup(32000);
+      state.enrichment[g.model]=await lookup(24000);
     }catch(firstErr){
       const transient=
         firstErr?.name==='AbortError' ||
         [408,425,429,500,502,503,504].includes(firstErr?.status);
       if(!transient)throw firstErr;
       await new Promise(resolve=>setTimeout(resolve,450));
-      state.enrichment[g.model]=await lookup(38000);
+      state.enrichment[g.model]=await lookup(30000);
       if(state.enrichment[g.model]&&typeof state.enrichment[g.model]==='object'){
         state.enrichment[g.model].retried=true;
       }
