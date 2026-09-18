@@ -1,4 +1,5 @@
-const STREAMLINED_WORKFLOW_VERSION=2;
+const STREAMLINED_WORKFLOW_VERSION=3;
+const RESEARCH_ACTIVE_WINDOW_MS=75000;
 
 function streamlinedWorkflow(){
   if(!state)return null;
@@ -10,9 +11,20 @@ function streamlinedWorkflow(){
   return w;
 }
 
+function researchIsActive(g){
+  const entry=state.enrichment?.[g.model];
+  if(entry?.status!=='searching')return false;
+  if(researchRunning)return true;
+  const started=Date.parse(entry.researchStartedAt||'');
+  return Number.isFinite(started)&&Date.now()-started<RESEARCH_ACTIVE_WINDOW_MS;
+}
 function modelNeedsFix(g){
-  const status=state.enrichment?.[g.model]?.status;
-  return ['not_found','error'].includes(status);
+  const entry=state.enrichment?.[g.model];
+  const status=entry?.status;
+  if(['not_found','error'].includes(status))return true;
+  if(!status)return !researchRunning;
+  if(status==='searching')return !researchIsActive(g);
+  return false;
 }
 function modelsNeedingFix(){return groups().filter(modelNeedsFix);}
 
@@ -22,9 +34,9 @@ guidedCounts=function(){
   const gs=groups(),workflow=streamlinedWorkflow();
   const researched=gs.filter(g=>['found','review','not_found','error'].includes(state.enrichment?.[g.model]?.status)).length;
   const unresolved=gs.filter(modelNeedsFix).length;
-  const active=gs.filter(g=>state.enrichment?.[g.model]?.status==='searching').length;
-  const searching=gs.length-researched;
-  const matched=gs.length-unresolved-searching;
+  const active=gs.filter(researchIsActive).length;
+  const searching=researchRunning?Math.max(0,gs.length-researched-unresolved):active;
+  const matched=Math.max(0,gs.length-unresolved-searching);
   const priced=gs.filter(g=>{const value=state.units[g.indexes[0]]?.premier;return value!==null&&value!==undefined&&value!=='';}).length;
   const photoReady=workflow.photosSkipped?state.units.length:state.units.filter(u=>photoCount(u,'front')>0||Boolean(researchImageForUnit(u))).length;
   return {gs,workflow,researched,matched,unresolved,searching,active,priced,photoReady};
@@ -33,9 +45,11 @@ guidedCounts=function(){
 guidedNextStep=function(){
   const c=guidedCounts();
   if(!c)return {key:'upload',label:'Add Manifest',sub:'Start by uploading a shipment manifest.',go:'upload'};
-  if(c.searching>0)return {key:'researching',label:`Researching ${c.researched} of ${c.gs.length} models${c.active?` · ${c.active} active`:''}…`,sub:'Premier Intake is finding titles, specifications, and stock photos automatically.',disabled:true};
-  if(c.unresolved>0)return {key:'fixes',label:`Fix ${c.unresolved} product${c.unresolved===1?'':'s'}`,sub:'Only products that need attention are shown.',go:'fixes'};
-  if(!c.workflow.detailsReviewed)return {key:'catalog',label:'Review Product Details',sub:'Check the researched information once, then complete this step.',go:'catalog'};
+  if(!c.workflow.detailsReviewed){
+    if(c.searching>0)return {key:'researching',label:`Researching ${c.researched} of ${c.gs.length} models${c.active?` · ${c.active} active`:''}…`,sub:'Premier Intake is finding titles, specifications, and stock photos automatically.',disabled:true};
+    if(c.unresolved>0)return {key:'fixes',label:`Fix ${c.unresolved} product${c.unresolved===1?'':'s'}`,sub:'Only products that need attention are shown.',go:'fixes'};
+    return {key:'catalog',label:'Review Product Details',sub:'Check the researched information once, then complete this step.',go:'catalog'};
+  }
   if(!c.workflow.reviewed)return {key:'review',label:'Review Shipment',sub:'Confirm the shipment quantities, titles, MSRP, cost, and key specs.',go:'review'};
   if(c.priced<c.gs.length)return {key:'prices',label:`Add Premier Prices · ${c.priced}/${c.gs.length}`,sub:'Enter all Premier prices from one list instead of clicking through appliances.',go:'prices'};
   if(!c.workflow.photosSkipped&&c.photoReady<state.units.length)return {key:'photos',label:`Photos · ${c.photoReady}/${state.units.length}`,sub:'Use verified stock photos, upload real photos, or skip the photo step for this shipment.',go:'photos'};
@@ -45,9 +59,8 @@ guidedNextStep=function(){
 
 guidedStepRows=function(){
   const c=guidedCounts();if(!c)return[];
-  const researchReady=c.searching===0&&c.unresolved===0;
   return [
-    {key:'details',title:'Product details',desc:c.searching?`${c.researched}/${c.gs.length} researched${c.active?` · ${c.active} active`:''}`:c.unresolved?`${c.unresolved} need attention`:c.workflow.detailsReviewed?'Reviewed':'Ready to review',done:researchReady&&Boolean(c.workflow.detailsReviewed),go:c.unresolved?'fixes':'catalog',auto:true},
+    {key:'details',title:'Product details',desc:c.workflow.detailsReviewed?'Reviewed':c.searching?`${c.researched}/${c.gs.length} researched${c.active?` · ${c.active} active`:''}`:c.unresolved?`${c.unresolved} need attention`:'Ready to review',done:Boolean(c.workflow.detailsReviewed),go:c.unresolved?'fixes':'catalog',auto:true},
     {key:'review',title:'Review shipment',desc:c.workflow.reviewed?'Approved':'Check the final shipment information',done:Boolean(c.workflow.reviewed),go:'review'},
     {key:'prices',title:'Premier prices',desc:`${c.priced}/${c.gs.length} models priced`,done:c.priced===c.gs.length,go:'prices'},
     {key:'photos',title:'Photos',desc:c.workflow.photosSkipped?'Skipped':`${c.photoReady}/${state.units.length} units have a listing image`,done:c.workflow.photosSkipped||c.photoReady===state.units.length,go:'photos'}
@@ -83,7 +96,7 @@ function renderFixes(){
   list.innerHTML='';
   needs.forEach(g=>{
     const e=state.enrichment?.[g.model]||{},data=listingData(g),card=document.createElement('div');card.className='catalog-card sf-fix-card';
-    const label=e.status==='review'?'Needs review':e.status==='error'?'Lookup error':'Not found';
+    const label=e.status==='review'?'Needs review':e.status==='error'?'Lookup error':e.status==='searching'||!e.status?'Research interrupted':'Not found';
     card.innerHTML=`<div class="catalog-top"><div><div class="eyebrow">${escapeHtml(data.brand||g.item)}</div><div class="catalog-title">${escapeHtml(data.title)}</div><div class="catalog-model">Model # ${escapeHtml(g.model)} · ${g.qty} unit${g.qty===1?'':'s'}</div></div><span class="status-pill ${e.status==='review'?'work':'bad'}">${label}</span></div><p class="catalog-desc">${escapeHtml(data.description||g.description||'No description found.')}</p>${Object.keys(data.specs||{}).length?`<section class="pi-section"><h4>Found specs</h4>${specMarkup(data.specs,8)}</section>`:''}<div class="sf-fix-actions"><button class="btn secondary sf-retry" data-model="${escAttr(g.model)}">Research Again</button>${e.status==='review'?`<button class="btn primary sf-accept" data-model="${escAttr(g.model)}">Accept Match</button>`:`<button class="btn primary sf-manifest" data-model="${escAttr(g.model)}">Use Manifest Details</button>`}</div>${e.error?`<div class="source-line">Lookup note: ${escapeHtml(e.error)}</div>`:''}`;
     list.appendChild(card);
   });
