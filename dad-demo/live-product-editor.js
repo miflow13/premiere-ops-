@@ -388,12 +388,10 @@ async function lpeFillMissingDescriptions(){
   }
 }
 
-const lpeBaseRenderLiveStoreRows=renderLiveStoreRows;
-renderLiveStoreRows=function(){
-  lpeBaseRenderLiveStoreRows();
+PremierHooks.on('live-store:rendered',()=>{
   lpeEnsureToolbar();
   lpeEnhanceRows();
-};
+});
 PremierHooks.on('screen:shown',({id})=>{
   if(id==='live-prices')setTimeout(()=>{lpeEnsureToolbar();lpeEnhanceRows();},0);
 });
