@@ -386,19 +386,57 @@ def _evaluate_retailer(url, model, hint):
     return item
 
 
+def _extract_search_urls(page):
+    urls = []
+    try:
+        urls.extend(_base.search_links(page))
+    except Exception:
+        pass
+
+    # Some search result pages expose destination URLs outside normal anchor
+    # tags. Collect those too, then normalize/unwrap them below.
+    raw = html.unescape(str(page or ""))
+    urls.extend(
+        re.findall(
+            r'https?://[^\s<>"\']+',
+            raw,
+        )
+    )
+
+    out = []
+    for url in urls:
+        url = _unwrap_search_url(url.rstrip(".,);]"))
+        if not url.startswith(("http://", "https://")):
+            continue
+        if url not in out:
+            out.append(url)
+    return out
+
+
 def _search_retailer_urls(model, hint):
     key = os.getenv("JINA_API_KEY", "").strip()
     diagnostics = []
     brand_hint = " ".join(str(hint or "").split()[:3])
-    site_filter = " OR ".join(f"site:{domain}" for domain in RETAILERS[:4])
-    queries = [
-        f'"{model}" ({site_filter})',
-        f'"{model}" {brand_hint} appliance dimensions specifications',
+
+    retailer_filter = " OR ".join(f"site:{domain}" for domain in RETAILERS[:4])
+    manufacturer_domains = list(MANUFACTURER_DOMAINS)
+    manufacturer_chunks = [
+        " OR ".join(f"site:{domain}" for domain in manufacturer_domains[i:i + 5])
+        for i in range(0, len(manufacturer_domains), 5)
     ]
 
+    queries = [
+        f'"{model}" ({retailer_filter})',
+        f'"{model}" {brand_hint} appliance dimensions specifications',
+        f'"{model}" appliance manufacturer',
+    ]
+    queries.extend(f'"{model}" ({chunk})' for chunk in manufacturer_chunks)
+
     links = []
+
     for query in queries:
-        found = []
+        engine_urls = []
+
         if key:
             try:
                 page, _ = _base.fetch(
@@ -407,24 +445,36 @@ def _search_retailer_urls(model, hint):
                     max_bytes=900000,
                     headers={"Authorization": f"Bearer {key}"},
                 )
-                found = re.findall(r"https?://[^\s\)\]\>\"']+", page)
+                found = _extract_search_urls(page)
                 diagnostics.append(f"search:jina:{len(found)}")
+                engine_urls.extend(found)
             except Exception as exc:
                 diagnostics.append(f"search:jina:{type(exc).__name__}")
 
-        if not found:
+        # Always try both public search fallbacks. A result set from one engine
+        # may contain only redirect/anti-bot pages while the other exposes the
+        # manufacturer's canonical product page.
+        for name, search_url in (
+            (
+                "bing",
+                "https://www.bing.com/search?"
+                + urllib.parse.urlencode({"q": query, "count": "15"}),
+            ),
+            (
+                "ddg",
+                "https://lite.duckduckgo.com/lite/?"
+                + urllib.parse.urlencode({"q": query}),
+            ),
+        ):
             try:
-                url = "https://www.bing.com/search?" + urllib.parse.urlencode(
-                    {"q": query, "count": "15"}
-                )
-                page, _ = _base.fetch(url, timeout=4, max_bytes=850000)
-                found = _base.search_links(page)
-                diagnostics.append(f"search:bing:{len(found)}")
+                page, _ = _base.fetch(search_url, timeout=5, max_bytes=900000)
+                found = _extract_search_urls(page)
+                diagnostics.append(f"search:{name}:{len(found)}")
+                engine_urls.extend(found)
             except Exception as exc:
-                diagnostics.append(f"search:bing:{type(exc).__name__}")
+                diagnostics.append(f"search:{name}:{type(exc).__name__}")
 
-        for url in found:
-            url = _unwrap_search_url(url)
+        for url in engine_urls:
             host = urllib.parse.urlparse(url).netloc.lower()
             if not _host_matches(host, TRUSTED_PRODUCT_DOMAINS):
                 continue
@@ -433,7 +483,10 @@ def _search_retailer_urls(model, hint):
                 continue
             if url not in links:
                 links.append(url)
-        if len(links) >= 6:
+
+        # Once we have a healthy pool of trusted product/manufacturer URLs,
+        # avoid unnecessary search traffic.
+        if len(links) >= 10:
             break
 
     diagnostics.append(f"trusted:{len(links)}")
@@ -458,8 +511,7 @@ def _search_retailer_urls(model, hint):
         )
 
     links.sort(key=rank)
-    return links[:6], diagnostics
-
+    return links[:10], diagnostics
 
 def _fetch_retailers(urls, model, hint):
     selected = list(dict.fromkeys(urls))[:4]
