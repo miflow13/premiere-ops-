@@ -497,6 +497,6 @@ function escapeHtml(value){
 
 updateStats();
 show('landing');
-if(state?.units?.length && groups().some(g=>!state.enrichment?.[g.model])){
-  setTimeout(()=>researchAllModels(false),350);
-}
+// Do not auto-research restored browser state at startup. Shared persistence
+// loads after this file and may replace the local snapshot with the server
+// revision. New imports/manual items explicitly start research themselves.
