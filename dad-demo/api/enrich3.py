@@ -2,11 +2,15 @@ from http.server import BaseHTTPRequestHandler
 import html
 import json
 import os
+import sys
 import re
 import urllib.error
 import urllib.parse
 import urllib.request
 from html.parser import HTMLParser
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+from auth_guard import session_valid
 
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/153 Safari/537.36"
 BRANDS = {
@@ -442,6 +446,8 @@ class handler(BaseHTTPRequestHandler):
         self.end_headers(); self.wfile.write(body)
 
     def do_POST(self):
+        if not session_valid(self.headers):
+            return self.send_json(401, {"status": "error", "authenticated": False, "error": "Sign in to Premier Intake first.", "specs": {}})
         try:
             data = json.loads(self.rfile.read(int(self.headers.get("content-length", "0"))) or b"{}")
             model = re.sub(r"\s+", "", str(data.get("model") or "").upper())[:80]
