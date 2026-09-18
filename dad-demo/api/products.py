@@ -7,6 +7,16 @@ import urllib.parse
 import urllib.request
 
 
+
+def write_capable():
+    raw = os.getenv("WC_WRITE_ENABLED", "").strip().lower()
+    if raw in {"0", "false", "no", "off"}:
+        return False
+    # Once the app password is configured, Read/Write Woo keys can be used.
+    # WC_WRITE_ENABLED=true still works, but is no longer required separately.
+    return bool(os.getenv("PREMIER_APP_PASSWORD", "").strip())
+
+
 def auth_headers(consumer_key, consumer_secret):
     token = base64.b64encode(f"{consumer_key}:{consumer_secret}".encode()).decode()
     return {
@@ -58,7 +68,7 @@ class handler(BaseHTTPRequestHandler):
             base = os.getenv("WC_BASE_URL", "").rstrip("/")
             ck = os.getenv("WC_CONSUMER_KEY", "")
             cs = os.getenv("WC_CONSUMER_SECRET", "")
-            writable = os.getenv("WC_WRITE_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
+            writable = write_capable()
 
             if not (base and ck and cs):
                 return self._json(

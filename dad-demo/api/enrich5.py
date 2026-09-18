@@ -13,89 +13,107 @@ _spec = importlib.util.spec_from_file_location(
 _base = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_base)
 
-RETAILER_DOMAINS = (
+RETAILERS = (
     "homedepot.com",
     "lowes.com",
     "bestbuy.com",
     "ajmadison.com",
     "appliancesconnection.com",
 )
-BAD_MARKETING = re.compile(
-    r"owners? center|customer care|support center|manual|register your product|"
-    r"service and support|replacement parts|installation instructions",
+
+SPEC_KEY = re.compile(
+    r"height|width|depth|dimension|capacity|appliance type|product type|"
+    r"freezer type|refrigerator type|door style|door swing|door texture|"
+    r"color|finish|handle|cabinet|counter[- ]?depth|ice|water|dispenser|"
+    r"defrost|temperature|shelf|shelves|drawer|lighting|light|filter|"
+    r"fingerprint|energy star|ada|smart|wifi|wi-fi|voltage|volt|amp|"
+    r"weight|installation|clearance|cutout|opening|compressor|control|"
+    r"reversible|garage|warranty|noise|decibel|annual energy|kwh|"
+    r"freezer capacity|refrigerator capacity|total capacity",
+    re.I,
+)
+NAV_NOISE = re.compile(
+    r"^(title(?::.*)?|url source|published time|visit |order status|"
+    r"find a store|contact us|help$|live chat|content & manuals|"
+    r"hello,? my account|hi,? my account|my account|my orders|"
+    r"my subscriptions|wishlist|registered appliances|my appliances|"
+    r"profile information|address book|saved payment|manage my preferences|"
+    r"sign out|sign in|trigger|total$|proceed to checkout|"
+    r"skip to main content|enable accessibility|current location|your location|"
+    r"image\s*\d+|free delivery|shop now|explore |shop all |"
+    r"major appliances|countertop appliances|privacy|terms|cookie|"
+    r"cart|navigation|header|footer)",
+    re.I,
+)
+BAD_PAGE = re.compile(
+    r"owners?-center|owner support|customer care|service & support|"
+    r"support center|product help|manuals?|literature",
+    re.I,
+)
+BAD_FEATURE = re.compile(
+    r"find a store|contact us|live chat|my account|shop all|explore |"
+    r"owners? center|customer care|service & support|proceed to checkout",
     re.I,
 )
 DIMENSION_PATTERNS = {
     "Height": (
-        r"^height$", r"^product height", r"overall height", r"height to top",
-        r"assembled height",
+        r"^product height", r"^overall height", r"^height$",
+        r"height to top of door hinge", r"height to top of door",
+        r"height to top of case", r"assembled height",
     ),
     "Width": (
-        r"^width$", r"^product width", r"overall width", r"assembled width",
+        r"^product width", r"^actual width", r"^overall width", r"^width$",
+        r"assembled width", r"refrigerator width",
     ),
     "Depth": (
-        r"^depth$", r"^product depth", r"overall depth", r"assembled depth",
-        r"depth with", r"depth without", r"depth including",
+        r"^product depth", r"^overall depth", r"^depth$",
+        r"depth \(including handles", r"depth including handles",
+        r"assembled depth",
     ),
 }
-PREFERRED_FEATURE = re.compile(
-    r"capacity|defrost|ice maker|lighting|fast freeze|temperature|"
-    r"door|shelves|finish|color|energy star|control|alarm|fingerprint|"
-    r"flex|storage|filter",
-    re.I,
-)
-NAV_NOISE = re.compile(
-    r"^(title(?::.*)?|url source|visit |order status|find a store|contact us|"
-    r"help$|live chat|content & manuals|hi,? my account|my account|my orders|"
-    r"my subscriptions|wishlist|registered appliances|image\s*\d+|"
-    r"privacy|terms|cookie|sign in|sign out|cart|menu|navigation|footer|header)",
-    re.I,
-)
 
 
 def _clean(value):
-    value = str(value or "")
-    value = re.sub(r"!\[[^\]]*\]\([^\)]+\)", " ", value)
-    value = re.sub(r"\[([^\]]+)\]\([^\)]+\)", r"\1", value)
-    value = re.sub(r"[*_>#\`]", " ", value)
-    return re.sub(r"\s+", " ", value).strip(" |-:\t")
+    text = str(value or "")
+    text = re.sub(r"!\[[^\]]*\]\([^\)]+\)", " ", text)
+    text = re.sub(r"\[([^\]]+)\]\([^\)]+\)", r"\1", text)
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = re.sub(r"[*_>#]", " ", text)
+    return re.sub(r"\s+", " ", text).strip(" |-:\t")
 
 
 def _is_noise(key, value):
     key = _clean(key)
     value = _clean(value)
-    raw = f"{key} {value}".lower()
+    both = f"{key} {value}"
+    if not key or not value:
+        return True
     if NAV_NOISE.search(key):
         return True
-    if "javascript:" in raw or "javascript void" in raw:
-        return True
-    if re.search(r"https?://|\]\(|www\.", raw):
+    if re.search(r"https?://|www\.|javascript:?|data:image", both, re.I):
         return True
     if key.startswith("[") or key.startswith("!["):
-        return True
-    if len(key) < 2 or len(value) < 1:
         return True
     return False
 
 
-def _valid_feature(value):
-    text = _clean(value)
-    if not (8 <= len(text) <= 220):
-        return ""
-    if NAV_NOISE.search(text):
-        return ""
-    if re.search(r"https?://|www\.|javascript", text, re.I):
-        return ""
-    if re.search(r"\b(owner'?s? center|find a store|contact us|live chat|my account)\b", text, re.I):
-        return ""
-    return text
+def _keep_spec(key, value):
+    key = _clean(key)
+    value = _clean(value)
+    if _is_noise(key, value):
+        return False
+    if len(key) > 100 or len(value) > 260:
+        return False
+    return bool(SPEC_KEY.search(key))
 
 
 def _dimension_value(specs, kind):
     for pattern in DIMENSION_PATTERNS[kind]:
         for key, value in (specs or {}).items():
-            if re.search(pattern, str(key), re.I) and str(value or "").strip():
-                return str(value).strip()
+            if re.search(pattern, str(key), re.I):
+                value = _clean(value)
+                if value:
+                    return value
     return ""
 
 
@@ -104,11 +122,9 @@ def _normalize_specs(specs):
     for key, value in (specs or {}).items():
         key = _clean(key)
         value = _clean(value)
-        if not key or not value or len(key) > 100 or len(value) > 260:
-            continue
-        if _is_noise(key, value):
-            continue
-        out.setdefault(key, value)
+        if _keep_spec(key, value):
+            out.setdefault(key, value)
+
     for kind in ("Height", "Width", "Depth"):
         value = _dimension_value(out, kind)
         if value:
@@ -116,35 +132,23 @@ def _normalize_specs(specs):
     return out
 
 
-def _good_description(text):
-    text = _clean(text)
-    return len(text) >= 70 and not BAD_MARKETING.search(text)
-
-
-def _section(page, headings):
-    heading_re = "|".join(re.escape(x) for x in headings)
-    match = re.search(
-        rf"(?is)(?:^|\n)#+\s*(?:{heading_re})\s*\n(.+?)(?=\n#+\s|\Z)",
-        str(page or ""),
+def _parse_dimension_summary(page):
+    out = {}
+    text = str(page or "")
+    patterns = (
+        r"Dimensions\s*:\s*H\s*([0-9.]+\s*(?:in|\"))\s*,?\s*W\s*([0-9.]+\s*(?:in|\"))\s*,?\s*D\s*([0-9.]+\s*(?:in|\"))",
+        r"Height\s*([0-9.]+\s*(?:in|\"))\s*[,|]\s*Width\s*([0-9.]+\s*(?:in|\"))\s*[,|]\s*Depth\s*([0-9.]+\s*(?:in|\"))",
     )
-    if not match:
-        return ""
-    pieces = []
-    for raw in match.group(1).splitlines():
-        line = _clean(raw)
-        if not line or len(line) < 18:
-            continue
-        if re.match(
-            r"^(specifications?|dimensions?|details?|features?|reviews?|"
-            r"frequently bought|compare)",
-            line,
-            re.I,
-        ):
+    for pattern in patterns:
+        match = re.search(pattern, text, re.I)
+        if match:
+            out["Height"], out["Width"], out["Depth"] = (
+                _clean(match.group(1)),
+                _clean(match.group(2)),
+                _clean(match.group(3)),
+            )
             break
-        pieces.append(line)
-        if sum(len(x) for x in pieces) > 1400:
-            break
-    return " ".join(pieces)[:1600]
+    return out
 
 
 def _markdown_specs(page):
@@ -161,12 +165,7 @@ def _markdown_specs(page):
             cells = [x for x in cells if x and not re.fullmatch(r"-+", x)]
             if len(cells) >= 2:
                 key, value = cells[0], cells[1]
-                if (
-                    2 <= len(key) <= 100
-                    and 1 <= len(value) <= 260
-                    and key.lower() != value.lower()
-                    and not re.search(r"price|quantity|sku|model number", key, re.I)
-                ):
+                if _keep_spec(key, value):
                     out.setdefault(key, value)
 
         match = re.match(
@@ -174,59 +173,99 @@ def _markdown_specs(page):
             line,
         )
         if match:
-            key = _clean(match.group(1))
-            value = _clean(match.group(2))
-            if key and value and not re.search(r"price|quantity|sku", key, re.I):
+            key, value = _clean(match.group(1)), _clean(match.group(2))
+            if _keep_spec(key, value):
                 out.setdefault(key, value)
 
-        if len(out) >= 70:
+    for index, raw in enumerate(lines):
+        heading = re.match(r"^\s*#{3,6}\s+(.+?)\s*$", raw)
+        if not heading:
+            continue
+        key = _clean(heading.group(1))
+        if not SPEC_KEY.search(key) or NAV_NOISE.search(key):
+            continue
+        for next_raw in lines[index + 1:index + 5]:
+            value = _clean(next_raw.strip("| "))
+            if not value:
+                continue
+            if next_raw.lstrip().startswith("#"):
+                break
+            if _keep_spec(key, value):
+                out.setdefault(key, value)
             break
 
-    cleaned = [_clean(x) for x in lines]
-    labels = re.compile(
-        r"^(product\s+)?(height|width|depth)(?:\s*\([^\)]*\))?$|"
-        r"^(total\s+)?capacity(?:\s*\([^\)]*\))?$|"
-        r"^appliance type$|^freezer type$|^defrost type$|"
-        r"^color/finish family$|^color finish name$|^ice maker$|"
-        r"^energy star certified$|^number of shelves$|^door style$|"
-        r"^installation type$|^voltage$|^amperage$|^weight$",
-        re.I,
-    )
-    for index, line in enumerate(cleaned[:-1]):
-        if labels.search(line):
-            value = cleaned[index + 1]
-            if value and len(value) <= 260:
-                out.setdefault(line, value)
-
+    out.update({k: v for k, v in _parse_dimension_summary(page).items() if v})
     return _normalize_specs(out)
+
+
+def _clean_feature(value):
+    text = _clean(value)
+    if not (8 <= len(text) <= 220):
+        return ""
+    if BAD_FEATURE.search(text):
+        return ""
+    if re.search(r"https?://|www\.|javascript", text, re.I):
+        return ""
+    return text
 
 
 def _features_from_page(page, current=None):
     out = []
     for value in current or []:
-        text = _valid_feature(value)
-        if text and text not in out:
-            out.append(text)
+        value = _clean_feature(value)
+        if value and value not in out:
+            out.append(value)
 
-    for heading in ("Highlights", "Key Features", "Features", "Product Features"):
+    text = str(page or "")
+    for heading in ("Overview", "Highlights", "Key Features", "Features", "Product Features"):
         match = re.search(
             rf"(?is)(?:^|\n)#+\s*{re.escape(heading)}\s*\n(.+?)(?=\n#+\s|\Z)",
-            str(page or ""),
+            text,
         )
         if not match:
             continue
         for raw in match.group(1).splitlines():
-            text = _valid_feature(re.sub(r"^\s*[-*•]+\s*", "", raw))
-            if text and text not in out:
-                out.append(text)
+            if not re.match(r"^\s*[-*•]\s+", raw):
+                continue
+            value = _clean_feature(re.sub(r"^\s*[-*•]\s*", "", raw))
+            if value and value not in out:
+                out.append(value)
             if len(out) >= 14:
                 return out
     return out[:14]
 
 
+def _marketing_description(page, fallback=""):
+    text = str(page or "")
+    for heading in ("Overview", "Product Overview", "About This Product", "Product Description"):
+        match = re.search(
+            rf"(?is)(?:^|\n)#+\s*{re.escape(heading)}\s*\n(.+?)(?=\n#+\s|\Z)",
+            text,
+        )
+        if not match:
+            continue
+        paragraphs = []
+        for raw in match.group(1).splitlines():
+            if raw.lstrip().startswith(("-", "*", "•", "#", "|")):
+                continue
+            value = _clean(raw)
+            if len(value) >= 35 and not BAD_PAGE.search(value):
+                paragraphs.append(value)
+            if sum(map(len, paragraphs)) >= 1200:
+                break
+        description = " ".join(paragraphs)[:1600]
+        if len(description) >= 70:
+            return description
+
+    fallback = _clean(fallback)
+    if len(fallback) >= 70 and not BAD_PAGE.search(fallback):
+        return fallback
+    return ""
+
+
 def _fetch_fast(url):
     try:
-        page, ctype = _base.fetch(url, timeout=3, max_bytes=1_500_000)
+        page, ctype = _base.fetch(url, timeout=3, max_bytes=1500000)
         return page, ctype, "direct"
     except Exception as direct:
         headers = {"Accept": "text/plain"}
@@ -236,8 +275,8 @@ def _fetch_fast(url):
         try:
             page, ctype = _base.fetch(
                 "https://r.jina.ai/" + url,
-                timeout=5,
-                max_bytes=1_500_000,
+                timeout=6,
+                max_bytes=1500000,
                 headers=headers,
             )
             return page, ctype, "reader"
@@ -251,15 +290,18 @@ def _merge_specs(primary, candidate):
     out = _normalize_specs(primary)
     for key, value in _normalize_specs(candidate).items():
         existing = next((x for x in out if x.lower() == key.lower()), None)
-        if existing:
-            continue
-        out[key] = value
+        if not existing:
+            out[key] = value
     return _normalize_specs(out)
 
 
-def _evaluate_url(url, domains, model, hint):
+def _evaluate_retailer(url, model, hint):
     page, _, via = _fetch_fast(url)
-    item = _base.evaluate(url, page, domains, via, model, hint)
+    host = urllib.parse.urlparse(url).netloc.lower().replace("www.", "")
+    if not any(domain in host for domain in RETAILERS):
+        return None
+
+    item = _base.evaluate(url, page, (), via, model, hint)
     if not item.get("exact"):
         return None
 
@@ -268,224 +310,196 @@ def _evaluate_url(url, domains, model, hint):
         _markdown_specs(page),
     )
     item["features"] = _features_from_page(page, item.get("features") or [])
-
-    section_description = _section(
-        page,
-        ("Product Overview", "About This Product", "Product Description", "Overview"),
-    )
-    current_description = _clean(item.get("description") or "")
-    if _good_description(section_description) and (
-        not _good_description(current_description)
-        or len(section_description) > len(current_description)
-    ):
-        item["description"] = section_description
-
-    source_url = str(item.get("source_url") or url)
-    source_path = urllib.parse.urlparse(source_url).path.lower()
-    source_title = _clean(item.get("title") or "")
-    item["_support_page"] = bool(
-        re.search(r"owners?-center|support|manual|literature|service|producthelp", source_path)
-        or BAD_MARKETING.search(source_title)
-    )
+    description = _marketing_description(page, item.get("description") or "")
+    if description:
+        item["description"] = description
     item["_page_source"] = via
+    item["_retailer"] = True
     return item
 
 
-def _evaluate_many(urls, domains, model, hint, limit):
-    selected = list(dict.fromkeys(urls))[:limit]
+def _search_retailer_urls(model, hint):
+    key = os.getenv("JINA_API_KEY", "").strip()
+    diagnostics = []
+    brand_hint = " ".join(str(hint or "").split()[:3])
+    site_filter = " OR ".join(f"site:{domain}" for domain in RETAILERS[:4])
+    queries = [
+        f'"{model}" ({site_filter})',
+        f'"{model}" {brand_hint} appliance dimensions specifications',
+    ]
+
+    links = []
+    for query in queries:
+        found = []
+        if key:
+            try:
+                page, _ = _base.fetch(
+                    "https://s.jina.ai/?" + urllib.parse.urlencode({"q": query}),
+                    timeout=5,
+                    max_bytes=900000,
+                    headers={"Authorization": f"Bearer {key}"},
+                )
+                found = re.findall(r"https?://[^\s\)\]\>\"']+", page)
+                diagnostics.append(f"search:jina:{len(found)}")
+            except Exception as exc:
+                diagnostics.append(f"search:jina:{type(exc).__name__}")
+
+        if not found:
+            try:
+                url = "https://www.bing.com/search?" + urllib.parse.urlencode(
+                    {"q": query, "count": "15"}
+                )
+                page, _ = _base.fetch(url, timeout=4, max_bytes=850000)
+                found = _base.search_links(page)
+                diagnostics.append(f"search:bing:{len(found)}")
+            except Exception as exc:
+                diagnostics.append(f"search:bing:{type(exc).__name__}")
+
+        for url in found:
+            host = urllib.parse.urlparse(url).netloc.lower()
+            if not any(domain in host for domain in RETAILERS):
+                continue
+            path = urllib.parse.urlparse(url).path.lower()
+            if re.search(r"/questions?/|/reviews?/|/search|searchpage", path):
+                continue
+            if url not in links:
+                links.append(url)
+        if len(links) >= 6:
+            break
+
+    def rank(url):
+        host = urllib.parse.urlparse(url).netloc.lower()
+        path = urllib.parse.urlparse(url).path.lower()
+        model_in_url = model.lower() in url.lower()
+        product_like = bool(re.search(r"/p/|/pd/|product|appliance", path))
+        retailer_rank = (
+            0 if "lowes.com" in host else
+            1 if "homedepot.com" in host else
+            2 if "ajmadison.com" in host else
+            3
+        )
+        return (
+            0 if model_in_url else 1,
+            0 if product_like else 1,
+            retailer_rank,
+        )
+
+    links.sort(key=rank)
+    return links[:6], diagnostics
+
+
+def _fetch_retailers(urls, model, hint):
+    selected = list(dict.fromkeys(urls))[:4]
     if not selected:
         return [], []
 
-    items = []
-    diagnostics = []
-    workers = min(4, len(selected))
-    with ThreadPoolExecutor(max_workers=workers) as pool:
+    items, diagnostics = [], []
+    with ThreadPoolExecutor(max_workers=min(4, len(selected))) as pool:
         futures = {
-            pool.submit(_evaluate_url, url, domains, model, hint): url
+            pool.submit(_evaluate_retailer, url, model, hint): url
             for url in selected
         }
         for future in as_completed(futures):
             url = futures[future]
+            host = urllib.parse.urlparse(url).netloc.lower()
             try:
                 item = future.result()
                 if item:
                     items.append(item)
-                    diagnostics.append(
-                        f"match:{urllib.parse.urlparse(url).netloc}:{item.get('_page_source', '')}"
-                    )
+                    diagnostics.append(f"retailer:{host}:match")
                 else:
-                    diagnostics.append(
-                        f"miss:{urllib.parse.urlparse(url).netloc}"
-                    )
+                    diagnostics.append(f"retailer:{host}:miss")
             except Exception as exc:
-                diagnostics.append(
-                    f"skip:{urllib.parse.urlparse(url).netloc}:{type(exc).__name__}"
-                )
+                diagnostics.append(f"retailer:{host}:{type(exc).__name__}")
     return items, diagnostics
 
 
-def _search_detail_urls(model, hint, manufacturer_domains):
+def _manufacturer_fallback(model, hint):
+    urls, domains = _base.manufacturer_urls(model, hint)
     diagnostics = []
-    key = os.getenv("JINA_API_KEY", "").strip()
-    brand_hint = " ".join(str(hint or "").split()[:4])
-    query = f'"{model}" {brand_hint} appliance specifications dimensions features -support -"owners center" -manual'
-    links = []
-
-    if key:
+    for url in urls[:2]:
         try:
-            page, _ = _base.fetch(
-                "https://s.jina.ai/?" + urllib.parse.urlencode({"q": query}),
-                timeout=4,
-                max_bytes=800_000,
-                headers={"Authorization": f"Bearer {key}"},
-            )
-            links = re.findall(r"https?://[^\s\)\]\>\"']+", page)
-            diagnostics.append(f"search:jina:{len(links)}")
+            page, _, via = _fetch_fast(url)
+            item = _base.evaluate(url, page, domains, via, model, hint)
+            if item.get("exact"):
+                safe_specs = {}
+                for key, value in (item.get("specs") or {}).items():
+                    if re.search(r"capacity|energy star", str(key), re.I):
+                        if _keep_spec(key, value):
+                            safe_specs[_clean(key)] = _clean(value)
+                item["specs"] = safe_specs
+                item["features"] = []
+                item["description"] = ""
+                item["_retailer"] = False
+                return item, diagnostics
         except Exception as exc:
-            diagnostics.append(f"search:jina:{type(exc).__name__}")
-
-    if not links:
-        try:
-            url = "https://www.bing.com/search?" + urllib.parse.urlencode(
-                {"q": query, "count": "12"}
-            )
-            page, _ = _base.fetch(url, timeout=3, max_bytes=700_000)
-            links = _base.search_links(page)
-            diagnostics.append(f"search:bing:{len(links)}")
-        except Exception as exc:
-            diagnostics.append(f"search:bing:{type(exc).__name__}")
-
-    if not links:
-        try:
-            url = "https://lite.duckduckgo.com/lite/?" + urllib.parse.urlencode(
-                {"q": query}
-            )
-            page, _ = _base.fetch(url, timeout=3, max_bytes=700_000)
-            links = _base.search_links(page)
-            diagnostics.append(f"search:ddg:{len(links)}")
-        except Exception as exc:
-            diagnostics.append(f"search:ddg:{type(exc).__name__}")
-
-    allowed = tuple(manufacturer_domains) + RETAILER_DOMAINS
-    urls = []
-    for url in links:
-        host = urllib.parse.urlparse(url).netloc.lower()
-        if allowed and not any(domain in host for domain in allowed):
-            continue
-        if url not in urls:
-            urls.append(url)
-
-    def rank(url):
-        parsed = urllib.parse.urlparse(url)
-        host = parsed.netloc.lower()
-        path = (parsed.path or "").lower()
-        support = bool(
-            re.search(r"owners?-center|support|manual|literature|service", path)
-        )
-        manufacturer = any(domain in host for domain in manufacturer_domains)
-        product_like = bool(re.search(r"/p(?:[./-])|product|appliance", path))
-        model_in_url = model.lower() in url.lower()
-        return (
-            1 if support else 0,
-            0 if manufacturer else 1,
-            0 if product_like else 1,
-            0 if model_in_url else 1,
-        )
-
-    urls.sort(key=rank)
-    return urls[:6], diagnostics
+            diagnostics.append(f"manufacturer:{type(exc).__name__}")
+    return None, diagnostics
 
 
-def _needs_more(items):
-    if not items:
-        return True
-    specs = {}
-    features = []
-    descriptions = []
-    for item in items:
-        specs = _merge_specs(specs, item.get("specs") or {})
-        features.extend(item.get("features") or [])
-        descriptions.append(item.get("description") or "")
-    return (
-        not any(_good_description(x) for x in descriptions)
-        or not _dimension_value(specs, "Height")
-        or not _dimension_value(specs, "Width")
-        or not _dimension_value(specs, "Depth")
-        or len(specs) < 8
-        or len(set(features)) < 4
-    )
-
-
-def _feature_fallbacks(specs):
+def _fallback_features(specs):
     out = []
     for key, value in (specs or {}).items():
-        if not PREFERRED_FEATURE.search(str(key)):
-            continue
-        value = _clean(value)
-        if not value or value.lower() in {"no", "none", "n/a", "not applicable"}:
-            continue
-        text = f"{_clean(key)}: {value}"
-        if text not in out:
-            out.append(text)
+        if re.search(
+            r"capacity|energy star|ice|lighting|defrost|temperature|shelf|"
+            r"drawer|fingerprint|filter|dispenser|smart|door style|finish",
+            str(key),
+            re.I,
+        ):
+            text = f"{_clean(key)}: {_clean(value)}"
+            if text not in out:
+                out.append(text)
         if len(out) >= 10:
             break
     return out
 
 
-def _spec_value(specs, patterns):
-    for key, value in (specs or {}).items():
-        if any(re.search(pattern, str(key), re.I) for pattern in patterns):
-            value = _clean(value)
-            if value:
-                return value
-    return ""
-
-
 def _premier_description(title, specs, features):
     title = _clean(title)
-    appliance_type = _spec_value(
-        specs,
-        (r"appliance type", r"freezer type", r"configuration", r"product type"),
-    )
-    capacity = _spec_value(specs, (r"capacity",))
-    finish = _spec_value(
-        specs,
-        (r"color/finish", r"finish name", r"appliance color", r"color$"),
-    )
-
     parts = [title] if title else []
-    attributes = []
-    if capacity:
-        attributes.append(capacity)
-    if appliance_type:
-        attributes.append(appliance_type)
-    if finish:
-        attributes.append(finish)
-    if attributes:
-        parts.append("This model combines " + ", ".join(attributes) + ".")
+
+    capacity = next(
+        (_clean(v) for k, v in specs.items() if re.search(r"capacity", k, re.I)),
+        "",
+    )
+    appliance_type = next(
+        (_clean(v) for k, v in specs.items() if re.search(r"appliance type|product type|freezer type", k, re.I)),
+        "",
+    )
+    finish = next(
+        (_clean(v) for k, v in specs.items() if re.search(r"color|finish", k, re.I)),
+        "",
+    )
+    details = [x for x in (capacity, appliance_type, finish) if x]
+    if details:
+        parts.append("This model features " + ", ".join(details) + ".")
 
     clean_features = []
-    for feature in features or []:
-        feature = _clean(feature)
-        if 8 <= len(feature) <= 120 and feature not in clean_features:
+    for feature in features:
+        feature = _clean_feature(feature)
+        if feature and feature not in clean_features:
             clean_features.append(feature)
         if len(clean_features) >= 3:
             break
     if clean_features:
-        parts.append("Key features include " + "; ".join(clean_features) + ".")
+        parts.append("Highlights include " + "; ".join(clean_features) + ".")
 
     height = _dimension_value(specs, "Height")
     width = _dimension_value(specs, "Width")
     depth = _dimension_value(specs, "Depth")
     if height and width and depth:
         parts.append(
-            f"Overall dimensions are approximately {height} high, {width} wide, and {depth} deep."
+            f"Overall dimensions are approximately {height} high, "
+            f"{width} wide, and {depth} deep."
         )
-
     return " ".join(parts)[:1500]
 
 
-def _aggregate(model, hint, items, diagnostics):
+def _aggregate(model, hint, retailers, manufacturer, diagnostics):
+    items = list(retailers)
+    if manufacturer:
+        items.append(manufacturer)
+
     if not items:
         return {
             "status": "not_found",
@@ -502,25 +516,19 @@ def _aggregate(model, hint, items, diagnostics):
             "image_url": "",
             "image": "",
             "detail_sources": [],
-            "diagnostic": "; ".join(diagnostics)[:1200],
+            "diagnostic": "; ".join(diagnostics)[:1000],
         }
 
-    manufacturer_domains = _base.infer_domains(hint)
-
-    def item_rank(item):
-        host = item.get("source_host") or ""
-        manufacturer = any(domain in host for domain in manufacturer_domains)
-        support_page = bool(item.get("_support_page"))
-        return (
-            0 if support_page else 1,
-            1 if manufacturer else 0,
-            float(item.get("score") or 0),
-            len(item.get("specs") or {}),
-            len(item.get("description") or ""),
-        )
-
-    ordered = sorted(items, key=item_rank, reverse=True)
-    best = ordered[0]
+    retailer_best = max(
+        retailers,
+        key=lambda x: (
+            len(x.get("specs") or {}),
+            len(x.get("features") or []),
+            len(x.get("description") or ""),
+        ),
+        default=None,
+    )
+    best = retailer_best or manufacturer
 
     specs = {}
     features = []
@@ -530,14 +538,14 @@ def _aggregate(model, hint, items, diagnostics):
     image_candidates = []
     seen_images = set()
 
-    for item in ordered:
+    for item in items:
         specs = _merge_specs(specs, item.get("specs") or {})
         for feature in item.get("features") or []:
-            feature = _valid_feature(feature)
+            feature = _clean_feature(feature)
             if feature and feature not in features:
                 features.append(feature)
         description = _clean(item.get("description") or "")
-        if _good_description(description):
+        if len(description) >= 70 and not BAD_PAGE.search(description):
             descriptions.append(description)
         source = item.get("source_url") or ""
         if source and source not in sources:
@@ -553,29 +561,24 @@ def _aggregate(model, hint, items, diagnostics):
                 images.append(url)
 
     if len(features) < 4:
-        for feature in _feature_fallbacks(specs):
+        for feature in _fallback_features(specs):
             if feature not in features:
                 features.append(feature)
 
     title = _clean(best.get("title") or "")
     brand = _clean(best.get("brand") or "")
+    if not brand and manufacturer:
+        brand = _clean(manufacturer.get("brand") or "")
+    if not title and manufacturer:
+        title = _clean(manufacturer.get("title") or "")
+
     description = max(descriptions, key=len) if descriptions else ""
-    if not _good_description(description):
+    if not description:
         description = _premier_description(title, specs, features)
 
     height = _dimension_value(specs, "Height")
     width = _dimension_value(specs, "Width")
     depth = _dimension_value(specs, "Depth")
-    usable = bool(description) and (len(specs) >= 3 or len(features) >= 2)
-    missing = []
-    if not description:
-        missing.append("description")
-    if not height:
-        missing.append("height")
-    if not width:
-        missing.append("width")
-    if not depth:
-        missing.append("depth")
 
     image_url = ""
     if image_candidates:
@@ -584,10 +587,21 @@ def _aggregate(model, hint, items, diagnostics):
     if not image_url and images:
         image_url = images[0]
 
+    enough_details = bool(description and (len(specs) >= 4 or len(features) >= 3))
+    missing = []
+    if not height:
+        missing.append("height")
+    if not width:
+        missing.append("width")
+    if not depth:
+        missing.append("depth")
+    if len(features) < 2:
+        missing.append("features")
+
     return {
-        "status": "found" if usable else "review",
+        "status": "found" if enough_details else "review",
         "model": model,
-        "confidence": "high" if usable and len(specs) >= 8 else "medium",
+        "confidence": "high" if retailers and enough_details else "medium",
         "title": title,
         "description": description,
         "about_product": description,
@@ -608,38 +622,25 @@ def _aggregate(model, hint, items, diagnostics):
         "detail_sources": sources[:6],
         "missing_fields": missing,
         "details_complete": not missing,
-        "diagnostic": "; ".join(diagnostics)[:1200],
+        "diagnostic": "; ".join(diagnostics)[:1000],
     }
 
 
 def resolve(model, hint):
-    manufacturer_urls, manufacturer_domains = _base.manufacturer_urls(model, hint)
-    candidates, diagnostics = _evaluate_many(
-        manufacturer_urls,
-        manufacturer_domains,
+    retailer_urls, diagnostics = _search_retailer_urls(model, hint)
+    retailers, retailer_diag = _fetch_retailers(retailer_urls, model, hint)
+    diagnostics.extend(retailer_diag)
+
+    manufacturer, manufacturer_diag = _manufacturer_fallback(model, hint)
+    diagnostics.extend(manufacturer_diag)
+
+    return _aggregate(
         model,
         hint,
-        limit=3,
+        retailers,
+        manufacturer,
+        diagnostics,
     )
-
-    if _needs_more(candidates):
-        detail_urls, search_diag = _search_detail_urls(
-            model,
-            hint,
-            manufacturer_domains,
-        )
-        diagnostics.extend(search_diag)
-        detail_items, detail_diag = _evaluate_many(
-            detail_urls,
-            manufacturer_domains,
-            model,
-            hint,
-            limit=4,
-        )
-        diagnostics.extend(detail_diag)
-        candidates.extend(detail_items)
-
-    return _aggregate(model, hint, candidates, diagnostics)
 
 
 class handler(BaseHTTPRequestHandler):
@@ -663,9 +664,9 @@ class handler(BaseHTTPRequestHandler):
             )[:700]
             if not model:
                 return self._json(400, {"error": "model is required"})
-            self._json(200, resolve(model, hint))
+            return self._json(200, resolve(model, hint))
         except Exception as exc:
-            self._json(
+            return self._json(
                 500,
                 {
                     "status": "error",
