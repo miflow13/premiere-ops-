@@ -140,6 +140,7 @@ renderCatalog=function(){
   wrap.querySelectorAll('.preview-one').forEach(btn=>btn.onclick=()=>{show('customer');setTimeout(()=>renderCustomerPreview(btn.dataset.model),0);});
   wrap.querySelectorAll('.pi-stock-choice').forEach(btn=>btn.onclick=()=>setStockImage(btn.dataset.model,btn.dataset.url));
   setTimeout(bindProductDetailsComplete,0);
+  window.premierRuntime?.emit('render:catalog:after',{groups:gs});
 };
 
 const pdBaseUpdateStats=updateStats;
