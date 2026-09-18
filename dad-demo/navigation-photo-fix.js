@@ -97,12 +97,10 @@ function npRefreshPhotoScreen(){
   npRenderUnitOverview();npRenderMainPhotoFallback();
 }
 
-const npBaseRenderUnit=renderUnit;
-renderUnit=function(){
-  npBaseRenderUnit();
+PremierHooks.on('unit:rendered',()=>{
   npRenderUnitOverview();
   npRenderMainPhotoFallback();
-};
+});
 
 PremierHooks.on('screen:shown',({id})=>{
   npEnsureHeader();
