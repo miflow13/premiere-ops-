@@ -114,6 +114,7 @@ function renderOperationsDashboard(){
   if(!history.length)recent.innerHTML='<div class="ops-empty">No manifest history yet.</div>';
   else recent.innerHTML=`<div class="ops-list">${history.map(row=>`<button class="ops-list-row ops-manifest-row" data-manifest-id="${escAttr(row.id)}"><span>📄</span><div><strong>${escapeHtml(row.shipmentName||'Shipment')}</strong><small>${row.units||0} units · ${escapeHtml(row.progress?.label||'Saved')}</small></div><b>›</b></button>`).join('')}</div>`;
   recent.querySelectorAll('[data-manifest-id]').forEach(btn=>btn.onclick=()=>typeof resumeManifest==='function'?resumeManifest(btn.dataset.manifestId):show('history'));
+  window.premierRuntime?.emit('render:operations-dashboard:after',{metrics});
 }
 
 async function loadOperationsDashboard(force=false){
