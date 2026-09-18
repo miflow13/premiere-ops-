@@ -1,0 +1,29 @@
+const assert=require('node:assert/strict');
+
+global.window=global;
+require('../runtime.js');
+
+assert.equal(window.premierRuntime.version,1);
+
+let calls=0;
+const stop=window.premierRuntime.on('route:after',payload=>{
+  calls+=1;
+  assert.equal(payload.to,'dashboard');
+});
+window.premierRuntime.emit('route:after',{to:'dashboard'});
+assert.equal(calls,1);
+stop();
+window.premierRuntime.emit('route:after',{to:'dashboard'});
+assert.equal(calls,1);
+
+let onceCalls=0;
+window.premierRuntime.once('app:ready',()=>{onceCalls+=1;});
+window.premierRuntime.emit('app:ready',{screen:'landing'});
+window.premierRuntime.emit('app:ready',{screen:'landing'});
+assert.equal(onceCalls,1);
+
+window.premierRuntime.aliasRoute('price-manager','live-prices');
+assert.equal(window.premierRuntime.resolveRoute('price-manager'),'live-prices');
+assert.equal(window.premierRuntime.resolveRoute('dashboard'),'dashboard');
+
+console.log('Premier runtime smoke test passed');
