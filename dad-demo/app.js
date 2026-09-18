@@ -125,10 +125,15 @@ document.getElementById('continueShipment').onclick=()=>show('home');
 
 function renderLanding(){
   const card=document.getElementById('continueCard');
-  if(!state?.units?.length){card.style.display='none';return;}
+  if(!state?.units?.length){
+    card.style.display='none';
+    window.premierRuntime?.emit('render:landing:after',{active:false});
+    return;
+  }
   card.style.display='block';
   document.getElementById('continueName').textContent=state.shipmentName;
   document.getElementById('continueMeta').textContent=`${state.units.length} appliances · ${groups().length} models · ${money(totalMsrp())} MSRP`;
+  window.premierRuntime?.emit('render:landing:after',{active:true});
 }
 function updateStats(){
   renderLanding();
@@ -357,7 +362,11 @@ document.getElementById('createWebsiteDrafts').onclick=async()=>{
 
 function renderPrice(){
   const gs=groups(),card=document.getElementById('priceCard'),done=document.getElementById('priceDone');
-  if(priceIndex>=gs.length){card.style.display='none';done.style.display='block';updateStats();return;}
+  if(priceIndex>=gs.length){
+    card.style.display='none';done.style.display='block';updateStats();
+    window.premierRuntime?.emit('render:price:after',{groups:gs,done:true,index:priceIndex});
+    return;
+  }
   card.style.display='block';done.style.display='none';
   const g=gs[priceIndex],u=state.units[g.indexes[0]],data=listingData(g);
   document.getElementById('priceCount').textContent=`${priceIndex+1} of ${gs.length}`;
@@ -371,6 +380,7 @@ function renderPrice(){
   document.getElementById('premier').value=u.premier??'';
   document.getElementById('prevPrice').disabled=priceIndex===0;
   document.getElementById('nextPrice').textContent=priceIndex===gs.length-1?'Save & Finish':'Save & Next';
+  window.premierRuntime?.emit('render:price:after',{groups:gs,done:false,index:priceIndex,group:g,unit:u});
 }
 document.getElementById('nextPrice').onclick=()=>{
   const g=groups()[priceIndex];
