@@ -6,6 +6,8 @@ This branch is for the current production issues found after the architecture/re
 
 ## KI-01 — Product finder can choose the wrong title / brand
 
+**Status: Fixed in branch · pending manual QA**
+
 ### Symptom
 Exact-model research can still surface:
 - the wrong product title
@@ -89,6 +91,8 @@ Once a shipment is complete:
 
 ## KI-04 — Internet/manufacturer parsing corrupts names and descriptions
 
+**Status: Fixed in branch · pending manual QA**
+
 ### Symptom
 Research extraction can pull:
 - navigation text
@@ -141,3 +145,34 @@ Do not merge this branch until:
 - Dad workflow E2E is green
 - two-device concurrency E2E is green
 - completed manifests are verified read-only in manual QA
+
+
+## KI-01 / KI-04 implementation notes
+
+Implemented on this branch:
+
+- structured Product JSON-LD is preferred over generic HTML page titles
+- H1/OpenGraph product titles outrank generic browser/SEO titles
+- manufacturer exact-model identity outranks retailer identity
+- exact retailer identity outranks manufacturer sibling/revision-only pages
+- manifest brand is used as an identity expectation
+- conflicting retailer brands are rejected instead of silently becoming the product brand
+- unresolved brand/title conflicts are surfaced as **Needs review**
+- retailer prefixes/suffixes, domains, and common SEO title tails are stripped
+- descriptions are source-aware; manufacturer/structured copy outranks longer retailer prose
+- transaction/navigation/advertising text is removed from descriptions
+- duplicate description sentences are removed
+- cached older titles/descriptions receive frontend cleanup before listing use
+- Product Details shows an explicit warning when sources disagree on identity
+
+Regression coverage now includes:
+
+- Plesser's-style retailer title suffix
+- retailer title prefix
+- SEO title tails
+- JSON-LD vs retailer HTML title priority
+- H1 vs generic HTML title priority
+- noisy JSON-LD descriptions
+- manufacturer vs retailer identity priority
+- cross-brand conflicts
+- manufacturer description vs longer retailer copy
