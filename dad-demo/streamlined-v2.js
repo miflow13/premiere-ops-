@@ -322,14 +322,13 @@ renderLanding=function(){
     if(card)card.style.display='none';
   }
 };
-const sfBaseShow=show;
-show=function(id){
-  ensureFixesScreen();sfBaseShow(id);
-  if(id==='fixes')renderFixes();
-  if(id==='catalog')setTimeout(bindProductDetailsComplete,0);
-  if(id==='prices')setTimeout(renderPricingList,0);
-  if(id==='photos'){setTimeout(()=>{ensurePhotoSkip();const next=document.getElementById('nextUnit');if(next)next.onclick=nextPhotoUnit;renderPhotoStatus();},0);}
-};
+window.premierRuntime?.on('route:after',({to})=>{
+  ensureFixesScreen();
+  if(to==='fixes')renderFixes();
+  if(to==='catalog')setTimeout(bindProductDetailsComplete,0);
+  if(to==='prices')setTimeout(renderPricingList,0);
+  if(to==='photos'){setTimeout(()=>{ensurePhotoSkip();const next=document.getElementById('nextUnit');if(next)next.onclick=nextPhotoUnit;renderPhotoStatus();},0);}
+});
 
 // Any forced re-research should send Product Details back through review.
 const sfBaseEnrichModel=enrichModel;
