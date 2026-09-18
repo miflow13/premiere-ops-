@@ -236,11 +236,9 @@ function pfNextPhotoNeeded(){
   show('home');
 }
 
-const pfBaseRenderUnit=renderUnit;
-renderUnit=function(){
-  pfBaseRenderUnit();
+PremierHooks.on('unit:rendered',()=>{
   setTimeout(pfRefreshPhotoUi,0);
-};
+});
 
 PremierHooks.on('screen:shown',({id})=>{
   if(id==='photos')setTimeout(pfRefreshPhotoUi,0);
