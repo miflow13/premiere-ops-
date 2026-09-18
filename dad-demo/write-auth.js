@@ -73,7 +73,7 @@ function waApplyRowLocks(){
   );
 
   document.querySelectorAll('#livePriceList .lsp-row').forEach(row=>{
-    row.querySelectorAll('input').forEach(input=>{
+    row.querySelectorAll('input:not([type="file"]),textarea').forEach(input=>{
       input.readOnly=!unlocked;
       input.title=unlocked
         ?''
@@ -81,6 +81,7 @@ function waApplyRowLocks(){
           ?'Sign in again to edit'
           :'Live website editing is disabled';
     });
+    row.querySelectorAll('input[type="file"]').forEach(input=>{input.disabled=!unlocked;});
 
     const button=row.querySelector('.lsp-update');
     if(button){
@@ -91,6 +92,8 @@ function waApplyRowLocks(){
           ?'Sign In to Edit'
           :'Editing Disabled';
     }
+    row.querySelectorAll('.lpe-save,.lpe-autofill-description,.lpe-remove-image,.lpe-main-photo').forEach(button=>{button.disabled=!unlocked;});
+    row.querySelectorAll('.lpe-upload-photo').forEach(label=>label.classList.toggle('disabled',!unlocked));
   });
 }
 
