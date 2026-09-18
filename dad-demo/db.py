@@ -56,6 +56,20 @@ def ensure_schema(conn):
             ON premier_shipments (saved_at DESC)
             """
         )
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS premier_shipment_tombstones (
+                id TEXT PRIMARY KEY,
+                deleted_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+            """
+        )
+        cur.execute(
+            """
+            CREATE INDEX IF NOT EXISTS premier_shipment_tombstones_deleted_at_idx
+            ON premier_shipment_tombstones (deleted_at DESC)
+            """
+        )
     conn.commit()
     _schema_ready = True
 
