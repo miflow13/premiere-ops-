@@ -170,7 +170,7 @@ function sharedMergeSnapshots(localSnapshot,remoteSnapshot,remoteSavedAt=''){
   merged.sharedRevision=remoteSavedAt||remote.sharedRevision||'';
   merged.sharedEverSynced=true;
   merged.savedAt=remoteSavedAt||remote.savedAt||local.savedAt||'';
-  if(merged.workflow.syncedAt)merged.status='Published to Website';
+  if(merged.workflow.completedAt||merged.workflow.syncedAt)merged.status='Complete';
   return sharedNormalizeSnapshot(merged);
 }
 
