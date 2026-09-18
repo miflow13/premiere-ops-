@@ -114,14 +114,9 @@ if(typeof refreshPersistenceControls==='function'){
     npEnsureHeader();
   };
 }
-if(typeof restorePhotosForManifest==='function'){
-  const npBaseRestorePhotos=restorePhotosForManifest;
-  restorePhotosForManifest=async function(manifestId){
-    const result=await npBaseRestorePhotos(manifestId);
-    if(currentScreen==='photos'&&state?.units?.length)renderUnit();
-    return result;
-  };
-}
+window.premierRuntime?.on('photos:restored',()=>{
+  if(currentScreen==='photos'&&state?.units?.length)renderUnit();
+});
 
 const npCss=document.createElement('style');
 npCss.textContent=`
