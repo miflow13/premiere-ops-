@@ -244,31 +244,8 @@ window.premierRuntime?.on('route:after',({to})=>{
   if(to==='photos')setTimeout(pfRefreshPhotoUi,0);
 });
 
-if(typeof handleFrontPhoto==='function'){
-  const pfBaseHandleFrontPhoto=handleFrontPhoto;
-  handleFrontPhoto=async function(file){
-    await pfBaseHandleFrontPhoto(file);
-    pfRefreshPhotoUi();
-  };
-}
-
-if(typeof handleSimplePhoto==='function'){
-  const pfBaseHandleSimplePhoto=handleSimplePhoto;
-  handleSimplePhoto=function(kind,file){
-    const result=pfBaseHandleSimplePhoto(kind,file);
-    pfRefreshPhotoUi();
-    return result;
-  };
-}
-
-if(typeof removePhoto==='function'){
-  const pfBaseRemovePhoto=removePhoto;
-  removePhoto=function(kind){
-    const result=pfBaseRemovePhoto(kind);
-    pfRefreshPhotoUi();
-    return result;
-  };
-}
+window.premierRuntime?.on('photo:changed',()=>pfRefreshPhotoUi());
+window.premierRuntime?.on('photo:removed',()=>pfRefreshPhotoUi());
 
 const pfCss=document.createElement('style');
 pfCss.textContent=`
