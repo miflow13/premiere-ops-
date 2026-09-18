@@ -1,4 +1,4 @@
-const PRODUCT_DETAILS_WORKFLOW_VERSION=14;
+const PRODUCT_DETAILS_WORKFLOW_VERSION=15;
 
 function allPremierPricesEntered(){
   if(!state?.units?.length)return false;
@@ -61,10 +61,15 @@ enrichModel=async function(g,force=false){
   if(existing&&!force&&['found','review','not_found'].includes(existing.status))return existing;
   state.enrichment[g.model]={status:'searching'};save();
   try{
-    const response=await fetch('/api/enrich5',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:g.model,item:g.item,description:g.description,hint:[g.item,g.description].filter(Boolean).join(' ')})});
+    const controller=new AbortController();
+    const timeout=setTimeout(()=>controller.abort(),24000);
+    let response;
+    try{
+      response=await fetch('/api/enrich5',{method:'POST',headers:{'Content-Type':'application/json'},signal:controller.signal,body:JSON.stringify({model:g.model,item:g.item,description:g.description,hint:[g.item,g.description].filter(Boolean).join(' ')})});
+    }finally{clearTimeout(timeout);}
     if(!response.ok)throw new Error(`Lookup failed (${response.status})`);
     state.enrichment[g.model]=await response.json();
-  }catch(err){state.enrichment[g.model]={status:'error',model:g.model,error:err.message,description:g.description||'',features:[],specs:{},images:[],image_candidates:[],confidence:'low'};}
+  }catch(err){const message=err?.name==='AbortError'?'Research timed out — retry this model':(err.message||'Lookup failed');state.enrichment[g.model]={status:'error',model:g.model,error:message,description:g.description||'',features:[],specs:{},images:[],image_candidates:[],confidence:'low'};}
   if(force&&state){const w=streamlinedWorkflow();w.detailsReviewed=false;}
   save();if(currentScreen==='catalog')renderCatalog();return state.enrichment[g.model];
 };
