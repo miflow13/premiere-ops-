@@ -394,11 +394,9 @@ renderLiveStoreRows=function(){
   lpeEnsureToolbar();
   lpeEnhanceRows();
 };
-const lpeBaseShow=show;
-show=function(id){
-  lpeBaseShow(id);
+PremierHooks.on('screen:shown',({id})=>{
   if(id==='live-prices')setTimeout(()=>{lpeEnsureToolbar();lpeEnhanceRows();},0);
-};
+});
 
 const lpeCss=document.createElement('style');
 lpeCss.textContent=`
