@@ -186,9 +186,9 @@ def _retailer_features(page, existing=None):
 def _links_from_search_page(page, base_url):
     links = []
     # HTML hrefs plus markdown links returned by the reader fallback.
-    raw = re.findall(r'href=["\\\']([^"\\\']+)', str(page or ""), re.I)
-    raw += re.findall(r"\\[[^\\]]+\\]\\((https?://[^\\)]+)\\)", str(page or ""))
-    raw += re.findall(r"https?://[^\\s\\)\\]\\>\\\"']+", str(page or ""))
+    raw = re.findall(r'href=["\']([^"\']+)', str(page or ""), re.I)
+    raw += re.findall(r"\[[^\]]+\]\((https?://[^\)]+)\)", str(page or ""))
+    raw += re.findall(r"https?://[^\s\)\]\>\"']+", str(page or ""))
     for href in raw:
         url = urllib.parse.urljoin(base_url, str(href).strip())
         host = urllib.parse.urlparse(url).netloc.lower()
