@@ -1,6 +1,5 @@
 const PREMIER_SHARED_PERSISTENCE_VERSION=3;
 
-const spBaseResumeManifest=resumeManifest;
 
 let sharedPersistenceConfigured=false;
 window.PREMIER_SHARED_STORAGE_CONFIGURED=false;
@@ -500,7 +499,8 @@ async function sharedFetchShipment(id){
   return result.shipment;
 }
 
-resumeManifest=async function(id){
+window.premierRuntime?.on('history:resume:before',async context=>{
+  const id=context.id;
   if(sharedPersistenceConfigured){
     try{
       const remote=await sharedFetchShipment(id);
@@ -522,6 +522,7 @@ resumeManifest=async function(id){
         ]);
       }
     }catch(error){
+      context.handled=true;
       if(error.deleted){
         sharedClearActiveDeleted(error.id||id,false);
         toast('That shipment was deleted on another device.');
@@ -537,64 +538,46 @@ resumeManifest=async function(id){
       try{
         const remote=await sharedFetchShipment(id);
         if(remote?.snapshot){
+          const snapshot=sharedNormalizeSnapshot(remote.snapshot);
+          snapshot.sharedRevision=remote.savedAt||snapshot.sharedRevision||'';
+          snapshot.sharedEverSynced=true;
+          snapshot.savedAt=remote.savedAt||snapshot.savedAt||'';
           const local=loadLocalManifestHistory().filter(item=>item.id!==id);
-          saveManifestHistory([{...remote,_remoteNewer:false},...local]);
+          saveManifestHistory([{...remote,snapshot,_remoteNewer:false,_sharedSynced:true,_sharedSavedAt:remote.savedAt||''},...local]);
         }
       }catch(error){
+        context.handled=true;
         toast(error.message||'Could not load shipment');
-        return;
       }
     }
   }
-
-  return spBaseResumeManifest(id);
-};
+});
 
 
-deleteManifest=async function(id,name='Shipment'){
-  const rows=loadManifestHistory();
-  const row=rows.find(item=>item.id===id);
-  if(!row)return;
-
-  if(!confirm(
-    `Delete "${name}" from Manifest History?\n\nThis removes the shared shipment for signed-in Premier staff. Products already published to WooCommerce are not deleted.`
-  ))return;
-
-  const deletingActive=Boolean(state?.units?.length&&state.manifestId===id);
-  if(deletingActive){
-    clearSessionPhotos();
-    localStorage.removeItem(PREMIER_ACTIVE_KEY);
-    state=null;selectedManifest=null;priceIndex=0;unitIndex=0;
-    if(typeof manifestFile!=='undefined'&&manifestFile)manifestFile.value='';
-    const fileName=document.getElementById('fileName');
-    if(fileName)fileName.textContent='';
-    if(typeof processManifest!=='undefined'&&processManifest)processManifest.style.display='none';
-  }
-
-  saveManifestHistory(loadLocalManifestHistory().filter(item=>item.id!==id));
-  sharedRemoteRows=sharedRemoteRows.filter(item=>item.id!==id);
-  await deletePhotosForManifest(id);
-
+window.premierRuntime?.on('history:delete:before',context=>{
   if(sharedPersistenceConfigured){
-    try{
-      const response=await fetch('/api/shipments?id='+encodeURIComponent(id),{
-        method:'DELETE',
-        cache:'no-store'
-      });
-      const result=await response.json();
-      if(!response.ok)throw new Error(result.error||'Could not delete shared shipment');
-      sharedDeletedIds.add(id);
-    }catch(error){
-      console.warn(error);
-      toast('Deleted locally, but shared delete needs retry');
-    }
+    context.confirmMessage=`Delete "${context.name}" from Manifest History?\n\nThis removes the shared shipment for signed-in Premier staff. Products already published to WooCommerce are not deleted.`;
   }
+});
 
-  refreshPersistenceControls();
-  renderManifestHistory({refresh:false});
-  if(deletingActive)show('landing');
-  toast('Manifest deleted');
-};
+window.premierRuntime?.on('history:delete:after',async context=>{
+  const id=context.id;
+  sharedRemoteRows=sharedRemoteRows.filter(item=>item.id!==id);
+  if(!sharedPersistenceConfigured)return;
+
+  try{
+    const response=await fetch('/api/shipments?id='+encodeURIComponent(id),{
+      method:'DELETE',
+      cache:'no-store'
+    });
+    const result=await response.json();
+    if(!response.ok)throw new Error(result.error||'Could not delete shared shipment');
+    sharedDeletedIds.add(id);
+  }catch(error){
+    console.warn(error);
+    context.warning='Deleted locally, but shared delete needs retry';
+  }
+});
 
 window.premierRuntime?.on('shipment:flush',()=>{
   return sharedFlushShipment();
