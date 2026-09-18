@@ -132,7 +132,7 @@ function updateStats(){
   document.getElementById('sDrafts').textContent=drafts;
   document.getElementById('homeMsrp').textContent=money(totalMsrp());
   document.getElementById('homeShipmentName').textContent=state.shipmentName;
-  document.getElementById('homeMeta').textContent=`${state.units.length} appliances · ${gs.length} models · saved in this browser`;
+  document.getElementById('homeMeta').textContent=`${state.units.length} appliances · ${gs.length} models · ${window.PREMIER_SHARED_STORAGE_CONFIGURED?'shared across signed-in devices':'saved locally'}`;
   const pill=document.getElementById('researchPill');
   if(researchRunning){pill.textContent=`Researching ${done}/${gs.length}${active?` · ${active} active`:''}`;pill.className='status-pill work';}
   else if(done===gs.length){pill.textContent=`${found}/${gs.length} details found`;pill.className=found?'status-pill good':'status-pill bad';}
