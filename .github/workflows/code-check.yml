@@ -17,8 +17,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - name: Check Python API syntax
-        run: python -m py_compile dad-demo/auth_guard.py dad-demo/db.py dad-demo/api/*.py
+      - name: Check Python syntax
+        run: python -m compileall -q dad-demo
+      - name: Run Python regression tests
+        run: python -m unittest discover -s dad-demo/tests -p 'test_*.py'
       - name: Check JavaScript syntax
         run: |
           for file in dad-demo/*.js; do
