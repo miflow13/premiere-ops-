@@ -106,8 +106,13 @@ function simplifyCatalogControls(){
   else{button.style.display='none';progress.textContent=`✓ ${gs.length} of ${gs.length} product details ready`;}
 }
 
-const wpBaseShow=show;
-show=function(id){wpBaseShow(id);if(id==='home')streamlineShipmentHome();if(['catalog','fixes','review','prices','photos'].includes(id)){renderWorkflowStrip(id);if(id==='catalog')simplifyCatalogControls();}};
+window.premierRuntime?.on('route:after',({to})=>{
+  if(to==='home')streamlineShipmentHome();
+  if(['catalog','fixes','review','prices','photos'].includes(to)){
+    renderWorkflowStrip(to);
+    if(to==='catalog')simplifyCatalogControls();
+  }
+});
 const wpBaseRenderCatalog=renderCatalog;
 renderCatalog=function(){wpBaseRenderCatalog();simplifyCatalogControls();renderWorkflowStrip('catalog');};
 const wpBaseRenderReview=renderReview;
