@@ -224,15 +224,9 @@ window.premierRuntime?.on('render:catalog:after',()=>{
   setTimeout(vfRankStockPhotos,0);
 });
 
-if(typeof renderFixes==='function'){
-  const vfBaseRenderFixes=renderFixes;
-  renderFixes=function(){vfBaseRenderFixes();vfDecorateFixImages();};
-}
+window.premierRuntime?.on('render:fixes:after',()=>vfDecorateFixImages());
 
-if(typeof renderCustomerPreview==='function'){
-  const vfBaseCustomerPreview=renderCustomerPreview;
-  renderCustomerPreview=function(onlyModel=null){vfBaseCustomerPreview(onlyModel);vfDecorateCustomerImages(onlyModel);};
-}
+window.premierRuntime?.on('render:customer-preview:after',({onlyModel})=>vfDecorateCustomerImages(onlyModel));
 
 const visualFixCss=document.createElement('style');
 visualFixCss.textContent=`
