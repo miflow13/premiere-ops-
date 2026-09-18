@@ -70,6 +70,23 @@ def ensure_schema(conn):
             ON premier_shipment_tombstones (deleted_at DESC)
             """
         )
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS premier_product_images (
+                id TEXT PRIMARY KEY,
+                filename TEXT NOT NULL DEFAULT '',
+                content_type TEXT NOT NULL,
+                image_data BYTEA NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+            """
+        )
+        cur.execute(
+            """
+            CREATE INDEX IF NOT EXISTS premier_product_images_created_at_idx
+            ON premier_product_images (created_at DESC)
+            """
+        )
     conn.commit()
     _schema_ready = True
 
