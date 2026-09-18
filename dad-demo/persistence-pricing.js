@@ -128,16 +128,38 @@ async function resumeManifest(id){
   const row=loadManifestHistory().find(x=>x.id===id);if(!row?.snapshot)return;
   if(state?.units?.length&&manifestIdentity(state)!==id)upsertManifestHistory('switch-manifest');
   clearSessionPhotos();state=cloneJson(row.snapshot);manifestIdentity(state);
-  const published=Boolean(state?.workflow?.syncedAt);
-  const needsResearchRefresh=!published&&typeof LOOKUP_VERSION!=='undefined'&&state.lookupVersion!==LOOKUP_VERSION;
-  if(needsResearchRefresh){
-    state.enrichment={};
-    state.websiteDrafts={};
+
+  const versionChanged=
+    typeof LOOKUP_VERSION!=='undefined' &&
+    state.lookupVersion!==LOOKUP_VERSION;
+
+  // A lookup implementation update should never erase successful research.
+  // Only unresolved/failed models are made eligible for another attempt.
+  if(versionChanged){
+    state.enrichment=state.enrichment||{};
+    for(const unit of state.units||[]){
+      const model=unit.model;
+      const existing=state.enrichment?.[model];
+      if(existing&&['not_found','error'].includes(existing.status)){
+        delete state.enrichment[model];
+      }
+    }
     state.lookupVersion=LOOKUP_VERSION;
-    if(state.workflow){state.workflow.detailsReviewed=false;state.workflow.reviewed=false;}
+    const unresolved=(state.units||[]).some(unit=>!state.enrichment?.[unit.model]);
+    if(unresolved&&state.workflow){
+      state.workflow.detailsReviewed=false;
+    }
   }
-  localStorage.setItem(PREMIER_ACTIVE_KEY,JSON.stringify(state));priceIndex=0;unitIndex=0;await restorePhotosForManifest(state.manifestId);ppBaseSave();show('home');toast(`Opened ${state.shipmentName}`);
-  if(needsResearchRefresh||groups().some(g=>!state.enrichment?.[g.model]))researchAllModels(false);
+
+  localStorage.setItem(PREMIER_ACTIVE_KEY,JSON.stringify(state));
+  priceIndex=0;unitIndex=0;
+  await restorePhotosForManifest(state.manifestId);
+  ppBaseSave();
+  show('home');
+  toast(`Opened ${state.shipmentName}`);
+
+  const missingResearch=groups().some(g=>!state.enrichment?.[g.model]);
+  if(missingResearch)researchAllModels(false);
 }
 function saveFinishLater(){if(!state?.units?.length)return;upsertManifestHistory('finish-later');localStorage.setItem(PREMIER_ACTIVE_KEY,JSON.stringify(state));show('landing');toast('Saved. You can finish this shipment later.');}
 function startNewManifest(){
