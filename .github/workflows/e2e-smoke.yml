@@ -5,6 +5,7 @@ on:
     branches:
       - "test/e2e-*"
       - "fix/**"
+      - "feat/**"
     paths:
       - "dad-demo/**"
       - ".github/workflows/e2e-smoke.yml"
