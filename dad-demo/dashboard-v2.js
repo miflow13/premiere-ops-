@@ -42,7 +42,7 @@ function dv2Actions(){
   const items=[
     active?['▶','Continue Shipment','Return to current work','home',1,'go']:['📦','New Shipment','Import a manifest','landing',1,'go'],
     ['＋','Add Individual Item','One appliance · no manifest needed','manual-item',0,'action'],
-    ['🏷️','Store Prices','View & update website prices','live-prices',0,'go'],
+    ['🏷️','Website Inventory','Edit listings, descriptions & photos','live-prices',0,'go'],
     ['🗂️','History','Saved & completed shipments','history',0,'go']
   ];
   w.innerHTML=items.map(x=>{
