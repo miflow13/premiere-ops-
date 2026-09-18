@@ -165,11 +165,10 @@ function ensurePhotoSkip(){
   const tag=document.getElementById('tagPhoto')?.closest('.photo-task');if(tag){const sub=tag.querySelector('.photo-task-sub');if(sub)sub.textContent='Optional. Add it when you want the physical serial/model tag saved with the unit.';}
 }
 
-const sfBaseRenderPhotoStatus=renderPhotoStatus;
-renderPhotoStatus=function(){
-  sfBaseRenderPhotoStatus();
-  const u=state.units?.[unitIndex],tag=document.getElementById('tagStatus');if(tag&&u&&!photoCount(u,'tag')){tag.textContent='Optional';tag.className='photo-status';}
-};
+window.premierRuntime?.on('render:photo-status:after',({unit:u})=>{
+  const tag=document.getElementById('tagStatus');
+  if(tag&&u&&!photoCount(u,'tag')){tag.textContent='Optional';tag.className='photo-status';}
+});
 
 function nextPhotoUnit(){
   const w=streamlinedWorkflow();if(w.photosSkipped){show('home');return;}
