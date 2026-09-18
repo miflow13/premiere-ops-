@@ -267,8 +267,7 @@ async function syncShipmentToWoo(){
   w.completedAt=w.syncedAt;
   state.status='Complete';
   state.completedAt=w.completedAt;
-  save();
-  if(typeof upsertManifestHistory==='function')upsertManifestHistory('completed');
+  save({reason:'completed',immediate:true});
   toast('Shipment complete · saved to History');
   renderGuidedDashboard();
   if(typeof loadOperationsDashboard==='function')setTimeout(()=>loadOperationsDashboard(true),0);
