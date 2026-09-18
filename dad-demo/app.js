@@ -424,11 +424,13 @@ function renderPhotoPreview(kind,id,u){
   }else wrap.innerHTML='';
   wrap.querySelector('.remove-photo')?.addEventListener('click',()=>removePhoto(kind));
 }
-function removePhoto(kind){
+async function removePhoto(kind,index=0){
   const u=state.units[unitIndex],key=photoKey(u.unitId,kind),r=sessionPhotos.get(key);
-  revokePhoto(r);sessionPhotos.delete(key);u.photos[kind]=false;save();
+  revokePhoto(r);sessionPhotos.delete(key);u.photos[kind]=false;save({reason:'photo-remove'});
   document.getElementById(kind==='front'?'frontPhoto':kind==='tag'?'tagPhoto':'damagePhoto').value='';
-  renderPhotoStatus();renderPhotoPreviews();toast('Photo removed');
+  renderPhotoStatus();renderPhotoPreviews();
+  await window.premierRuntime?.emitAsync('photo:removed',{unit:u,kind,index});
+  toast('Photo removed');
 }
 async function loadBackgroundRemoval(){
   if(!bgRemovalModulePromise)bgRemovalModulePromise=import('https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.7.0/+esm');
@@ -466,16 +468,18 @@ async function handleFrontPhoto(file){
     const transparent=await removeBackground(file);
     const blue=await blueCompositeBlob(transparent);
     setPhoto(u.unitId,'front',{originalUrl,processedUrl:URL.createObjectURL(blue)});
-    u.photos.front=true;save();renderPhotoStatus();renderPhotoPreviews();
+    u.photos.front=true;save({reason:'photo-change'});renderPhotoStatus();renderPhotoPreviews();
+    await window.premierRuntime?.emitAsync('photo:changed',{unit:u,kind:'front',file});
   }catch(err){
     URL.revokeObjectURL(originalUrl);u.photos.front=false;save();renderPhotoStatus();
     toast('Background removal failed — try again while online');
   }
 }
-function handleSimplePhoto(kind,file){
+async function handleSimplePhoto(kind,file){
   const u=state.units[unitIndex];
   setPhoto(u.unitId,kind,{originalUrl:URL.createObjectURL(file)});
-  u.photos[kind]=true;save();renderPhotoStatus();renderPhotoPreviews();
+  u.photos[kind]=true;save({reason:'photo-change'});renderPhotoStatus();renderPhotoPreviews();
+  await window.premierRuntime?.emitAsync('photo:changed',{unit:u,kind,file});
 }
 document.getElementById('frontPhoto').onchange=e=>{const f=e.target.files[0];if(f)handleFrontPhoto(f);};
 document.getElementById('tagPhoto').onchange=e=>{const f=e.target.files[0];if(f)handleSimplePhoto('tag',f);};
