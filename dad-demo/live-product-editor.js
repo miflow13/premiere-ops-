@@ -388,12 +388,10 @@ async function lpeFillMissingDescriptions(){
   }
 }
 
-const lpeBaseRenderLiveStoreRows=renderLiveStoreRows;
-renderLiveStoreRows=function(){
-  lpeBaseRenderLiveStoreRows();
+window.premierRuntime?.on('render:live-store:after',()=>{
   lpeEnsureToolbar();
   lpeEnhanceRows();
-};
+});
 window.premierRuntime?.on('route:after',({to})=>{
   if(to==='live-prices')setTimeout(()=>{lpeEnsureToolbar();lpeEnhanceRows();},0);
 });
