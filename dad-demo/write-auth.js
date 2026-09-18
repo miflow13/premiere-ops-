@@ -123,17 +123,15 @@ updateLiveWebsiteProduct=async function(button){
   return waBaseUpdateProduct(button);
 };
 
-const waBaseShow=show;
-show=function(id){
-  waBaseShow(id);
-  if(id==='live-prices'){
+window.premierRuntime?.on('route:after',({to})=>{
+  if(to==='live-prices'){
     waEnsureUi();
     waRefresh().then(()=>{
       waRender();
       waApplyRowLocks();
     });
   }
-};
+});
 
 const waCss=document.createElement('style');
 waCss.textContent=`
