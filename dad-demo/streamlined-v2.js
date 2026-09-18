@@ -176,13 +176,23 @@ function nextPhotoUnit(){
 async function syncOneProduct(g){
   const data=listingData(g),first=state.units[g.indexes[0]];
   let imageUrls=[];
+  const hasLocalPhotos=Boolean(
+    (typeof getPhoto==='function'&&getPhoto(first.unitId,'front')?.processedUrl) ||
+    (typeof asRecords==='function'&&asRecords(first.unitId,'gallery').length)
+  );
   if(typeof premierCollectShipmentImages==='function'){
-    try{imageUrls=await premierCollectShipmentImages(g,data,first);}catch(error){console.warn('Could not prepare uploaded listing images',g.model,error);}
+    try{imageUrls=await premierCollectShipmentImages(g,data,first);}
+    catch(error){
+      if(hasLocalPhotos)throw new Error(`Could not upload listing photos: ${error.message||error}`);
+      console.warn('Could not prepare listing images',g.model,error);
+    }
   }
   if(!imageUrls.length){
     imageUrls=[data.image_url,...(data.images||[])].filter((src,index,all)=>src&&all.indexOf(src)===index).slice(0,8);
   }
-  const response=await fetch('/api/woo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:g.model,brand:data.brand||g.brand||'',item:g.item||'',title:data.title,description:(typeof aboutText==='function'?aboutText(data,g):data.description),features:data.features,specs:data.specs,source_url:data.source_url||'',confidence:data.confidence||'',quantity:g.qty,regular_price:data.retail,sale_price:data.premier,image_url:imageUrls[0]||'',images:imageUrls,status:'publish'})});
+  const enrichment=state.enrichment?.[g.model]||{};
+  const syncDescription=String(enrichment.about_product||enrichment.description||data.description||g.description||'').replace(/\s+/g,' ').trim();
+  const response=await fetch('/api/woo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:g.model,brand:data.brand||g.brand||'',item:g.item||'',title:data.title,description:syncDescription,features:data.features,specs:data.specs,source_url:data.source_url||'',confidence:data.confidence||'',quantity:g.qty,regular_price:data.retail,sale_price:data.premier,image_url:imageUrls[0]||'',images:imageUrls,status:'publish'})});
   const result=await response.json();if(!response.ok||result.error)throw new Error(result.error||`WooCommerce error ${response.status}`);return result;
 }
 async function syncShipmentToWoo(){
