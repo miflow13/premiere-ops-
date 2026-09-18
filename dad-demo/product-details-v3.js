@@ -59,7 +59,7 @@ function richerSpecGroups(data){
 enrichModel=async function(g,force=false){
   const existing=state.enrichment?.[g.model];
   if(existing&&!force&&['found','review','not_found'].includes(existing.status))return existing;
-  state.enrichment[g.model]={status:'searching'};save();
+  state.enrichment[g.model]={status:'searching',researchStartedAt:new Date().toISOString()};save();
 
   const lookup=async(timeoutMs)=>{
     const controller=new AbortController();
