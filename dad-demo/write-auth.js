@@ -1,4 +1,4 @@
-const PREMIER_WRITE_AUTH_VERSION=1;
+const PREMIER_WRITE_AUTH_VERSION=2;
 const writeAuthState={configured:null,authenticated:false,loading:false};
 
 function waEnsureUi(){
@@ -71,7 +71,7 @@ function waRender(){
     return;
   }
   if(!writesEnabled){
-    bar.innerHTML='<div><div class="eyebrow">Website editing</div><strong>Read-only connection</strong><span>WooCommerce is connected. Live changes remain intentionally disabled until the final write switch is enabled.</span></div>';
+    bar.innerHTML='<div><div class="eyebrow">Website editing</div><strong>Website editing disabled</strong><span>WooCommerce is connected, but the server-side write kill switch is off.</span></div>';
     return;
   }
   if(!writeAuthState.configured){
@@ -87,11 +87,16 @@ function waRender(){
   }
 }
 function waApplyRowLocks(){
-  if(liveStoreState?.source!=='woocommerce-api'||!liveStoreState?.writable)return;
-  const unlocked=writeAuthState.authenticated;
+  if(liveStoreState?.source!=='woocommerce-api')return;
+  const canWrite=Boolean(liveStoreState?.writable);
+  const unlocked=canWrite&&writeAuthState.authenticated;
   document.querySelectorAll('#livePriceList .lsp-row').forEach(row=>{
-    row.querySelectorAll('input').forEach(input=>{input.readOnly=!unlocked;input.title=unlocked?'':'Unlock website editing first';});
-    const button=row.querySelector('.lsp-update');if(button){button.disabled=!unlocked;button.textContent=unlocked?'Update Website':'Unlock to Edit';}
+    row.querySelectorAll('input').forEach(input=>{input.readOnly=!unlocked;input.title=unlocked?'':canWrite?'Unlock website editing first':'Website editing is disabled';});
+    const button=row.querySelector('.lsp-update');
+    if(button){
+      button.disabled=!unlocked;
+      button.textContent=unlocked?'Update Website':canWrite?'Unlock to Edit':'Editing Disabled';
+    }
   });
 }
 const waBaseRenderRows=renderLiveStoreRows;

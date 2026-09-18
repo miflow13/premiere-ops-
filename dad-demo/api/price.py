@@ -12,12 +12,10 @@ import urllib.request
 
 
 def write_capable():
+    # WooCommerce Read/Write credentials are usable by default.
+    # Setting WC_WRITE_ENABLED=false is an emergency server-side kill switch.
     raw = os.getenv("WC_WRITE_ENABLED", "").strip().lower()
-    if raw in {"0", "false", "no", "off"}:
-        return False
-    # Once the app password is configured, Read/Write Woo keys can be used.
-    # WC_WRITE_ENABLED=true still works, but is no longer required separately.
-    return bool(os.getenv("PREMIER_APP_PASSWORD", "").strip())
+    return raw not in {"0", "false", "no", "off"}
 
 
 def write_session_valid(headers):

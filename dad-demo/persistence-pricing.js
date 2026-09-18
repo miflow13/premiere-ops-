@@ -49,6 +49,18 @@ async function allPhotoRows(){
   const db=await openPhotoDb();
   return await new Promise((resolve,reject)=>{const tx=db.transaction(PREMIER_PHOTO_STORE,'readonly'),req=tx.objectStore(PREMIER_PHOTO_STORE).getAll();req.onsuccess=()=>resolve(req.result||[]);req.onerror=()=>reject(req.error);});
 }
+async function deletePhotosForManifest(manifestId){
+  if(!manifestId)return;
+  try{
+    const db=await openPhotoDb(),rows=(await allPhotoRows()).filter(r=>r.manifestId===manifestId);
+    if(!rows.length)return;
+    await new Promise((resolve,reject)=>{
+      const tx=db.transaction(PREMIER_PHOTO_STORE,'readwrite'),store=tx.objectStore(PREMIER_PHOTO_STORE);
+      rows.forEach(r=>store.delete(r.key));
+      tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);
+    });
+  }catch(error){console.warn('Could not delete saved manifest photos',error);}
+}
 async function replacePhotoKind(manifestId,unitId,kind,records){
   if(!manifestId||!unitId)return;const db=await openPhotoDb(),all=await allPhotoRows();
   await new Promise((resolve,reject)=>{const tx=db.transaction(PREMIER_PHOTO_STORE,'readwrite'),store=tx.objectStore(PREMIER_PHOTO_STORE);all.filter(r=>r.manifestId===manifestId&&r.unitId===unitId&&r.kind===kind).forEach(r=>store.delete(r.key));records.forEach((r,index)=>store.put({...r,key:`${manifestId}|${unitId}|${kind}|${index}`,manifestId,unitId,kind,index}));tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);});
@@ -89,8 +101,28 @@ function historyStatus(row){if(row.snapshot?.workflow?.syncedAt)return 'Publishe
 function renderManifestHistory(){
   ensurePersistenceScreens();const list=document.getElementById('manifestHistoryList'),rows=loadManifestHistory();
   if(!rows.length){list.innerHTML='<div class="card mh-empty"><strong>No saved manifests yet</strong><p>Your current and completed shipments will appear here automatically.</p></div>';return;}
-  list.innerHTML=rows.map(row=>`<article class="card mh-card"><div><div class="eyebrow">${escapeHtml(historyStatus(row))}</div><strong>${escapeHtml(row.shipmentName||'Shipment')}</strong><span>${row.units||0} appliances · ${row.models||0} models · ${money(row.totalMsrp||0)} MSRP</span><small>Last saved ${new Date(row.savedAt).toLocaleString()} · ${escapeHtml(row.progress?.label||'')}</small></div><button class="btn secondary mh-open" data-id="${escAttr(row.id)}">Open</button></article>`).join('');
+  list.innerHTML=rows.map(row=>`<article class="card mh-card" data-manifest-id="${escAttr(row.id)}"><div><div class="eyebrow">${escapeHtml(historyStatus(row))}</div><strong>${escapeHtml(row.shipmentName||'Shipment')}</strong><span>${row.units||0} appliances · ${row.models||0} models · ${money(row.totalMsrp||0)} MSRP</span><small>Last saved ${new Date(row.savedAt).toLocaleString()} · ${escapeHtml(row.progress?.label||'')}</small></div><div class="mh-actions"><button class="btn secondary mh-open" data-id="${escAttr(row.id)}">Open</button><button class="btn danger mh-delete" data-id="${escAttr(row.id)}" data-name="${escAttr(row.shipmentName||'Shipment')}">Delete</button></div></article>`).join('');
   list.querySelectorAll('.mh-open').forEach(btn=>btn.onclick=()=>resumeManifest(btn.dataset.id));
+  list.querySelectorAll('.mh-delete').forEach(btn=>btn.onclick=()=>deleteManifest(btn.dataset.id,btn.dataset.name));
+}
+async function deleteManifest(id,name='Shipment'){
+  const rows=loadManifestHistory(),row=rows.find(x=>x.id===id);if(!row)return;
+  if(!confirm(`Delete "${name}" from Manifest History?\n\nThis removes the saved manifest and its locally stored photos from this browser. It does NOT delete products already published to WooCommerce.`))return;
+  const deletingActive=Boolean(state?.units?.length&&state.manifestId===id);
+  if(deletingActive){
+    clearSessionPhotos();
+    localStorage.removeItem(PREMIER_ACTIVE_KEY);
+    state=null;selectedManifest=null;priceIndex=0;unitIndex=0;
+    if(typeof manifestFile!=='undefined'&&manifestFile)manifestFile.value='';
+    const fileName=document.getElementById('fileName');if(fileName)fileName.textContent='';
+    if(typeof processManifest!=='undefined'&&processManifest)processManifest.style.display='none';
+  }
+  saveManifestHistory(rows.filter(x=>x.id!==id));
+  await deletePhotosForManifest(id);
+  refreshPersistenceControls();
+  renderManifestHistory();
+  if(deletingActive)show('landing');
+  toast('Manifest deleted');
 }
 async function resumeManifest(id){
   const row=loadManifestHistory().find(x=>x.id===id);if(!row?.snapshot)return;
@@ -149,7 +181,7 @@ const ppBaseShow=show;
 show=function(id){ensurePersistenceScreens();ppBaseShow(id);if(id==='history')renderManifestHistory();if(id==='price-manager')renderWebsitePriceManager();refreshPersistenceControls();};
 
 const ppCss=document.createElement('style');ppCss.textContent=`
-.pp-top-actions{display:flex;gap:7px;align-items:center}.mh-list,.wpm-list{display:grid;gap:10px}.mh-card{display:flex;align-items:center;justify-content:space-between;gap:16px}.mh-card strong,.wpm-product strong{display:block;font-size:16px;margin-top:3px}.mh-card span,.mh-card small,.wpm-product span,.wpm-product small{display:block;color:var(--muted);font-size:11px;margin-top:4px}.mh-open{min-width:110px}.mh-empty{text-align:center}.mh-empty p{color:var(--muted)}.wpm-toolbar{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:12px}.wpm-toolbar strong{display:block;font-size:18px;margin-top:3px}.wpm-toolbar p{margin:4px 0 0;color:var(--muted);font-size:11px}.wpm-row{display:grid;grid-template-columns:minmax(260px,1fr) minmax(150px,190px) minmax(150px,190px) auto;gap:12px;align-items:end}.wpm-row label>span{display:block;font-size:10px;font-weight:900;color:#53606d;margin-bottom:5px}.wpm-row .money input{height:46px;font-size:17px}.wpm-sync{min-width:145px}.wpm-product small{font-weight:800}.task#websitePriceTask{border-style:dashed}@media(max-width:900px){.wpm-row{grid-template-columns:1fr 1fr}.wpm-product{grid-column:1/-1}.wpm-sync{width:100%}}@media(max-width:760px){.pp-top-actions{flex-wrap:wrap;justify-content:flex-end}.mh-card,.wpm-toolbar{flex-direction:column;align-items:stretch}.wpm-row{grid-template-columns:1fr}.wpm-product{grid-column:auto}.mh-open,.wpm-sync{width:100%}}`;
+.pp-top-actions{display:flex;gap:7px;align-items:center}.mh-list,.wpm-list{display:grid;gap:10px}.mh-card{display:flex;align-items:center;justify-content:space-between;gap:16px}.mh-card strong,.wpm-product strong{display:block;font-size:16px;margin-top:3px}.mh-card span,.mh-card small,.wpm-product span,.wpm-product small{display:block;color:var(--muted);font-size:11px;margin-top:4px}.mh-actions{display:flex;gap:7px;align-items:center}.mh-open,.mh-delete{min-width:92px}.btn.danger{background:#fff;color:#a12b2b;border:1px solid #e7bcbc}.btn.danger:hover{background:#fff5f5}.mh-empty{text-align:center}.mh-empty p{color:var(--muted)}.wpm-toolbar{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:12px}.wpm-toolbar strong{display:block;font-size:18px;margin-top:3px}.wpm-toolbar p{margin:4px 0 0;color:var(--muted);font-size:11px}.wpm-row{display:grid;grid-template-columns:minmax(260px,1fr) minmax(150px,190px) minmax(150px,190px) auto;gap:12px;align-items:end}.wpm-row label>span{display:block;font-size:10px;font-weight:900;color:#53606d;margin-bottom:5px}.wpm-row .money input{height:46px;font-size:17px}.wpm-sync{min-width:145px}.wpm-product small{font-weight:800}.task#websitePriceTask{border-style:dashed}@media(max-width:900px){.wpm-row{grid-template-columns:1fr 1fr}.wpm-product{grid-column:1/-1}.wpm-sync{width:100%}}@media(max-width:760px){.pp-top-actions{flex-wrap:wrap;justify-content:flex-end}.mh-card,.wpm-toolbar{flex-direction:column;align-items:stretch}.mh-actions{display:grid;grid-template-columns:1fr 1fr}.wpm-row{grid-template-columns:1fr}.wpm-product{grid-column:auto}.mh-open,.mh-delete,.wpm-sync{width:100%}}`;
 document.head.appendChild(ppCss);
 
 ensurePersistenceScreens();refreshPersistenceControls();
