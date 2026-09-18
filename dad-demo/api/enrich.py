@@ -1,6 +1,9 @@
 from http.server import BaseHTTPRequestHandler
-import html, json, os, re, urllib.error, urllib.parse, urllib.request
+import html, json, os, re, sys, urllib.error, urllib.parse, urllib.request
 from html.parser import HTMLParser
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+from auth_guard import session_valid
 
 UA="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/153 Safari/537.36"
 BRANDS={
@@ -194,11 +197,15 @@ class handler(BaseHTTPRequestHandler):
  def sendj(self,status,payload):
   body=json.dumps(payload).encode();self.send_response(status);self.send_header("Content-Type","application/json");self.send_header("Cache-Control","no-store");self.send_header("Content-Length",str(len(body)));self.end_headers();self.wfile.write(body)
  def do_GET(self):
+  if not session_valid(self.headers):
+   return self.sendj(401,{"status":"error","authenticated":False,"error":"Sign in to Premier Intake first.","specs":{}})
   try:
    q=urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query);model=re.sub(r"\s+","",q.get("model",[""])[0].upper())[:80];hint=q.get("hint",[""])[0][:400]
    self.sendj(200,resolve(model,hint) if model else {"error":"model is required"})
   except Exception as e:self.sendj(500,{"status":"error","error":f"{type(e).__name__}: {e}","specs":{}})
  def do_POST(self):
+  if not session_valid(self.headers):
+   return self.sendj(401,{"status":"error","authenticated":False,"error":"Sign in to Premier Intake first.","specs":{}})
   try:
    data=json.loads(self.rfile.read(int(self.headers.get("content-length","0"))) or b"{}");model=re.sub(r"\s+","",str(data.get("model") or "").upper())[:80];hint=str(data.get("hint") or "")[:400]
    self.sendj(200,resolve(model,hint) if model else {"error":"model is required"})
