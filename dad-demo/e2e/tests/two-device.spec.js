@@ -124,9 +124,14 @@ test('two devices cannot regress newer research or reopen a completed shipment',
     show('home');
   });
 
-  await pageB.waitForFunction(()=>state?.status==='Complete'&&state?.workflow?.completedAt&&state?.enrichment?.WRT518SZFM?.status==='found');
-  await expect(pageB.locator('#guidedDashboard')).toContainText('Complete & saved');
-  await expect(pageB.locator('#guidedDashboard .gd-step')).toHaveCount(0);
+  await pageB.waitForFunction(()=>state===null);
+  await expect(pageB.locator('#history')).toHaveClass(/active/);
+  await expect(pageB.locator('#manifestHistoryList .mh-card')).toContainText('Complete');
+  await expect(pageB.locator('.mh-open')).toHaveText('View Record');
+  await pageB.locator('.mh-open').click();
+  await expect(pageB.locator('#history-record')).toHaveClass(/active/);
+  await expect(pageB.locator('#historyRecordBody')).toContainText('Shipment record locked');
+  expect(await pageB.evaluate(()=>state)).toBeNull();
 
   const server=backend.shipments.get(aInitial.manifestId).snapshot;
   expect(server.status).toBe('Complete');

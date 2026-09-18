@@ -119,9 +119,87 @@ window.premierRuntime?.on('photo:removed',async({unit,kind})=>{
 
 function ensurePersistenceScreens(){
   const main=document.querySelector('main');if(!main)return;
-  if(!document.getElementById('history')){const section=document.createElement('section');section.id='history';section.className='screen';section.innerHTML=`<div class="head"><button class="back" id="historyBack">‹</button><div><h2>Manifest History</h2><p>Open earlier shipments, including completed website syncs and work saved for later.</p></div></div><div id="manifestHistoryList" class="mh-list"></div>`;main.appendChild(section);section.querySelector('#historyBack').onclick=()=>show('landing');}
+  if(!document.getElementById('history')){const section=document.createElement('section');section.id='history';section.className='screen';section.innerHTML=`<div class="head"><button class="back" id="historyBack">‹</button><div><h2>Manifest History</h2><p>Open work saved for later or view completed shipments as read-only records.</p></div></div><div id="manifestHistoryList" class="mh-list"></div>`;main.appendChild(section);section.querySelector('#historyBack').onclick=()=>show('landing');}
+  if(!document.getElementById('history-record')){const section=document.createElement('section');section.id='history-record';section.className='screen';section.innerHTML=`<div class="head"><button class="back" id="historyRecordBack">‹</button><div><h2>Completed Shipment</h2><p>Read-only documentation. Customer-facing changes belong in Website Inventory.</p></div></div><div id="historyRecordBody"></div>`;main.appendChild(section);section.querySelector('#historyRecordBack').onclick=()=>show('history');}
 }
-function historyStatus(row){if(row.snapshot?.workflow?.completedAt||row.snapshot?.workflow?.syncedAt)return 'Complete';if(row.snapshot?.saveReason==='finish-later')return 'Saved for later';return row.status||'In progress';}
+function manifestRowComplete(row){
+  return Boolean(
+    row?.snapshot?.workflow?.completedAt||
+    row?.snapshot?.workflow?.syncedAt||
+    String(row?.status||'').toLowerCase()==='complete'||
+    String(row?.progress?.label||'').toLowerCase()==='complete'
+  );
+}
+function historyStatus(row){if(manifestRowComplete(row))return 'Complete';if(row.snapshot?.saveReason==='finish-later')return 'Saved for later';return row.status||'In progress';}
+function completedRecordProducts(snapshot){
+  const byModel=new Map();
+  for(const unit of snapshot?.units||[]){
+    const model=String(unit?.model||'').trim()||'Unknown model';
+    if(!byModel.has(model))byModel.set(model,{model,qty:0,unit});
+    byModel.get(model).qty++;
+  }
+  return [...byModel.values()].map(row=>{
+    const unit=row.unit||{},enrichment=snapshot?.enrichment?.[row.model]||{};
+    return {
+      ...row,
+      title:String(snapshot?.titleOverrides?.[row.model]||unit.resolvedTitle||unit.displayName||enrichment.title||unit.description||`${unit.item||'Appliance'} ${row.model}`).trim(),
+      brand:String(unit.resolvedBrand||enrichment.brand||unit.brand||'').trim(),
+      retail:unit.retail??unit.msrp??null,
+      premier:unit.premier??null,
+    };
+  });
+}
+function renderCompletedManifestRecord(row){
+  ensurePersistenceScreens();
+  const snapshot=row?.snapshot||{},workflow=snapshot.workflow||{},products=completedRecordProducts(snapshot);
+  const completedAt=workflow.completedAt||workflow.syncedAt||snapshot.completedAt||row.savedAt||'';
+  const body=document.getElementById('historyRecordBody');if(!body)return;
+  body.innerHTML=`
+    <div class="card mh-record-summary">
+      <div><div class="eyebrow">Complete · read only</div><strong>${escapeHtml(row.shipmentName||snapshot.shipmentName||'Shipment')}</strong><span>${snapshot.units?.length||row.units||0} appliances · ${products.length||row.models||0} models · ${money(row.totalMsrp||snapshot.units?.reduce((sum,u)=>sum+(Number(u.msrp)||0),0)||0)} MSRP</span><small>${completedAt?`Completed ${new Date(completedAt).toLocaleString()}`:'Completed shipment'}</small></div>
+      <div class="mh-record-actions"><button class="btn primary" id="historyRecordWebsite">Website Inventory</button><button class="btn secondary" id="historyRecordHistory">Back to History</button></div>
+    </div>
+    <div class="mh-record-list">${products.map(product=>`<article class="card mh-record-product"><div><div class="eyebrow">${escapeHtml(product.brand||'Appliance')}</div><strong>${escapeHtml(product.title)}</strong><span>Model # ${escapeHtml(product.model)} · ${product.qty} unit${product.qty===1?'':'s'}</span></div><div class="mh-record-prices"><span>Retail / MSRP <b>${money(product.retail)}</b></span><span>Premier price <b>${money(product.premier)}</b></span></div></article>`).join('')}</div>
+    <div class="card mh-record-note"><strong>Shipment record locked</strong><p>This snapshot cannot be resumed, researched again, repriced, or reopened. Edit the live listing from Website Inventory instead.</p></div>`;
+  body.querySelector('#historyRecordWebsite').onclick=()=>show('live-prices');
+  body.querySelector('#historyRecordHistory').onclick=()=>show('history');
+}
+async function viewCompletedManifestRecord(id){
+  let row=loadManifestHistory().find(item=>item.id===id);
+  if(!row)return;
+  if(!row.snapshot&&typeof sharedFetchShipment==='function'){
+    try{
+      const remote=await sharedFetchShipment(id);
+      if(remote?.snapshot){
+        row={...row,...remote,snapshot:typeof sharedNormalizeSnapshot==='function'?sharedNormalizeSnapshot(remote.snapshot):remote.snapshot};
+        const local=loadLocalManifestHistory().filter(item=>item.id!==id);
+        saveManifestHistory([{...row,_sharedSynced:true,_sharedSavedAt:remote.savedAt||''},...local]);
+      }
+    }catch(error){toast(error.message||'Could not load completed shipment');return;}
+  }
+  if(!manifestRowComplete(row)){return resumeManifest(id);}
+  renderCompletedManifestRecord(row);
+  show('history-record');
+  return row;
+}
+function archiveCompletedActiveShipment({navigate=true,message=''}={}){
+  if(!state?.units?.length||!(state.workflow?.completedAt||state.workflow?.syncedAt))return false;
+  const id=manifestIdentity(state);
+  upsertManifestHistory('completed',{touch:false});
+  try{clearSessionPhotos();}catch{}
+  localStorage.removeItem(PREMIER_ACTIVE_KEY);
+  state=null;selectedManifest=null;priceIndex=0;unitIndex=0;
+  if(typeof manifestFile!=='undefined'&&manifestFile)manifestFile.value='';
+  const fileName=document.getElementById('fileName');if(fileName)fileName.textContent='';
+  if(typeof processManifest!=='undefined'&&processManifest)processManifest.style.display='none';
+  refreshPersistenceControls();
+  window.premierRuntime?.emit('shipment:archived',{id});
+  if(navigate)show('history');
+  if(message)toast(message);
+  return true;
+}
+window.archiveCompletedActiveShipment=archiveCompletedActiveShipment;
+window.viewCompletedManifestRecord=viewCompletedManifestRecord;
 function renderManifestHistory({refresh=true}={}){
   ensurePersistenceScreens();const list=document.getElementById('manifestHistoryList'),rows=loadManifestHistory();
   if(!rows.length){
@@ -129,9 +207,9 @@ function renderManifestHistory({refresh=true}={}){
     window.premierRuntime?.emit('render:history:after',{rows,refresh});
     return;
   }
-  list.innerHTML=rows.map(row=>{const complete=Boolean(row.snapshot?.workflow?.completedAt||row.snapshot?.workflow?.syncedAt);return `<article class="card mh-card ${complete?'mh-complete':''}" data-manifest-id="${escAttr(row.id)}"><div><div class="eyebrow">${escapeHtml(historyStatus(row))}</div><strong>${escapeHtml(row.shipmentName||'Shipment')}</strong><span>${row.units||0} appliances · ${row.models||0} models · ${money(row.totalMsrp||0)} MSRP</span><small>${complete?'Completed':'Last saved'} ${new Date((row.snapshot?.workflow?.completedAt||row.snapshot?.workflow?.syncedAt||row.savedAt)).toLocaleString()} · ${escapeHtml(row.progress?.label||'')}</small></div><div class="mh-actions">${complete?'<button class="btn secondary mh-site">Website Inventory</button>':''}<button class="btn secondary mh-open" data-id="${escAttr(row.id)}">${complete?'View Record':'Open'}</button><button class="btn danger mh-delete" data-id="${escAttr(row.id)}" data-name="${escAttr(row.shipmentName||'Shipment')}">Delete</button></div></article>`;}).join('');
+  list.innerHTML=rows.map(row=>{const complete=manifestRowComplete(row);return `<article class="card mh-card ${complete?'mh-complete':''}" data-manifest-id="${escAttr(row.id)}"><div><div class="eyebrow">${escapeHtml(historyStatus(row))}</div><strong>${escapeHtml(row.shipmentName||'Shipment')}</strong><span>${row.units||0} appliances · ${row.models||0} models · ${money(row.totalMsrp||0)} MSRP</span><small>${complete?'Completed':'Last saved'} ${new Date((row.snapshot?.workflow?.completedAt||row.snapshot?.workflow?.syncedAt||row.savedAt)).toLocaleString()} · ${escapeHtml(row.progress?.label||'')}</small></div><div class="mh-actions">${complete?'<button class="btn secondary mh-site">Website Inventory</button>':''}<button class="btn secondary mh-open" data-id="${escAttr(row.id)}" data-complete="${complete?'1':'0'}">${complete?'View Record':'Open'}</button><button class="btn danger mh-delete" data-id="${escAttr(row.id)}" data-name="${escAttr(row.shipmentName||'Shipment')}">Delete</button></div></article>`;}).join('');
   list.querySelectorAll('.mh-site').forEach(btn=>btn.onclick=()=>show('live-prices'));
-  list.querySelectorAll('.mh-open').forEach(btn=>btn.onclick=()=>resumeManifest(btn.dataset.id));
+  list.querySelectorAll('.mh-open').forEach(btn=>btn.onclick=()=>btn.dataset.complete==='1'?viewCompletedManifestRecord(btn.dataset.id):resumeManifest(btn.dataset.id));
   list.querySelectorAll('.mh-delete').forEach(btn=>btn.onclick=()=>deleteManifest(btn.dataset.id,btn.dataset.name));
   window.premierRuntime?.emit('render:history:after',{rows,refresh});
 }
@@ -166,6 +244,8 @@ async function deleteManifest(id,name='Shipment'){
   toast(context.warning||'Manifest deleted');
 }
 async function resumeManifest(id){
+  const existing=loadManifestHistory().find(item=>item.id===id);
+  if(manifestRowComplete(existing))return viewCompletedManifestRecord(id);
   const context={id,handled:false,value:undefined};
   await window.premierRuntime?.emitAsync('history:resume:before',context);
   if(context.handled)return context.value;
@@ -261,7 +341,7 @@ window.premierRuntime?.on('route:after',({to})=>{
 });
 
 const ppCss=document.createElement('style');ppCss.textContent=`
-.pp-top-actions{display:flex;gap:7px;align-items:center}.mh-list,.wpm-list{display:grid;gap:10px}.mh-card{display:flex;align-items:center;justify-content:space-between;gap:16px}.mh-card strong,.wpm-product strong{display:block;font-size:16px;margin-top:3px}.mh-card span,.mh-card small,.wpm-product span,.wpm-product small{display:block;color:var(--muted);font-size:11px;margin-top:4px}.mh-actions{display:flex;gap:7px;align-items:center;flex-wrap:wrap}.mh-complete{border-color:#c9dfd1;background:linear-gradient(145deg,#fff,#f7fcf8)}.mh-open,.mh-delete{min-width:92px}.btn.danger{background:#fff;color:#a12b2b;border:1px solid #e7bcbc}.btn.danger:hover{background:#fff5f5}.mh-empty{text-align:center}.mh-empty p{color:var(--muted)}.wpm-toolbar{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:12px}.wpm-toolbar strong{display:block;font-size:18px;margin-top:3px}.wpm-toolbar p{margin:4px 0 0;color:var(--muted);font-size:11px}.wpm-row{display:grid;grid-template-columns:minmax(260px,1fr) minmax(150px,190px) minmax(150px,190px) auto;gap:12px;align-items:end}.wpm-row label>span{display:block;font-size:10px;font-weight:900;color:#53606d;margin-bottom:5px}.wpm-row .money input{height:46px;font-size:17px}.wpm-sync{min-width:145px}.wpm-product small{font-weight:800}.task#websitePriceTask{border-style:dashed}@media(max-width:900px){.wpm-row{grid-template-columns:1fr 1fr}.wpm-product{grid-column:1/-1}.wpm-sync{width:100%}}@media(max-width:760px){.pp-top-actions{flex-wrap:wrap;justify-content:flex-end}.mh-card,.wpm-toolbar{flex-direction:column;align-items:stretch}.mh-actions{display:grid;grid-template-columns:1fr 1fr}.wpm-row{grid-template-columns:1fr}.wpm-product{grid-column:auto}.mh-open,.mh-delete,.wpm-sync{width:100%}}`;
+.pp-top-actions{display:flex;gap:7px;align-items:center}.mh-list,.wpm-list{display:grid;gap:10px}.mh-card{display:flex;align-items:center;justify-content:space-between;gap:16px}.mh-card strong,.wpm-product strong{display:block;font-size:16px;margin-top:3px}.mh-card span,.mh-card small,.wpm-product span,.wpm-product small{display:block;color:var(--muted);font-size:11px;margin-top:4px}.mh-actions{display:flex;gap:7px;align-items:center;flex-wrap:wrap}.mh-complete{border-color:#c9dfd1;background:linear-gradient(145deg,#fff,#f7fcf8)}.mh-open,.mh-delete{min-width:92px}.mh-record-summary{display:flex;align-items:center;justify-content:space-between;gap:18px;margin-bottom:12px}.mh-record-summary strong{display:block;font-size:20px;margin-top:3px}.mh-record-summary span,.mh-record-summary small{display:block;color:var(--muted);font-size:11px;margin-top:4px}.mh-record-actions{display:flex;gap:8px;flex-wrap:wrap}.mh-record-list{display:grid;gap:9px}.mh-record-product{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:18px;align-items:center}.mh-record-product strong{display:block;font-size:15px;margin-top:3px}.mh-record-product span{display:block;color:var(--muted);font-size:10px;margin-top:3px}.mh-record-prices{display:grid;grid-template-columns:repeat(2,minmax(120px,1fr));gap:8px}.mh-record-prices span{padding:9px 11px;border-radius:10px;background:#f5f7f9;font-size:9px;text-transform:uppercase;letter-spacing:.04em;font-weight:850;color:#667085}.mh-record-prices b{display:block;margin-top:3px;font-size:14px;color:var(--ink);text-transform:none;letter-spacing:0}.mh-record-note{margin-top:12px;border-color:#c9dfd1;background:#f7fcf8}.mh-record-note strong{display:block;font-size:14px}.mh-record-note p{margin:4px 0 0;color:var(--muted);font-size:11px}.btn.danger{background:#fff;color:#a12b2b;border:1px solid #e7bcbc}.btn.danger:hover{background:#fff5f5}.mh-empty{text-align:center}.mh-empty p{color:var(--muted)}.wpm-toolbar{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:12px}.wpm-toolbar strong{display:block;font-size:18px;margin-top:3px}.wpm-toolbar p{margin:4px 0 0;color:var(--muted);font-size:11px}.wpm-row{display:grid;grid-template-columns:minmax(260px,1fr) minmax(150px,190px) minmax(150px,190px) auto;gap:12px;align-items:end}.wpm-row label>span{display:block;font-size:10px;font-weight:900;color:#53606d;margin-bottom:5px}.wpm-row .money input{height:46px;font-size:17px}.wpm-sync{min-width:145px}.wpm-product small{font-weight:800}.task#websitePriceTask{border-style:dashed}@media(max-width:900px){.wpm-row{grid-template-columns:1fr 1fr}.wpm-product{grid-column:1/-1}.wpm-sync{width:100%}}@media(max-width:760px){.pp-top-actions{flex-wrap:wrap;justify-content:flex-end}.mh-card,.wpm-toolbar,.mh-record-summary{flex-direction:column;align-items:stretch}.mh-record-product{grid-template-columns:1fr}.mh-record-prices{grid-template-columns:1fr 1fr}.mh-actions{display:grid;grid-template-columns:1fr 1fr}.wpm-row{grid-template-columns:1fr}.wpm-product{grid-column:auto}.mh-open,.mh-delete,.wpm-sync{width:100%}}`;
 document.head.appendChild(ppCss);
 
 ensurePersistenceScreens();refreshPersistenceControls();

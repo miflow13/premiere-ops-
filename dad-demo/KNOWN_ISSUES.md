@@ -62,6 +62,8 @@ Image research can return:
 
 ## KI-03 — Completed manifests still behave as active work
 
+**Status: Fixed in branch · pending E2E/manual QA**
+
 ### Symptom
 A manifest can be marked complete but later:
 - still appear unfinished
@@ -203,3 +205,25 @@ Regression coverage now includes:
 - Jina Search routing when `JINA_API_KEY` is configured
 - Jina Reader fallback after a blocked direct page fetch
 - structured Jina provider-usage diagnostics
+
+
+## KI-03 implementation notes
+
+Implemented on this branch:
+
+- successful WooCommerce sync is now the only terminal completion path
+- the completed snapshot is saved and flushed before active state is cleared
+- completed shipments are removed from the active-manifest slot and moved to History
+- **View Record** opens a dedicated read-only documentation screen instead of resuming workflow state
+- completed records cannot restart research, pricing, photos, or review steps
+- the legacy **Reopen** action was removed
+- the legacy pre-sync completion fallback can no longer set `completedAt`
+- a stale second device that receives the immutable completed snapshot archives its active copy instead of reopening it
+- completed records route future customer-facing changes to Website Inventory
+
+Regression coverage now checks:
+
+- Dad happy path ends in History with no active manifest state
+- completed History records open read-only without restoring `state`
+- Website Inventory remains reachable from the completed record
+- stale Device B cannot reopen a shipment completed by Device A

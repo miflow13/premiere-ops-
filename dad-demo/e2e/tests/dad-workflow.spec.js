@@ -72,19 +72,15 @@ test('Dad happy path: manifest to WooCommerce to closed documentation record',as
   page.once('dialog',dialog=>dialog.accept());
   await page.locator('#gdContinue').click();
 
-  await expect(page.locator('#guidedDashboard')).toContainText('Complete & saved');
-  await expect(page.locator('#guidedDashboard .gd-step')).toHaveCount(0);
-  await expect(page.locator('#guidedDashboard')).toContainText('There are no remaining shipment steps or warnings');
+  await expect(page.locator('#history')).toHaveClass(/active/);
+  await page.waitForFunction(()=>state===null);
+  await expect(page.locator('.mh-card')).toContainText('Complete');
+  await expect(page.locator('.mh-open')).toHaveText('View Record');
 
-  await page.waitForFunction(()=>state?.workflow?.completedAt&&state?.status==='Complete');
-  const completed=await page.evaluate(()=>({
-    manifestId:state.manifestId,
-    status:state.status,
-    enrichment:state.enrichment.WRT518SZFM.status,
-    title:listingData(groups()[0]).title
-  }));
-  expect(completed.status).toBe('Complete');
-  expect(completed.enrichment).toBe('found');
+  const completed=[...backend.shipments.values()][0]?.snapshot;
+  expect(completed?.status).toBe('Complete');
+  expect(completed?.workflow?.completedAt).toBeTruthy();
+  expect(completed?.enrichment?.WRT518SZFM?.status).toBe('found');
 
   const liveProduct=backend.products.get('WRT518SZFM');
   expect(liveProduct).toBeTruthy();
@@ -93,13 +89,14 @@ test('Dad happy path: manifest to WooCommerce to closed documentation record',as
   expect(liveProduct.description.length).toBeGreaterThan(40);
   expect(backend.wooCalls).toHaveLength(1);
 
-  await page.locator('#sfViewHistory').click();
-  await expect(page.locator('#history')).toHaveClass(/active/);
-  await expect(page.locator('.mh-card')).toContainText('Complete');
-  await expect(page.locator('.mh-open')).toHaveText('View Record');
+  await page.locator('.mh-open').click();
+  await expect(page.locator('#history-record')).toHaveClass(/active/);
+  await expect(page.locator('#historyRecordBody')).toContainText('Complete · read only');
+  await expect(page.locator('#historyRecordBody')).toContainText('Whirlpool WRT518SZFM');
+  await expect(page.locator('#historyRecordBody')).toContainText('Shipment record locked');
+  expect(await page.evaluate(()=>state)).toBeNull();
 
-  await page.evaluate(()=>show('home'));
-  await page.locator('#sfManageWebsite').click();
+  await page.locator('#historyRecordWebsite').click();
   await expect(page.locator('#live-prices')).toHaveClass(/active/);
   await expect(page.locator('#livePriceList .lsp-row')).toHaveCount(1);
 
@@ -111,7 +108,8 @@ test('Dad happy path: manifest to WooCommerce to closed documentation record',as
   await expect(page.locator('#toast')).toContainText('Website listing updated');
 
   expect(backend.products.get('WRT518SZFM').name).toBe('Whirlpool WRT518SZFM Top Freezer Refrigerator');
-  await page.waitForFunction(()=>state?.workflow?.completedAt&&state?.status==='Complete');
+  expect(await page.evaluate(()=>state)).toBeNull();
+  expect([...backend.shipments.values()][0]?.snapshot?.status).toBe('Complete');
 
   expect(pageErrors).toEqual([]);
   await context.close();

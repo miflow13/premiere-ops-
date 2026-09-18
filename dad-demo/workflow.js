@@ -137,13 +137,12 @@ function updateWorkflowUI(){
   const card=ensureFinishCard();if(!card)return;
   if(workflow.completedAt){
     card.className='card wf-finish-card wf-finished';
-    card.innerHTML=`<div><div class="eyebrow">Processing complete</div><strong>✓ Shipment ready for the next step</strong><p>All intake steps were completed ${new Date(workflow.completedAt).toLocaleString()}.</p></div><button class="btn secondary" id="reopenProcessing">Reopen</button>`;
-    card.querySelector('#reopenProcessing').onclick=()=>{workflow.completedAt=null;save();toast('Shipment reopened');};
+    card.innerHTML=`<div><div class="eyebrow">Processing complete</div><strong>✓ Shipment locked as documentation</strong><p>Completed ${new Date(workflow.completedAt).toLocaleString()}. Future customer-facing edits belong in Website Inventory.</p></div>`;
     return;
   }
   card.className='card wf-finish-card'+(p.all?' wf-ready':'');
   card.innerHTML=`<div><div class="eyebrow">Shipment progress</div><strong>${p.done} of ${p.total} steps complete</strong><p>${p.all?'Everything is ready. Finish processing this manifest.':'Complete Review Shipment, Website Inventory, Add Photos, and Add Prices first.'}</p></div><button class="btn primary" id="finishManifest" ${p.all?'':'disabled'}>Finish Processing Manifest</button>`;
-  const btn=card.querySelector('#finishManifest');if(btn)btn.onclick=()=>{if(!workflowProgress().all)return;workflow.completedAt=new Date().toISOString();state.status='Ready for Review';save();toast('Manifest processing complete');};
+  const btn=card.querySelector('#finishManifest');if(btn)btn.onclick=()=>{if(!workflowProgress().all)return;toast('Use Finish & Sync Website on the Shipment Dashboard to complete this shipment.');if(typeof renderGuidedDashboard==='function')renderGuidedDashboard();};
 }
 
 window.premierRuntime?.on('stats:after',()=>updateWorkflowUI());
