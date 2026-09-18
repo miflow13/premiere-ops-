@@ -14,8 +14,7 @@ function guidedCounts(){
   }).length;
   const photoReady=state.units.filter(u=>{
     const main=photoCount(u,'front')>0||Boolean(researchImageForUnit(u));
-    const tag=photoCount(u,'tag')>0;
-    return main&&tag;
+    return main;
   }).length;
   return {gs,workflow,researched,matched,unresolved,searching,active,priced,photoReady};
 }
@@ -27,7 +26,7 @@ function guidedNextStep(){
   if(c.unresolved>0)return {key:'catalog',label:`Fix ${c.unresolved} product match${c.unresolved===1?'':'es'}`,sub:'Only the models that need attention are blocking the shipment.',go:'catalog'};
   if(!c.workflow.reviewed)return {key:'review',label:'Review Shipment',sub:'Check the researched titles and key specifications, then approve the shipment.',go:'review'};
   if(c.priced<c.gs.length)return {key:'prices',label:`Continue Pricing · ${c.priced}/${c.gs.length}`,sub:'MSRP is already filled. Enter the Premier price and move to the next model.',go:'prices'};
-  if(c.photoReady<state.units.length)return {key:'photos',label:`Continue Photos · ${c.photoReady}/${state.units.length}`,sub:'Use the verified stock image or add a real appliance photo, then capture the model/serial tag.',go:'photos'};
+  if(c.photoReady<state.units.length)return {key:'photos',label:`Continue Photos · ${c.photoReady}/${state.units.length}`,sub:'Verified stock photos are used automatically. Only add a real photo when needed.',go:'photos'};
   if(!c.workflow.completedAt)return {key:'finish',label:'Finish Processing Manifest',sub:'Everything required is complete. Lock in this shipment as ready.',finish:true};
   return {key:'done',label:'Shipment Complete',sub:'This shipment is ready for listing drafts.',done:true};
 }
@@ -39,7 +38,7 @@ function guidedStepRows(){
     {key:'research',title:'Product details',desc:c.searching?`${c.researched}/${c.gs.length} researched${c.active?` · ${c.active} active`:''}`:c.unresolved?`${c.unresolved} need attention`:`${c.matched}/${c.gs.length} matched`,done:researchDone,go:'catalog',auto:true},
     {key:'review',title:'Review shipment',desc:c.workflow.reviewed?'Approved':'Check names, specs, quantity, MSRP, and cost',done:Boolean(c.workflow.reviewed),go:'review'},
     {key:'prices',title:'Premier prices',desc:`${c.priced}/${c.gs.length} models priced`,done:c.priced===c.gs.length,go:'prices'},
-    {key:'photos',title:'Photos & unit tags',desc:`${c.photoReady}/${state.units.length} units ready`,done:c.photoReady===state.units.length,go:'photos'}
+    {key:'photos',title:'Listing photos',desc:`${c.photoReady}/${state.units.length} units ready`,done:c.photoReady===state.units.length,go:'photos'}
   ];
 }
 
@@ -96,8 +95,7 @@ function firstUnpricedIndex(){
 function firstIncompleteUnitIndex(){
   const i=state.units.findIndex(u=>{
     const hasMain=photoCount(u,'front')>0||Boolean(researchImageForUnit(u));
-    const hasTag=photoCount(u,'tag')>0;
-    return !(hasMain&&hasTag);
+    return !hasMain;
   });
   return i<0?Math.max(0,state.units.length-1):i;
 }
@@ -151,9 +149,8 @@ renderReview=function(){
 const gdNextUnit=document.getElementById('nextUnit');
 if(gdNextUnit)gdNextUnit.onclick=()=>{
   const u=state.units[unitIndex],g=groups().find(x=>x.model===u.model),data=g?listingData(g):null;
-  const hasMain=photoCount(u,'front')>0||Boolean(data?.image_url),hasTag=photoCount(u,'tag')>0;
+  const hasMain=photoCount(u,'front')>0||Boolean(data?.image_url);
   if(!hasMain){toast('Use the verified stock photo or upload a main photo first');return;}
-  if(!hasTag){toast('Add the model / serial tag photo first');return;}
   if(unitIndex<state.units.length-1){unitIndex++;renderUnit();toast('Saved. Next appliance.');}
   else{toast('Photos complete');show('home');}
 };
