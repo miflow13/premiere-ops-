@@ -406,6 +406,22 @@ def resolve(model, hint):
         and result["detail_completeness"]["width"]
         and result["detail_completeness"]["depth"]
     )
+    missing = []
+    if not result["detail_completeness"]["description"]:
+        missing.append("marketing description")
+    if not result["detail_completeness"]["features"]:
+        missing.append("features")
+    if not result["detail_completeness"]["height"]:
+        missing.append("height")
+    if not result["detail_completeness"]["width"]:
+        missing.append("width")
+    if not result["detail_completeness"]["depth"]:
+        missing.append("depth")
+    result["missing_fields"] = missing
+    # Never silently call an incomplete listing ready. The workflow can retry or
+    # let a human explicitly accept the researched/manifest fallback.
+    if missing:
+        result["status"] = "review"
     return result
 
 
