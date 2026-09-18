@@ -39,10 +39,7 @@ const rnBaseEnrichModel=enrichModel;
 enrichModel=async function(g,force=false){
   const result=await rnBaseEnrichModel(g,force);
   persistResolvedUnitNames(g);
-  if(state?.units?.length){
-    try{localStorage.setItem('premier-dynamic-demo-v1',JSON.stringify(state));}catch{}
-    if(typeof upsertManifestHistory==='function')upsertManifestHistory('model-resolved');
-  }
+  if(state?.units?.length)save({reason:'model-resolved'});
   refreshResolvedScreens(g.model);
   return result;
 };
