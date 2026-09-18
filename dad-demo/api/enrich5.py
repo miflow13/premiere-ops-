@@ -183,9 +183,47 @@ def _retailer_features(page, existing=None):
     return out[:14]
 
 
-def _search_exact_retailer_urls(model, hint):
+def _links_from_search_page(page, base_url):
+    links = []
+    # HTML hrefs plus markdown links returned by the reader fallback.
+    raw = re.findall(r'href=["\\\']([^"\\\']+)', str(page or ""), re.I)
+    raw += re.findall(r"\\[[^\\]]+\\]\\((https?://[^\\)]+)\\)", str(page or ""))
+    raw += re.findall(r"https?://[^\\s\\)\\]\\>\\\"']+", str(page or ""))
+    for href in raw:
+        url = urllib.parse.urljoin(base_url, str(href).strip())
+        host = urllib.parse.urlparse(url).netloc.lower()
+        if url.startswith("http") and any(domain in host for domain in RETAIL_DETAIL_DOMAINS):
+            if url not in links:
+                links.append(url)
+    return links
+
+
+def _direct_retailer_links(model):
+    encoded = urllib.parse.quote(model)
+    searches = [
+        ("home-depot", f"https://www.homedepot.com/s/{encoded}"),
+        ("lowes", "https://www.lowes.com/search?" + urllib.parse.urlencode({"searchTerm": model})),
+        ("best-buy", "https://www.bestbuy.com/site/searchpage.jsp?" + urllib.parse.urlencode({"st": model})),
+        ("aj-madison", "https://www.ajmadison.com/b.php?" + urllib.parse.urlencode({"keyword": model})),
+    ]
     urls = []
     diagnostics = []
+    for name, search_url in searches:
+        try:
+            page, _, via = _base.fetch_resilient(search_url)
+            found = _links_from_search_page(page, search_url)
+            found.sort(key=lambda u: (0 if model.lower() in u.lower() else 1, 0 if re.search(r"/p/|/pd/|product", u, re.I) else 1))
+            diagnostics.append(f"direct-{name}:{via}:{len(found)}")
+            for url in found[:6]:
+                if url not in urls:
+                    urls.append(url)
+        except Exception as exc:
+            diagnostics.append(f"direct-{name}:{type(exc).__name__}")
+    return urls, diagnostics
+
+
+def _search_exact_retailer_urls(model, hint):
+    urls, diagnostics = _direct_retailer_links(model)
     key = os.getenv("JINA_API_KEY", "").strip()
     queries = [
         f'"{model}" site:homedepot.com',
@@ -265,6 +303,73 @@ def _merge_specs(primary, candidate):
             continue
         merged[key] = value
     return _normalize_dimensions(merged)
+
+
+def _spec_value(specs, patterns):
+    for key, value in (specs or {}).items():
+        if any(re.search(pattern, str(key), re.I) for pattern in patterns):
+            text = str(value or "").strip()
+            if text:
+                return text
+    return ""
+
+
+def _feature_fallbacks(specs):
+    out = []
+    preferred = re.compile(
+        r"capacity|defrost|ice maker|lighting|fast freeze|temperature|"
+        r"door|shelves|finish|color|energy star|control|alarm",
+        re.I,
+    )
+    for key, value in (specs or {}).items():
+        key = str(key).strip()
+        value = str(value or "").strip()
+        if not key or not value or not preferred.search(key):
+            continue
+        if value.lower() in {"no", "none", "not applicable", "n/a"}:
+            continue
+        text = f"{key}: {value}"
+        if text not in out:
+            out.append(text)
+        if len(out) >= 10:
+            break
+    return out
+
+
+def _original_product_description(result, model):
+    specs = result.get("specs") or {}
+    title = str(result.get("title") or f"Appliance {model}").strip()
+    appliance_type = _spec_value(specs, [r"appliance type", r"freezer type", r"configuration"])
+    capacity = _spec_value(specs, [r"capacity"])
+    finish = _spec_value(specs, [r"color/finish", r"finish name", r"appliance color"])
+    feature_texts = []
+    for feature in result.get("features") or []:
+        text = _clean_markdown(feature)
+        if 8 <= len(text) <= 120 and text not in feature_texts:
+            feature_texts.append(text)
+        if len(feature_texts) >= 3:
+            break
+
+    parts = [title]
+    details = []
+    if capacity:
+        details.append(capacity + " capacity" if "capacity" not in capacity.lower() else capacity)
+    if appliance_type:
+        details.append(appliance_type)
+    if finish:
+        details.append(finish + " finish" if "finish" not in finish.lower() else finish)
+    if details:
+        parts.append("This model offers " + ", ".join(details) + ".")
+    if feature_texts:
+        parts.append("Key highlights include " + ", ".join(feature_texts[:-1]) + ((" and " + feature_texts[-1]) if len(feature_texts) > 1 else feature_texts[0]) + ".")
+    dims = [
+        _dimension_value(specs, "Height"),
+        _dimension_value(specs, "Width"),
+        _dimension_value(specs, "Depth"),
+    ]
+    if all(dims):
+        parts.append(f"Overall dimensions are approximately {dims[0]} high, {dims[1]} wide, and {dims[2]} deep.")
+    return " ".join(parts)[:1500]
 
 
 def _completeness(result):
@@ -386,10 +491,20 @@ def resolve(model, hint):
                 diagnostics.append(f"retailer:{type(exc).__name__}")
 
     result["specs"] = _normalize_dimensions(best_specs)
+    if len(best_features) < 4:
+        for feature in _feature_fallbacks(result["specs"]):
+            if feature not in best_features:
+                best_features.append(feature)
+    result["features"] = best_features[:14]
+
     if _good_about(best_about):
         result["description"] = best_about
+    else:
+        # Create original Premier customer-facing copy from verified facts instead
+        # of copying a retailer's long marketing paragraph verbatim.
+        result["description"] = _original_product_description(result, model)
+        field_sources["description"] = "Premier summary from verified product facts"
     result["about_product"] = result.get("description") or ""
-    result["features"] = best_features[:14]
     result["dimensions"] = {
         "height": _dimension_value(result["specs"], "Height"),
         "width": _dimension_value(result["specs"], "Width"),
@@ -418,10 +533,15 @@ def resolve(model, hint):
     if not result["detail_completeness"]["depth"]:
         missing.append("depth")
     result["missing_fields"] = missing
-    # Never silently call an incomplete listing ready. The workflow can retry or
-    # let a human explicitly accept the researched/manifest fallback.
-    if missing:
-        result["status"] = "review"
+    # Missing optional detail fields should not turn every exact-model match into
+    # a blocking review. Keep verified exact matches usable, while still exposing
+    # missing_fields so the UI can show what could not be sourced.
+    if result.get("status") == "found":
+        usable = bool(result.get("description")) and (
+            len(result.get("specs") or {}) >= 3 or len(result.get("features") or []) >= 2
+        )
+        if not usable:
+            result["status"] = "review"
     return result
 
 
