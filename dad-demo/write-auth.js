@@ -74,6 +74,8 @@ function waApplyRowLocks(){
 
   const bulk=document.getElementById('lpeFillDescriptions');
   if(bulk)bulk.disabled=!unlocked;
+  const cleanTitles=document.getElementById('lpeCleanTitles');
+  if(cleanTitles)cleanTitles.disabled=!unlocked;
 
   document.querySelectorAll('#livePriceList .lsp-row').forEach(row=>{
     row.querySelectorAll('input:not([type="file"]),textarea').forEach(input=>{
