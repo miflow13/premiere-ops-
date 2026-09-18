@@ -291,6 +291,23 @@ def _search_exact_detail_urls(model, hint):
     except Exception:
         pass
 
+    def detail_rank(url):
+        parsed = urllib.parse.urlparse(url)
+        host = parsed.netloc.lower()
+        path = (parsed.path or "").lower()
+        support_page = bool(re.search(r"owners?-center|support|manual|literature|service", path))
+        manufacturer = any(domain in host for domain in manufacturer_domains)
+        product_like = bool(re.search(r"/p(?:[./-])|product|appliance", path))
+        model_in_url = model.lower() in url.lower()
+        return (
+            1 if support_page else 0,
+            0 if manufacturer else 1,
+            0 if product_like else 1,
+            0 if model_in_url else 1,
+        )
+
+    urls = list(dict.fromkeys(urls))
+    urls.sort(key=detail_rank)
     return urls[:14], diagnostics
 
 
