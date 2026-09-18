@@ -1030,7 +1030,7 @@ def _fetch_retailers(urls, model, hint):
                 if item:
                     items.append(item)
                     diagnostics.append(
-                        f"source:{host}:match:{item.get('_match_strength', 'exact')}"
+                        f"source:{host}:match:{item.get('_match_strength', 'exact')}:via:{item.get('_page_source', 'direct')}"
                     )
                 else:
                     diagnostics.append(f"source:{host}:miss")
@@ -1085,12 +1085,13 @@ def _manufacturer_fallback(model, hint):
         item["_manufacturer"] = True
         item["_trusted_source"] = True
         item["_match_strength"] = match_strength
+        item["_page_source"] = via
         item["exact"] = match_strength == "exact"
         expected_brand = _brand_from_hint(hint)
         candidate_brand = _clean(item.get("brand") or "")
         if expected_brand and candidate_brand and not _brands_compatible(expected_brand, candidate_brand):
             item["_identity_conflict"] = True
-        return item, match_strength
+        return item, f"{match_strength}:via:{via}"
 
     matches = []
     with ThreadPoolExecutor(max_workers=min(4, len(selected))) as pool:
@@ -1178,6 +1179,26 @@ def _premier_description(title, specs, features):
     return " ".join(parts)[:1500]
 
 
+def _research_provider_usage(items, diagnostics):
+    diagnostics = [str(value) for value in (diagnostics or [])]
+    jina_search = any(value.startswith("search:jina:") for value in diagnostics)
+    jina_search_success = any(
+        re.match(r"^search:jina:[^:]+:\\d+$", value)
+        for value in diagnostics
+    )
+    jina_reader = any(
+        str((item or {}).get("_page_source") or (item or {}).get("via") or "") == "reader"
+        for item in (items or [])
+        if isinstance(item, dict)
+    )
+    return {
+        "jina_key_configured": bool(os.getenv("JINA_API_KEY", "").strip()),
+        "jina_search": jina_search,
+        "jina_search_success": jina_search_success,
+        "jina_reader": jina_reader,
+    }
+
+
 def _aggregate(model, hint, retailers, manufacturer, diagnostics):
     items = list(retailers)
     if manufacturer:
@@ -1199,6 +1220,7 @@ def _aggregate(model, hint, retailers, manufacturer, diagnostics):
             "image_url": "",
             "image": "",
             "detail_sources": [],
+            "research_providers": _research_provider_usage([], diagnostics),
             "diagnostic": "; ".join(diagnostics)[:1000],
         }
 
@@ -1214,9 +1236,7 @@ def _aggregate(model, hint, retailers, manufacturer, diagnostics):
     features = []
     description_candidates = []
     sources = []
-    images = []
-    image_candidates = []
-    seen_images = set()
+    image_map = {}
 
     for item in items:
         specs = _merge_specs(specs, item.get("specs") or {})
@@ -1250,14 +1270,49 @@ def _aggregate(model, hint, retailers, manufacturer, diagnostics):
         if source and source not in sources:
             sources.append(source)
 
-        for candidate in item.get("image_candidates") or []:
-            url = candidate.get("url") if isinstance(candidate, dict) else candidate
-            if url and url not in seen_images:
-                image_candidates.append(candidate)
-                seen_images.add(url)
-        for url in item.get("images") or []:
-            if url and url not in images:
-                images.append(url)
+        for raw_candidate in item.get("image_candidates") or []:
+            candidate = dict(raw_candidate) if isinstance(raw_candidate, dict) else {"url": raw_candidate}
+            url = str(candidate.get("url") or "").strip()
+            if not url:
+                continue
+            try:
+                base_score = float(candidate.get("score") or 0)
+            except (TypeError, ValueError):
+                base_score = 0
+            reason = str(candidate.get("reason") or "")
+            source_bonus = 50 if item.get("_manufacturer") else 15 if item.get("_retailer") else 8 if item.get("_trusted_source") else 0
+            if item.get("_match_strength") == "exact":
+                source_bonus += 30
+            if item.get("_identity_conflict"):
+                source_bonus -= 220
+            source_bonus += {"product-jsonld": 25, "model-img-tag": 20, "model-url": 15, "og-image": -25, "twitter-image": -30}.get(reason, 0)
+            combined = base_score + source_bonus
+            auto_select = bool(
+                candidate.get("auto_select") is True
+                and item.get("_match_strength") == "exact"
+                and item.get("_trusted_source", True)
+                and not item.get("_identity_conflict")
+            )
+            row = {
+                **candidate,
+                "url": url,
+                "score": combined,
+                "reason": reason,
+                "source_url": item.get("source_url") or "",
+                "source_host": item.get("source_host") or "",
+                "source_kind": "manufacturer" if item.get("_manufacturer") else "retailer" if item.get("_retailer") else "trusted" if item.get("_trusted_source") else "other",
+                "auto_select": auto_select,
+            }
+            existing = image_map.get(url)
+            if existing is None or combined > float(existing.get("score") or 0):
+                image_map[url] = row
+
+    image_candidates = sorted(
+        image_map.values(),
+        key=lambda candidate: float(candidate.get("score") or 0),
+        reverse=True,
+    )[:10]
+    images = [candidate["url"] for candidate in image_candidates]
 
     if len(features) < 4:
         for feature in _fallback_features(specs):
@@ -1328,12 +1383,14 @@ def _aggregate(model, hint, retailers, manufacturer, diagnostics):
     width = _dimension_value(specs, "Width")
     depth = _dimension_value(specs, "Depth")
 
-    image_url = ""
-    if image_candidates:
-        first = image_candidates[0]
-        image_url = first.get("url") if isinstance(first, dict) else str(first)
-    if not image_url and images:
-        image_url = images[0]
+    image_url = next(
+        (
+            candidate.get("url") or ""
+            for candidate in image_candidates
+            if candidate.get("auto_select") is True
+        ),
+        "",
+    )
 
     enough_details = bool(description and (len(specs) >= 4 or len(features) >= 3))
     missing = []
@@ -1405,6 +1462,7 @@ def _aggregate(model, hint, retailers, manufacturer, diagnostics):
         "source_url": best.get("source_url") or "",
         "source_host": best.get("source_host") or "",
         "detail_sources": sources[:6],
+        "research_providers": _research_provider_usage(items, diagnostics),
         "missing_fields": missing,
         "details_complete": not missing,
         "diagnostic": "; ".join(diagnostics)[:1000],
@@ -1443,6 +1501,7 @@ def _url_evidence_result(model, hint, urls, diagnostics):
             "source_url": url,
             "source_host": host,
             "detail_sources": [url],
+            "research_providers": _research_provider_usage([], diagnostics),
             "missing_fields": ["details"],
             "details_complete": False,
             "lookup_reason": "Exact model URL found, but the source page could not be read reliably.",

@@ -18,7 +18,13 @@ RETAILERS=("homedepot.com","lowes.com","bestbuy.com","ajmadison.com","appliances
 BAD_HOSTS=("facebook.","instagram.","pinterest.","youtube.","tiktok.")
 BAD_TITLE=re.compile(r"customer care|owners? center|service\s*&\s*support|welcome to|support center|product help|owner support|search results?|manuals?",re.I)
 APPLIANCE_WORDS=re.compile(r"refrigerator|fridge|freezer|range|oven|cooktop|dishwasher|washer|dryer|microwave|ice maker|hood|compactor|cu\.?\s*ft",re.I)
-BAD_IMAGE=re.compile(r"logo|favicon|icon|sprite|badge|placeholder|energy.?star|tracking|pixel|loader|spinner|banner|header|footer|social|avatar",re.I)
+BAD_IMAGE=re.compile(
+ r"logo|favicon|icon|sprite|badge|placeholder|energy.?star|tracking|pixel|loader|spinner|"
+ r"banner|header|footer|social|avatar|lifestyle|room.?scene|kitchen.?scene|"
+ r"promo(?:tion)?|advert(?:isement|ising)?|campaign|blog|article|recipe|"
+ r"inspiration|(?:^|[/_.-])person(?:[/_.-]|$)|(?:^|[/_.-])people(?:[/_.-]|$)",
+ re.I,
+)
 
 
 def fetch(url,timeout=7,max_bytes=1800000,headers=None):
@@ -237,7 +243,19 @@ def image_candidates(page,product,model,source_url,exact_page,title):
  for s,u,r in scored:
   if u not in best or s>best[u][0]:best[u]=(s,r)
  ordered=sorted(((s,u,r) for u,(s,r) in best.items()),reverse=True)
- return [{"url":u,"score":s,"reason":r} for s,u,r in ordered[:10]]
+ return [
+  {
+   "url":u,
+   "score":s,
+   "reason":r,
+   "auto_select":bool(
+    exact_page
+    and r in {"product-jsonld","model-img-tag","model-url"}
+    and s>=85
+   ),
+  }
+  for s,u,r in ordered[:10]
+ ]
 
 
 def evaluate(url,page,domains,via,model,hint):
@@ -269,7 +287,7 @@ def evaluate(url,page,domains,via,model,hint):
  if BAD_TITLE.search(desc or ""):desc="";desc_source=""
  specs=extract_specs(page,product);features=extract_features(page,specs);images=image_candidates(page,product,model,url,exact,title)
  score=(18 if exact else 0)+(7 if product else 0)+(6 if desc_source=="product-jsonld" else 3 if desc else 0)+(5 if title_source=="product-jsonld" else 2 if title_source in ("h1","og:title") else 0)+min(len(specs),12)*.5+min(len(features),10)*.2+(8 if any(d in host for d in domains) else 0)+(4 if images and images[0]["score"]>=85 else 0)
- return {"title":clean_product_title(title),"title_source":title_source,"description":desc,"description_source":desc_source,"brand":brand,"brand_source":brand_source,"features":features,"specs":specs,"image_candidates":images,"images":[x["url"] for x in images],"image_url":images[0]["url"] if images else "","source_url":url,"source_host":host,"via":via,"exact":exact,"score":score}
+ return {"title":clean_product_title(title),"title_source":title_source,"description":desc,"description_source":desc_source,"brand":brand,"brand_source":brand_source,"features":features,"specs":specs,"image_candidates":images,"images":[x["url"] for x in images],"image_url":next((x["url"] for x in images if x.get("auto_select")), ""),"source_url":url,"source_host":host,"via":via,"exact":exact,"score":score}
 
 
 class LinkParser(HTMLParser):
@@ -338,12 +356,16 @@ def resolve(model,hint):
  image_map={}
  for item in candidates:
   for img in item["image_candidates"]:
-   u=img["url"];combined=img["score"]+(12 if any(d in item["source_host"] for d in domains) else 0)+(4 if any(r in item["source_host"] for r in RETAILERS) else 0)
-   if u not in image_map or combined>image_map[u]["score"]:image_map[u]={"url":u,"score":combined,"reason":img["reason"],"source_url":item["source_url"],"source_host":item["source_host"]}
+   u=img["url"]
+   manufacturer_source=any(d in item["source_host"] for d in domains)
+   retailer_source=any(r in item["source_host"] for r in RETAILERS)
+   combined=img["score"]+(18 if manufacturer_source else 0)+(3 if retailer_source else 0)
+   row={"url":u,"score":combined,"reason":img["reason"],"source_url":item["source_url"],"source_host":item["source_host"],"auto_select":bool(img.get("auto_select") and item.get("exact"))}
+   if u not in image_map or combined>image_map[u]["score"]:image_map[u]=row
  imgs=sorted(image_map.values(),key=lambda x:x["score"],reverse=True)[:8]
  # Prefer the strongest exact-model page for detail copy, but borrow richer verified specs/features if another exact page has more.
  richest_specs=max(candidates,key=lambda x:len(x["specs"]));richest_features=max(candidates,key=lambda x:len(x["features"]));richest_desc=max(candidates,key=lambda x:len(x["description"]))
- return {"status":"found","model":model,"confidence":"high" if best["score"]>=24 else "medium","title":best["title"],"description":richest_desc["description"] or best["description"],"brand":best["brand"],"features":richest_features["features"],"specs":richest_specs["specs"],"images":[x["url"] for x in imgs],"image_candidates":imgs,"image_url":imgs[0]["url"] if imgs else "","image":imgs[0]["url"] if imgs else "","source_url":best["source_url"],"source_host":best["source_host"],"lookup_via":best["via"],"diagnostic":"; ".join(diag)[:1000]}
+ return {"status":"found","model":model,"confidence":"high" if best["score"]>=24 else "medium","title":best["title"],"description":richest_desc["description"] or best["description"],"brand":best["brand"],"features":richest_features["features"],"specs":richest_specs["specs"],"images":[x["url"] for x in imgs],"image_candidates":imgs,"image_url":next((x["url"] for x in imgs if x.get("auto_select")), ""),"image":next((x["url"] for x in imgs if x.get("auto_select")), ""),"source_url":best["source_url"],"source_host":best["source_host"],"lookup_via":best["via"],"diagnostic":"; ".join(diag)[:1000]}
 
 
 class handler(BaseHTTPRequestHandler):

@@ -105,15 +105,18 @@ function dimensionEntries(specs){return Object.entries(specs).filter(([k])=>/hei
 function otherSpecEntries(specs){return Object.entries(specs).filter(([k])=>!/height|width|depth|dimension/i.test(k));}
 function retailSpecGrid(entries,limit=20){return entries.length?`<div class="pi-spec-grid">${entries.slice(0,limit).map(([k,v])=>`<div><b>${escapeHtml(k)}</b><span>${escapeHtml(String(v))}</span></div>`).join('')}</div>`:'<div class="hint">No verified specs found yet.</div>';}
 function stockCandidates(data){
-  if(data.image_candidates.length)return data.image_candidates.map(x=>typeof x==='string'?{url:x}:x).filter(x=>x.url);
-  return data.images.map(url=>({url}));
+  const candidates=(Array.isArray(data?.image_candidates)?data.image_candidates:[])
+    .map(x=>typeof x==='string'?{url:x,auto_select:false}:x)
+    .filter(x=>x?.url);
+  if(candidates.length)return candidates;
+  return (Array.isArray(data?.images)?data.images:[]).map(url=>({url,auto_select:false}));
 }
 function setStockImage(model,url){
   const e=state.enrichment?.[model];if(!e)return;e.selected_image=url;save();renderCatalog();if(currentScreen==='customer')renderCustomerPreview(model);toast('Stock photo selected');
 }
 function imagePickerMarkup(g,data){
   const candidates=stockCandidates(data).slice(0,6);if(!candidates.length)return '<div class="hint">No verified stock-photo candidates found yet.</div>';
-  return `<div class="pi-stock-picker">${candidates.map((c,i)=>{const selected=data.image_url===c.url;return `<button type="button" class="pi-stock-choice${selected?' selected':''}" data-model="${escAttr(g.model)}" data-url="${escAttr(c.url)}"><img src="${escAttr(c.url)}" alt="Stock photo option ${i+1}" onerror="this.closest('button').style.display='none'"><span>${selected?'✓ Selected':'Use photo'}</span></button>`;}).join('')}</div>`;
+  return `<div class="pi-stock-picker">${candidates.map((c,i)=>{const selected=data.selected_image===c.url||data.image_url===c.url,label=selected?'✓ Selected':c.auto_select===true?'Recommended':'Review photo';return `<button type="button" class="pi-stock-choice${selected?' selected':''}" data-model="${escAttr(g.model)}" data-url="${escAttr(c.url)}"><img src="${escAttr(c.url)}" alt="Stock photo option ${i+1}" onerror="this.closest('button').style.display='none'"><span>${label}</span></button>`;}).join('')}</div>`;
 }
 
 function renderCatalog(){

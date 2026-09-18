@@ -33,6 +33,8 @@ Exact-model research can still surface:
 
 ## KI-02 — Photo matching is inconsistent
 
+**Status: Fixed in branch · pending manual QA**
+
 ### Symptom
 Image research can return:
 - people
@@ -176,3 +178,28 @@ Regression coverage now includes:
 - manufacturer vs retailer identity priority
 - cross-brand conflicts
 - manufacturer description vs longer retailer copy
+
+
+## KI-02 implementation notes
+
+Implemented on this branch:
+
+- exact-model structured images remain the strongest image evidence
+- manufacturer exact-model images outrank retailer images
+- obvious lifestyle, advertising, banner, social, and non-product URL patterns are rejected
+- OpenGraph/Twitter images remain review candidates but are not automatically selected
+- browser quality scoring can no longer promote a weak/review-only candidate into the default photo
+- automatic selection requires explicit server-side exact-model approval plus basic size/aspect checks
+- weak candidates can still be manually reviewed and selected when they genuinely match
+- if all candidates are weak, Premier intentionally shows no automatic stock photo
+- research results now expose Jina Search / Jina Reader usage without exposing the API key
+
+Regression coverage now includes:
+
+- lifestyle/ad URL rejection
+- weak OpenGraph image requiring manual review
+- manufacturer image priority over retailer image
+- no-auto-select behavior when only weak images exist
+- Jina Search routing when `JINA_API_KEY` is configured
+- Jina Reader fallback after a blocked direct page fetch
+- structured Jina provider-usage diagnostics
