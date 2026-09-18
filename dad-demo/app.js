@@ -1,5 +1,5 @@
 const STORE_KEY='premier-dynamic-demo-v1';
-const LOOKUP_VERSION=2;
+const LOOKUP_VERSION=12;
 const PLACEHOLDER_BLUE='#2F6FA6';
 let state=loadState();
 let selectedManifest=null;
