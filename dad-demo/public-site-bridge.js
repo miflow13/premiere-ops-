@@ -46,16 +46,14 @@ loadLiveStorePrices=async function(reset=true){
   }finally{liveStoreState.loading=false;renderLiveStoreRows();}
 };
 
-const psbBaseRenderLiveStoreRows=renderLiveStoreRows;
-renderLiveStoreRows=function(){
-  psbBaseRenderLiveStoreRows();
+PremierHooks.on('live-store:rendered',()=>{
   if(liveStoreState.source!=='public-site'&&liveStoreState.writable!==false)return;
   document.querySelectorAll('#livePriceList .lsp-row').forEach(row=>{
     const readOnlyMessage=liveStoreState.source==='public-site'?'Connect the WooCommerce API to edit live prices':'Read-only WooCommerce connection. Live writes are intentionally locked.';
     row.querySelectorAll('input').forEach(input=>{input.readOnly=true;input.title=readOnlyMessage;});
     const button=row.querySelector('.lsp-update');if(button){button.disabled=true;button.textContent=liveStoreState.source==='public-site'?'Connect WooCommerce to Edit':'Read Only';}
   });
-};
+});
 const psbBaseUpdateLiveWebsiteProduct=updateLiveWebsiteProduct;
 updateLiveWebsiteProduct=async function(button){
   if(liveStoreState.source==='public-site'){toast('Live price editing will turn on when the WooCommerce API is connected');return;}
