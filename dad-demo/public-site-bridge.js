@@ -46,22 +46,25 @@ loadLiveStorePrices=async function(reset=true){
   }finally{liveStoreState.loading=false;renderLiveStoreRows();}
 };
 
-const psbBaseRenderLiveStoreRows=renderLiveStoreRows;
-renderLiveStoreRows=function(){
-  psbBaseRenderLiveStoreRows();
+window.premierRuntime?.on('render:live-store:after',()=>{
   if(liveStoreState.source!=='public-site'&&liveStoreState.writable!==false)return;
   document.querySelectorAll('#livePriceList .lsp-row').forEach(row=>{
     const readOnlyMessage=liveStoreState.source==='public-site'?'Connect the WooCommerce API to edit live prices':'Read-only WooCommerce connection. Live writes are intentionally locked.';
     row.querySelectorAll('input').forEach(input=>{input.readOnly=true;input.title=readOnlyMessage;});
     const button=row.querySelector('.lsp-update');if(button){button.disabled=true;button.textContent=liveStoreState.source==='public-site'?'Connect WooCommerce to Edit':'Read Only';}
   });
-};
-const psbBaseUpdateLiveWebsiteProduct=updateLiveWebsiteProduct;
-updateLiveWebsiteProduct=async function(button){
-  if(liveStoreState.source==='public-site'){toast('Live price editing will turn on when the WooCommerce API is connected');return;}
-  if(liveStoreState.writable===false){toast('WooCommerce is connected read-only. Live writes are still locked.');return;}
-  return psbBaseUpdateLiveWebsiteProduct(button);
-};
+});
+window.premierRuntime?.on('website:product-write:guard',()=>{
+  if(liveStoreState.source==='public-site'){
+    toast('Live price editing will turn on when the WooCommerce API is connected');
+    return false;
+  }
+  if(liveStoreState.writable===false){
+    toast('WooCommerce is connected read-only. Live writes are still locked.');
+    return false;
+  }
+  return true;
+});
 
 // ---- Operations dashboard: use scraped website listings now, richer Woo data later. ----
 const psbBaseLoadOperationsDashboard=loadOperationsDashboard;
@@ -87,9 +90,7 @@ loadOperationsDashboard=async function(force=false){
   finally{opsDashboardState.loading=false;if(refresh){refresh.disabled=false;refresh.textContent='Refresh Dashboard';}renderOperationsDashboard();}
 };
 
-const psbBaseRenderOperationsDashboard=renderOperationsDashboard;
-renderOperationsDashboard=function(){
-  psbBaseRenderOperationsDashboard();
+window.premierRuntime?.on('render:operations-dashboard:after',()=>{
   if(opsDashboardState.source!=='public-site')return;
   const notice=document.getElementById('opsConnectionNotice');
   if(notice&&!opsDashboardState.error)notice.innerHTML='<div class="note"><strong>Live public website data:</strong> dashboard inventory and prices are being read from premierappliancesolution.com now. Exact physical stock quantities and write actions will become available when the WooCommerce API is connected.</div>';
@@ -108,7 +109,7 @@ renderOperationsDashboard=function(){
   document.querySelectorAll('#opsBreakdown .ops-bar-row span').forEach(span=>{span.textContent=span.textContent.replace(/tracked units?/gi,'listings');});
   const low=document.getElementById('opsLowStock');if(low)low.innerHTML='<div class="ops-empty">The public store shows what is listed, but not exact quantity-on-hand. Low-stock alerts will become exact when WooCommerce stock data is connected.</div>';
   const weekly=document.querySelectorAll('#opsWeeklyActivity .ops-weekly > div');if(weekly[1]){const value=weekly[1].querySelector('strong');if(value)value.textContent='—';const label=weekly[1].querySelector('span');if(label)label.textContent='website additions (API needed for dates)';}
-};
+});
 
 // Refresh the two website-backed areas if this script loads while either is visible.
 if(currentScreen==='dashboard')loadOperationsDashboard(true);
