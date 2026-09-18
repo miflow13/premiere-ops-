@@ -19,14 +19,22 @@ async function wooBackendAvailable(){
   }catch{return false;}
 }
 
-// ---- Live Store Prices: Woo API when connected, otherwise read the real public website. ----
-const psbBaseLoadLiveStorePrices=loadLiveStorePrices;
-loadLiveStorePrices=async function(reset=true){
+// ---- Website Inventory: Woo API when connected, otherwise read the public website. ----
+window.premierRuntime?.on('website-inventory:load:before',async context=>{
   ensureLiveStoreScreen();
   const connected=await wooBackendAvailable();
-  if(connected){liveStoreState.writable=wooApiCapabilities.writable;liveStoreState.source='woocommerce-api';return psbBaseLoadLiveStorePrices(reset);}
+  if(connected){
+    liveStoreState.writable=wooApiCapabilities.writable;
+    liveStoreState.source='woocommerce-api';
+    return;
+  }
+
+  context.handled=true;
   if(liveStoreState.loading)return;
-  liveStoreState.loading=true;liveStoreState.writable=false;liveStoreState.source='public-site';
+  liveStoreState.loading=true;
+  liveStoreState.writable=false;
+  liveStoreState.source='public-site';
+  const reset=context.reset!==false;
   const status=document.getElementById('livePriceStatus'),meta=document.getElementById('livePriceMeta'),notice=document.getElementById('livePriceNotice'),more=document.getElementById('loadMoreLivePrices');
   status.textContent='Reading Premier website inventory…';meta.textContent='';notice.innerHTML='';more.style.display='none';
   try{
@@ -37,14 +45,27 @@ loadLiveStorePrices=async function(reset=true){
       const q=liveStoreState.query.toLowerCase();
       rows=rows.filter(p=>[p.name,p.sku,...(p.categories||[]).map(c=>c.name)].join(' ').toLowerCase().includes(q));
     }
-    liveStoreState.configured=true;liveStoreState.loaded=true;liveStoreState.page=1;liveStoreState.totalPages=1;liveStoreState.total=rows.length;liveStoreState.products=rows;
+    liveStoreState.configured=true;
+    liveStoreState.loaded=true;
+    liveStoreState.page=1;
+    liveStoreState.totalPages=1;
+    liveStoreState.total=rows.length;
+    liveStoreState.products=rows;
     status.textContent=`${rows.length} live website listing${rows.length===1?'':'s'}`;
     meta.textContent='Read directly from premierappliancesolution.com';
     notice.innerHTML='<div class="note"><strong>Live website connection:</strong> current inventory and prices are being read directly from the public Premier website. Price editing is read-only until the WooCommerce API credentials are connected.</div>';
+    context.value=rows;
   }catch(error){
-    liveStoreState.products=[];liveStoreState.total=0;liveStoreState.configured=true;status.textContent='Could not read Premier website';notice.innerHTML=`<div class="note bad-note"><strong>Website scrape failed:</strong> ${escapeHtml(error.message)}</div>`;
-  }finally{liveStoreState.loading=false;renderLiveStoreRows();}
-};
+    liveStoreState.products=[];
+    liveStoreState.total=0;
+    liveStoreState.configured=true;
+    status.textContent='Could not read Premier website';
+    notice.innerHTML=`<div class="note bad-note"><strong>Website scrape failed:</strong> ${escapeHtml(error.message)}</div>`;
+  }finally{
+    liveStoreState.loading=false;
+    renderLiveStoreRows();
+  }
+});
 
 window.premierRuntime?.on('render:live-store:after',()=>{
   if(liveStoreState.source!=='public-site'&&liveStoreState.writable!==false)return;
@@ -66,29 +87,51 @@ window.premierRuntime?.on('website:product-write:guard',()=>{
   return true;
 });
 
-// ---- Operations dashboard: use scraped website listings now, richer Woo data later. ----
-const psbBaseLoadOperationsDashboard=loadOperationsDashboard;
-loadOperationsDashboard=async function(force=false){
+// ---- Operations dashboard: Woo data when connected, public listings as fallback. ----
+window.premierRuntime?.on('operations-dashboard:load:before',async context=>{
   ensureOperationsDashboard();
   const connected=await wooBackendAvailable();
-  if(connected){opsDashboardState.source='woocommerce-api';opsDashboardState.writable=wooApiCapabilities.writable;return psbBaseLoadOperationsDashboard(force);}
+  if(connected){
+    opsDashboardState.source='woocommerce-api';
+    opsDashboardState.writable=wooApiCapabilities.writable;
+    return;
+  }
+
+  context.handled=true;
+  const force=Boolean(context.force);
   if(opsDashboardState.loading)return;
-  if(opsDashboardState.lastLoaded&&!force&&Date.now()-opsDashboardState.lastLoaded<60000){renderOperationsDashboard();return;}
-  opsDashboardState.loading=true;opsDashboardState.error='';opsDashboardState.source='public-site';opsDashboardState.writable=false;
-  const refresh=document.getElementById('opsRefresh');if(refresh){refresh.disabled=true;refresh.textContent='Refreshing…';}
+  if(opsDashboardState.lastLoaded&&!force&&Date.now()-opsDashboardState.lastLoaded<60000){
+    renderOperationsDashboard();
+    return;
+  }
+
+  opsDashboardState.loading=true;
+  opsDashboardState.error='';
+  opsDashboardState.source='public-site';
+  opsDashboardState.writable=false;
+  const refresh=document.getElementById('opsRefresh');
+  if(refresh){refresh.disabled=true;refresh.textContent='Refreshing…';}
   try{
     const result=await fetchPublicSiteInventory(force);
     opsDashboardState.products=result.products||[];
-    // Treat public listings as connected/readable data; write access is tracked separately.
     opsDashboardState.configured=true;
     opsDashboardState.total=Number(result.total)||opsDashboardState.products.length;
     opsDashboardState.totalPages=1;
     opsDashboardState.lastLoaded=Date.now();
     opsDashboardState.publicCategoryCounts=result.category_counts||{};
     opsDashboardState.publicErrors=result.errors||[];
-  }catch(error){opsDashboardState.error=error.message;opsDashboardState.products=[];opsDashboardState.total=0;opsDashboardState.configured=false;}
-  finally{opsDashboardState.loading=false;if(refresh){refresh.disabled=false;refresh.textContent='Refresh Dashboard';}renderOperationsDashboard();}
-};
+    context.value=opsDashboardState.products;
+  }catch(error){
+    opsDashboardState.error=error.message;
+    opsDashboardState.products=[];
+    opsDashboardState.total=0;
+    opsDashboardState.configured=false;
+  }finally{
+    opsDashboardState.loading=false;
+    if(refresh){refresh.disabled=false;refresh.textContent='Refresh Dashboard';}
+    renderOperationsDashboard();
+  }
+});
 
 window.premierRuntime?.on('render:operations-dashboard:after',()=>{
   if(opsDashboardState.source!=='public-site')return;
