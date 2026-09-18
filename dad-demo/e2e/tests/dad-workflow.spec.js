@@ -215,3 +215,55 @@ test('individual item can search for a missing photo without rewriting product c
 
   await context.close();
 });
+
+
+test('Website Inventory can search and publish a photo without changing listing copy or prices',async({browser})=>{
+  const backend=new MockPremierBackend();
+  backend.products.set('WRT518SZFM',{
+    id:1201,
+    sku:'WRT518SZFM',
+    name:'Whirlpool WRT518SZFM Existing Website Title',
+    description:'Existing website description that must stay exactly the same when only the photo is changed.',
+    overview:'Existing website description that must stay exactly the same when only the photo is changed.',
+    regular_price:'899',
+    sale_price:'699',
+    status:'publish',
+    images:[],
+    stock_quantity:1,
+    categories:[{id:1,name:'New Appliances'}]
+  });
+
+  const context=await browser.newContext({viewport:{width:1280,height:900}});
+  await installMockRoutes(context,backend);
+  const page=await context.newPage();
+
+  await waitForApp(page);
+  await page.locator('#dv2Actions [data-go="live-prices"]').click();
+  await expect(page.locator('#live-prices')).toHaveClass(/active/);
+  await expect(page.locator('#livePriceList .lsp-row')).toHaveCount(1);
+  await expect(page.locator('.lsp-image')).toContainText('No image');
+
+  const editor=page.locator('.lpe-editor');
+  await editor.locator('summary').click();
+  await expect(editor.locator('.lpe-search-photo')).toHaveText('🔎 Search Photo');
+
+  const before=structuredClone(backend.products.get('WRT518SZFM'));
+  await editor.locator('.lpe-search-photo').click();
+
+  await expect(editor.locator('.lpe-photo-candidate')).toHaveCount(1);
+  await expect(editor.locator('.lpe-photo-candidate img')).toBeVisible();
+  await editor.locator('.lpe-photo-candidate').click();
+
+  await expect(page.locator('#toast')).toContainText('Website photo updated');
+  await expect(page.locator('.lsp-image img')).toBeVisible();
+  await expect(page.locator('.lpe-search-photo')).toHaveText('🔄 Find Replacement');
+
+  const after=backend.products.get('WRT518SZFM');
+  expect(after.images[0]).toBe('https://images.test/WRT518SZFM.png');
+  expect(after.name).toBe(before.name);
+  expect(after.description).toBe(before.description);
+  expect(after.regular_price).toBe(before.regular_price);
+  expect(after.sale_price).toBe(before.sale_price);
+
+  await context.close();
+});
