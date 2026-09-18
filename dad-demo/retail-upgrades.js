@@ -18,10 +18,31 @@ function cleanRetailTitleText(value){
   for(let pass=0;pass<4;pass++){
     const before=title;
     for(const name of PREMIER_RETAILER_TITLE_SUFFIXES){
-      const escaped=regexEscape(name);
-      title=title
-        .replace(new RegExp('^'+escaped+'\\s*(?:\\||[-–—•:]\\s*)','i'),'')
-        .replace(new RegExp('(?:\\s*(?:\\||[-–—•:])\\s*|\\s+)(?:at\\s+|from\\s+)?'+escaped+'\\s*
+      const lower=title.toLowerCase(),needle=name.toLowerCase();
+      if(lower.startsWith(needle)){
+        const rest=title.slice(name.length);
+        if(/^\s*(?:\||[-–—•:])\s*/.test(rest)){
+          title=rest.replace(/^\s*(?:\||[-–—•:])\s*/,'').trim();
+        }
+      }
+      if(title.toLowerCase().endsWith(needle)){
+        let prefix=title.slice(0,title.length-name.length);
+        if(/\s$|[|\-–—•:]\s*$|\b(?:at|from)\s*$/i.test(prefix)){
+          prefix=prefix
+            .replace(/\s*(?:\||[-–—•:])\s*$/,'')
+            .replace(/\s+\b(?:at|from)\s*$/i,'');
+          title=prefix.trim();
+        }
+      }
+    }
+    title=title
+      .replace(/\s*(?:\||[-–—]|•|:)\s*(?:shop(?:\s+online)?|buy(?:\s+online)?|best price|sale|free shipping|free delivery|appliance deals?|product page)\s*$/i,'')
+      .replace(/\s*(?:\||[-–—]|•|:)\s*$/,'')
+      .trim();
+    if(title===before)break;
+  }
+  return title.slice(0,240).replace(/\s*(?:\||[-–—]|•|:)\s*$/,'').trim();
+}
 window.cleanRetailTitleText=cleanRetailTitleText;
 function retailTitle(g,e){
   const brand=e.brand||manifestBrand(g)||'';
