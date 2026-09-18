@@ -163,16 +163,21 @@ async function resumeManifest(id){
   // Keep the exact saved finder state from the originating device. Missing or
   // failed models can be retried explicitly from Product Details.
 }
-function saveFinishLater(){
+async function saveFinishLater(){
   if(!state?.units?.length)return;
   save({reason:'finish-later',immediate:true});
-  window.premierRuntime?.emit('shipment:save-later',{manifestId:state.manifestId});
+  try{await window.premierRuntime?.emitAsync('shipment:flush',{reason:'finish-later',manifestId:state.manifestId});}
+  catch(error){console.warn('Could not finish shared save before leaving shipment',error);}
   show('landing');
   toast('Saved. You can finish this shipment later.');
 }
-function startNewManifest(){
-  if(state?.units?.length)upsertManifestHistory('new-manifest');
+async function startNewManifest(){
   if(!confirm('Start a new manifest? Your current shipment will stay in Manifest History.'))return;
+  if(state?.units?.length){
+    save({reason:'new-manifest',immediate:true});
+    try{await window.premierRuntime?.emitAsync('shipment:flush',{reason:'new-manifest',manifestId:state.manifestId});}
+    catch(error){console.warn('Could not finish shared save before starting a new manifest',error);}
+  }
   clearSessionPhotos();localStorage.removeItem(PREMIER_ACTIVE_KEY);state=null;selectedManifest=null;manifestFile.value='';document.getElementById('fileName').textContent='';processManifest.style.display='none';priceIndex=0;unitIndex=0;refreshPersistenceControls();show('landing');toast('Ready for a new manifest');
 }
 function ensurePersistenceControls(){
