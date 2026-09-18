@@ -85,7 +85,17 @@ function renderCustomerPreview(onlyModel=null){
 }
 
 function loadShowroomBackground(){
-  if(!showroomImagePromise)showroomImagePromise=new Promise((resolve,reject)=>{const img=new Image();img.onload=()=>resolve(img);img.onerror=reject;img.src='./showroom-bg.svg';});
+  if(!showroomImagePromise)showroomImagePromise=new Promise((resolve,reject)=>{
+    const img=new Image();
+    img.onload=()=>resolve(img);
+    img.onerror=()=>{
+      const fallback=new Image();
+      fallback.onload=()=>resolve(fallback);
+      fallback.onerror=reject;
+      fallback.src='./showroom-bg.svg';
+    };
+    img.src='./showroom-bg.jpg?v=1';
+  });
   return showroomImagePromise;
 }
 async function blueCompositeBlob(transparentBlob){
