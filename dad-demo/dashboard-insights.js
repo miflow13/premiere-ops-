@@ -113,20 +113,13 @@ function diRenderMore(){
 }
 function renderDashboardInsights(){diEnsureDashboardBlocks();diRenderToday();diRenderSnapshot();diRenderMore();}
 
-const diBaseRenderOperationsDashboard=renderOperationsDashboard;
-renderOperationsDashboard=function(){diBaseRenderOperationsDashboard();renderDashboardInsights();};
+window.premierRuntime?.on('render:operations-dashboard:after',()=>renderDashboardInsights());
 
 // Record price changes made through Premier Intake so Dad can see a simple audit trail.
-if(typeof updateLiveWebsiteProduct==='function'){
-  const diBaseUpdateLiveWebsiteProduct=updateLiveWebsiteProduct;
-  updateLiveWebsiteProduct=async function(button){
-    const row=button?.closest?.('.lsp-row'),id=Number(row?.dataset?.productId),product=liveStoreState?.products?.find?.(p=>Number(p.id)===id);
-    const before=product?{regular:product.regular_price,sale:product.sale_price,name:product.name,model:product.sku}:null;
-    const result=await diBaseUpdateLiveWebsiteProduct(button);
-    if(before&&product)diLogPriceChange({name:before.name,model:before.model,beforeRegular:before.regular,beforeSale:before.sale,afterRegular:product.regular_price,afterSale:product.sale_price});
-    if(currentScreen==='dashboard')renderDashboardInsights();return result;
-  };
-}
+window.premierRuntime?.on('website:product-write:after',({product,before})=>{
+  if(before&&product)diLogPriceChange({name:before.name,model:before.model,beforeRegular:before.regular,beforeSale:before.sale,afterRegular:product.regular_price,afterSale:product.sale_price});
+  if(currentScreen==='dashboard')renderDashboardInsights();
+});
 if(typeof syncWebsitePrice==='function'){
   const diBaseSyncWebsitePrice=syncWebsitePrice;
   syncWebsitePrice=async function(model,regularPrice,salePrice,button=null){
