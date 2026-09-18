@@ -6,9 +6,13 @@ import hmac
 import time
 import json
 import os
+import sys
 import re
 import urllib.parse
 import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+from auth_guard import session_valid, write_enabled
 
 
 def html_description(description, features, specs):
@@ -47,38 +51,6 @@ def html_description(description, features, specs):
 
 
 
-def write_capable():
-    # WooCommerce Read/Write credentials are usable by default.
-    # Setting WC_WRITE_ENABLED=false is an emergency server-side kill switch.
-    raw = os.getenv("WC_WRITE_ENABLED", "").strip().lower()
-    return raw not in {"0", "false", "no", "off"}
-
-
-def write_session_valid(headers):
-    secret = os.getenv("PREMIER_APP_PASSWORD", "")
-    if not secret:
-        return False
-    token = ""
-    for part in str(headers.get("Cookie", "")).split(";"):
-        name, sep, value = part.strip().partition("=")
-        if sep and name == "premier_session":
-            token = value
-            break
-    if not token:
-        return False
-    try:
-        padded = token + "=" * (-len(token) % 4)
-        raw = base64.urlsafe_b64decode(padded.encode()).decode()
-        expiry_text, signature = raw.split(":", 1)
-        expiry = int(expiry_text)
-        if expiry < int(time.time()):
-            return False
-        expected = hmac.new(secret.encode(), str(expiry).encode(), hashlib.sha256).hexdigest()
-        return hmac.compare_digest(signature, expected)
-    except Exception:
-        return False
-
-
 def auth_headers(ck, cs):
     token = base64.b64encode(f"{ck}:{cs}".encode()).decode()
     return {
@@ -112,7 +84,7 @@ class handler(BaseHTTPRequestHandler):
             base = os.getenv("WC_BASE_URL", "").rstrip("/")
             ck = os.getenv("WC_CONSUMER_KEY", "")
             cs = os.getenv("WC_CONSUMER_SECRET", "")
-            write_enabled = write_capable()
+            write_enabled = write_enabled()
 
             model = str(data.get("model") or "").strip()
             requested_status = str(data.get("status") or "draft").lower()
@@ -176,7 +148,7 @@ class handler(BaseHTTPRequestHandler):
                         "error": "Live WooCommerce writes are locked.",
                     },
                 )
-            if not write_session_valid(self.headers):
+            if not session_valid(self.headers):
                 return self._json(
                     401,
                     {
