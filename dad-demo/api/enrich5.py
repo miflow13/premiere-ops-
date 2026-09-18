@@ -1,5 +1,6 @@
 from http.server import BaseHTTPRequestHandler
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import base64
 import importlib.util
 import json
 import os
@@ -20,6 +21,72 @@ RETAILERS = (
     "ajmadison.com",
     "appliancesconnection.com",
 )
+
+MANUFACTURER_DOMAINS = tuple(getattr(_base, "DOMAIN_BRAND", {}).keys())
+TRUSTED_PRODUCT_DOMAINS = tuple(dict.fromkeys(RETAILERS + MANUFACTURER_DOMAINS))
+
+
+def _host_matches(host, domains):
+    host = str(host or "").lower().split(":", 1)[0].rstrip(".")
+    return any(host == domain or host.endswith("." + domain) for domain in domains)
+
+
+def _decode_search_target(value):
+    value = urllib.parse.unquote(str(value or "").strip())
+    if value.startswith(("http://", "https://")):
+        return value
+
+    candidates = [value]
+    if re.match(r"^a\d", value):
+        candidates.append(value[2:])
+
+    for token in candidates:
+        if not token:
+            continue
+        try:
+            padded = token + "=" * (-len(token) % 4)
+            decoded = base64.urlsafe_b64decode(padded.encode()).decode(
+                "utf-8", "ignore"
+            )
+            decoded = urllib.parse.unquote(decoded).strip()
+            if decoded.startswith(("http://", "https://")):
+                return decoded
+        except Exception:
+            pass
+    return ""
+
+
+def _unwrap_search_url(url):
+    current = urllib.parse.unquote(str(url or "").strip())
+
+    # Bing commonly wraps external results in /ck/a links whose "u"
+    # parameter is URL-safe base64 (often prefixed with "a1").
+    # DuckDuckGo uses an explicit uddg target. Unwrap both before
+    # filtering by trusted product domains.
+    for _ in range(3):
+        parsed = urllib.parse.urlparse(current)
+        host = parsed.netloc.lower()
+        query = urllib.parse.parse_qs(parsed.query)
+        target = ""
+
+        if "duckduckgo.com" in host:
+            target = str((query.get("uddg") or [""])[0])
+            if target:
+                target = urllib.parse.unquote(target)
+        elif "bing.com" in host:
+            for key in ("u", "url", "q", "target", "r"):
+                for value in query.get(key, []):
+                    target = _decode_search_target(value)
+                    if target:
+                        break
+                if target:
+                    break
+
+        if not target or target == current:
+            break
+        current = target
+
+    return current
 
 SPEC_KEY = re.compile(
     r"height|width|depth|dimension|capacity|appliance type|product type|"
@@ -298,7 +365,7 @@ def _merge_specs(primary, candidate):
 def _evaluate_retailer(url, model, hint):
     page, _, via = _fetch_fast(url)
     host = urllib.parse.urlparse(url).netloc.lower().replace("www.", "")
-    if not any(domain in host for domain in RETAILERS):
+    if not _host_matches(host, TRUSTED_PRODUCT_DOMAINS):
         return None
 
     item = _base.evaluate(url, page, (), via, model, hint)
@@ -314,7 +381,8 @@ def _evaluate_retailer(url, model, hint):
     if description:
         item["description"] = description
     item["_page_source"] = via
-    item["_retailer"] = True
+    item["_retailer"] = _host_matches(host, RETAILERS)
+    item["_manufacturer"] = _host_matches(host, MANUFACTURER_DOMAINS)
     return item
 
 
@@ -356,8 +424,9 @@ def _search_retailer_urls(model, hint):
                 diagnostics.append(f"search:bing:{type(exc).__name__}")
 
         for url in found:
+            url = _unwrap_search_url(url)
             host = urllib.parse.urlparse(url).netloc.lower()
-            if not any(domain in host for domain in RETAILERS):
+            if not _host_matches(host, TRUSTED_PRODUCT_DOMAINS):
                 continue
             path = urllib.parse.urlparse(url).path.lower()
             if re.search(r"/questions?/|/reviews?/|/search|searchpage", path):
@@ -367,11 +436,14 @@ def _search_retailer_urls(model, hint):
         if len(links) >= 6:
             break
 
+    diagnostics.append(f"trusted:{len(links)}")
+
     def rank(url):
         host = urllib.parse.urlparse(url).netloc.lower()
         path = urllib.parse.urlparse(url).path.lower()
         model_in_url = model.lower() in url.lower()
         product_like = bool(re.search(r"/p/|/pd/|product|appliance", path))
+        manufacturer = _host_matches(host, MANUFACTURER_DOMAINS)
         retailer_rank = (
             0 if "lowes.com" in host else
             1 if "homedepot.com" in host else
@@ -380,6 +452,7 @@ def _search_retailer_urls(model, hint):
         )
         return (
             0 if model_in_url else 1,
+            0 if manufacturer else 1,
             0 if product_like else 1,
             retailer_rank,
         )
