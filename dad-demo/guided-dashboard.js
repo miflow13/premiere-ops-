@@ -100,21 +100,19 @@ function firstIncompleteUnitIndex(){
   return i<0?Math.max(0,state.units.length-1):i;
 }
 
-const gdBaseShow=show;
-show=function(id){
-  gdBaseShow(id);
-  if(id==='home')renderGuidedDashboard();
-  if(id==='prices'&&state?.units?.length){
+window.premierRuntime?.on('route:after',({to})=>{
+  if(to==='home')renderGuidedDashboard();
+  if(to==='prices'&&state?.units?.length){
     priceIndex=firstUnpricedIndex();renderPrice();setTimeout(()=>document.getElementById('premier')?.focus(),50);
   }
-  if(id==='photos'&&state?.units?.length){
+  if(to==='photos'&&state?.units?.length){
     unitIndex=firstIncompleteUnitIndex();renderUnit();
   }
-  if(id==='catalog'){
+  if(to==='catalog'){
     const heading=document.querySelector('#catalog .head h2');if(heading)heading.textContent='Product Details';
     const copy=document.querySelector('#catalog .head p');if(copy)copy.textContent='Premier Intake researches these automatically. Only fix items marked Needs review, Not found, or Lookup error.';
   }
-};
+});
 
 const gdBaseRenderPrice=renderPrice;
 renderPrice=function(){
