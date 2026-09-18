@@ -18,8 +18,22 @@ function cleanRetailTitleText(value){
   for(let pass=0;pass<3;pass++){
     const before=title;
     for(const name of PREMIER_RETAILER_TITLE_SUFFIXES){
-      const escaped=regexEscape(name);
-      title=title.replace(new RegExp('(?:\\s*(?:\\||[-–—]|•|:)\\s*|\\s+)(?:at\\s+)?'+escaped+'\\s*
+      if(!title.toLowerCase().endsWith(name.toLowerCase()))continue;
+      const prefix=title.slice(0,title.length-name.length);
+      if(!prefix||/\s$|[|\-–—•:]\s*$/.test(prefix)){
+        title=prefix.replace(/\s*(?:\||[-–—]|•|:)\s*$/,'').trim();
+        break;
+      }
+    }
+    if(title===before)break;
+  }
+  return title.slice(0,240).replace(/\s*(?:\||[-–—]|•|:)\s*$/,'').trim();
+}
+window.cleanRetailTitleText=cleanRetailTitleText;
+function retailTitle(g,e){
+  const brand=e.brand||manifestBrand(g)||'';
+  return cleanRetailTitleText(productTitle(cleanRetailTitleText(e.title),g,brand));
+}
 function cleanListingText(value){
   return String(value??'')
     .replace(/!\[[^\]]*\]\([^\)]+\)/g,' ')
