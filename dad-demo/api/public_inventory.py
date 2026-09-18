@@ -3,6 +3,8 @@ from html.parser import HTMLParser
 import html
 import json
 import math
+import os
+import sys
 import re
 import urllib.parse
 import urllib.request
@@ -14,6 +16,9 @@ CATEGORIES = [
     ("Scratch & Dent Appliances", "/product-category/scratch-and-dent-appliances/"),
 ]
 UA = "Mozilla/5.0 (compatible; PremierIntake/1.0; +https://premierappliancesolution.com)"
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+from auth_guard import session_valid
 
 
 def fetch(url, timeout=12):
@@ -225,6 +230,16 @@ class handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        if not session_valid(self.headers):
+            return self._json(
+                401,
+                {
+                    "source": "public-site",
+                    "writable": False,
+                    "authenticated": False,
+                    "error": "Sign in to Premier Intake to view website inventory.",
+                },
+            )
         try:
             products, category_counts, errors = scrape_inventory()
             return self._json(
