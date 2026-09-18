@@ -1,5 +1,5 @@
 const STORE_KEY='premier-dynamic-demo-v1';
-const LOOKUP_VERSION=17;
+const LOOKUP_VERSION=18;
 const PLACEHOLDER_BLUE='#2F6FA6';
 let state=loadState();
 let selectedManifest=null;
@@ -283,8 +283,8 @@ function renderCatalog(){
   gs.forEach(g=>{
     const data=listingData(g),e=state.enrichment?.[g.model]||{status:'pending'};
     const card=document.createElement('div');card.className='catalog-card';
-    let badgeClass=e.status==='found'?'good':e.status==='searching'?'work':e.status==='review'?'work':'bad';
-    let badgeText=e.status==='found'?'Verified match':e.status==='searching'?'Searching…':e.status==='review'?'Needs review':e.status==='error'?'Lookup error':e.status==='not_found'?'Not found':'Waiting';
+    let badgeClass=e.status==='found'?'good':e.status==='searching'?'work':e.status==='review'?'good':'bad';
+    let badgeText=e.status==='found'?'Verified match':e.status==='searching'?'Searching…':e.status==='review'?'Verified · limited details':e.status==='error'?'Lookup error':e.status==='not_found'?'Not found':'Waiting';
     const specs=Object.entries(data.specs).slice(0,10);
     card.innerHTML=`<div class="catalog-top"><div><div class="catalog-title">${escapeHtml(data.title)}</div><div class="catalog-model">${escapeHtml(g.model)} · ${escapeHtml(data.brand||g.item)} · ${g.qty} unit${g.qty>1?'s':''}</div></div><span class="status-pill ${badgeClass}">${badgeText}</span></div>
       <div class="catalog-desc">${escapeHtml(data.description)}</div>

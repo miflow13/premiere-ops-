@@ -12,7 +12,7 @@ function streamlinedWorkflow(){
 
 function modelNeedsFix(g){
   const status=state.enrichment?.[g.model]?.status;
-  return ['review','not_found','error'].includes(status);
+  return ['not_found','error'].includes(status);
 }
 function modelsNeedingFix(){return groups().filter(modelNeedsFix);}
 

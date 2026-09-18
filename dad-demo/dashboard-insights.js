@@ -23,7 +23,7 @@ function diWebsiteValue(){
 function diActiveManifestStats(){
   if(!state?.units?.length)return {active:false,unresolved:0,unpriced:0,missingPhoto:0,pricedUnits:0,potentialProfit:0,cost:0,premierValue:0};
   const gs=groups();
-  const unresolved=gs.filter(g=>['review','not_found','error'].includes(state.enrichment?.[g.model]?.status)).length;
+  const unresolved=gs.filter(g=>['not_found','error'].includes(state.enrichment?.[g.model]?.status)).length;
   const unpriced=gs.filter(g=>{const v=state.units[g.indexes[0]]?.premier;return v===null||v===undefined||v==='';}).length;
   const missingPhoto=state.units.filter(u=>{
     const hasUploaded=typeof photoCount==='function'&&photoCount(u,'front')>0;
@@ -44,7 +44,7 @@ function diIncompleteHistoryCount(){
 function diGreeting(){const h=new Date().getHours();return h<12?'Good morning':h<17?'Good afternoon':'Good evening';}
 function diAttentionItems(){
   const active=diActiveManifestStats(),items=[];
-  if(active.unresolved)items.push({count:active.unresolved,label:`product match${active.unresolved===1?'':'es'} need review`,go:'fixes'});
+  if(active.unresolved)items.push({count:active.unresolved,label:`product lookup${active.unresolved===1?'':'s'} need attention`,go:'fixes'});
   if(active.unpriced)items.push({count:active.unpriced,label:`model${active.unpriced===1?'':'s'} need a Premier price`,go:'prices'});
   if(active.missingPhoto)items.push({count:active.missingPhoto,label:`unit${active.missingPhoto===1?'':'s'} missing a listing image`,go:'photos'});
   const low=(opsDashboardState?.source==='woocommerce-api'&&typeof opsLowStock==='function')?(opsDashboardState.products||[]).filter(opsLowStock).length:0;
@@ -104,7 +104,7 @@ function diRenderMore(){
   const now=Date.now(),aged=dated.filter(p=>(now-opsDate(p.date_created).getTime())/(86400000)>=30).sort((a,b)=>opsDate(a.date_created)-opsDate(b.date_created)).slice(0,6);
   const audit=diReadPriceAudit().slice(0,5);
   const missing=[];
-  if(active.unresolved)missing.push([active.unresolved,'Product matches need review','fixes']);
+  if(active.unresolved)missing.push([active.unresolved,'Product lookups need attention','fixes']);
   if(active.unpriced)missing.push([active.unpriced,'Models missing Premier price','prices']);
   if(active.missingPhoto)missing.push([active.missingPhoto,'Units missing listing image','photos']);
   wrap.innerHTML=`<section class="card ops-panel"><div class="ops-panel-head"><div><div class="eyebrow">Website inventory</div><strong>${dated.length?'Recently added':'Current listings'}</strong></div><button class="ops-link" data-di-go="live-prices">View store →</button></div><div class="di-product-list">${recent.length?recent.map(p=>diProductRow(p,dated.length?'':'Current')).join(''):'<div class="ops-empty">No website inventory loaded yet.</div>'}</div></section><section class="card ops-panel"><div class="ops-panel-head"><div><div class="eyebrow">Shipment quality</div><strong>Missing information</strong></div></div>${missing.length?`<div class="di-missing">${missing.map(([count,label,go])=>`<button data-di-go="${go}"><b>${count}</b><span>${escapeHtml(label)}</span><i>›</i></button>`).join('')}</div>`:'<div class="ops-good">✓ Current shipment information looks complete.</div>'}<div class="di-divider"></div><div class="ops-panel-head di-subhead"><div><div class="eyebrow">Inventory age</div><strong>30+ days online</strong></div></div>${opsDashboardState?.source==='woocommerce-api'?(aged.length?`<div class="di-product-list">${aged.map(p=>diProductRow(p,`${Math.floor((now-opsDate(p.date_created).getTime())/86400000)} days`)).join('')}</div>`:'<div class="ops-good">✓ No 30+ day listings found.</div>'):'<div class="ops-empty">Listing age becomes available when the WooCommerce API is connected.</div>'}</section><section class="card ops-panel di-price-audit"><div class="ops-panel-head"><div><div class="eyebrow">Pricing activity</div><strong>Recent price changes</strong></div><button class="ops-link" data-di-go="live-prices">Manage prices →</button></div>${audit.length?`<div class="di-audit-list">${audit.map(row=>{const before=row.beforeSale||row.beforeRegular,after=row.afterSale||row.afterRegular;return `<div><span>🏷️</span><div><strong>${escapeHtml(row.name)}</strong><small>${row.model?escapeHtml(row.model)+' · ':''}${new Date(row.at).toLocaleString()}</small></div><b>${before?money(before):'—'} → ${after?money(after):'—'}</b></div>`;}).join('')}</div>`:'<div class="ops-empty">Price changes made through Premier Intake will appear here.</div>'}</section><section class="card ops-panel"><div class="ops-panel-head"><div><div class="eyebrow">Quick actions</div><strong>Common tasks</strong></div></div><div class="di-quick-actions"><button data-di-go="landing">📦 <span><b>New Shipment</b><small>Import another manifest</small></span></button><button data-di-go="live-prices">🏷️ <span><b>Store Prices</b><small>Check current website prices</small></span></button><button data-di-go="history">🗂️ <span><b>History</b><small>Open saved shipments</small></span></button>${active.active?'<button data-di-go="home">▶ <span><b>Continue Shipment</b><small>Return to current work</small></span></button>':''}</div></section>`;

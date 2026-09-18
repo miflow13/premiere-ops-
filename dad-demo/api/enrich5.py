@@ -599,7 +599,10 @@ def _aggregate(model, hint, retailers, manufacturer, diagnostics):
         missing.append("features")
 
     return {
-        "status": "found" if enough_details else "review",
+        # Every item in this aggregate already passed an exact-model check.
+        # Missing optional specs are surfaced via missing_fields, but they are
+        # not a product-match failure and should not block the shipment.
+        "status": "found",
         "model": model,
         "confidence": "high" if retailers and enough_details else "medium",
         "title": title,

@@ -99,7 +99,7 @@ function streamlineShipmentHome(){
 }
 function simplifyCatalogControls(){
   const button=document.getElementById('researchAll'),progress=document.getElementById('catalogProgress');if(!button||!progress||!state?.units?.length)return;
-  const gs=groups(),searching=gs.filter(g=>state.enrichment?.[g.model]?.status==='searching'||!state.enrichment?.[g.model]).length,needs=gs.filter(g=>['review','not_found','error'].includes(state.enrichment?.[g.model]?.status)).length;
+  const gs=groups(),searching=gs.filter(g=>state.enrichment?.[g.model]?.status==='searching'||!state.enrichment?.[g.model]).length,needs=gs.filter(g=>['not_found','error'].includes(state.enrichment?.[g.model]?.status)).length;
   if(searching){button.style.display='none';progress.textContent=`Researching automatically · ${gs.length-searching} of ${gs.length}`;}
   else if(needs){button.style.display='inline-flex';button.textContent='Retry Problem Items';}
   else{button.style.display='none';progress.textContent=`✓ ${gs.length} of ${gs.length} product details ready`;}
