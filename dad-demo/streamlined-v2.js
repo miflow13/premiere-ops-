@@ -10,6 +10,10 @@ function streamlinedWorkflow(){
   if(!('syncResults' in w))w.syncResults=null;
   return w;
 }
+function shipmentIsComplete(snapshot=state){
+  return Boolean(snapshot?.workflow?.completedAt||snapshot?.workflow?.syncedAt);
+}
+window.shipmentIsComplete=shipmentIsComplete;
 
 function researchIsActive(g){
   const entry=state.enrichment?.[g.model];
@@ -45,6 +49,7 @@ guidedCounts=function(){
 guidedNextStep=function(){
   const c=guidedCounts();
   if(!c)return {key:'upload',label:'Add Manifest',sub:'Start by uploading a shipment manifest.',go:'upload'};
+  if(shipmentIsComplete())return {key:'done',label:'Shipment Complete',sub:'This shipment is closed and saved for documentation. Website listings can still be updated from Website Inventory.',done:true};
   if(!c.workflow.detailsReviewed){
     if(c.searching>0)return {key:'researching',label:`Researching ${c.researched} of ${c.gs.length} models${c.active?` · ${c.active} active`:''}…`,sub:'Premier Intake is finding titles, specifications, and stock photos automatically.',disabled:true};
     if(c.unresolved>0)return {key:'fixes',label:`Fix ${c.unresolved} product${c.unresolved===1?'':'s'}`,sub:'Only products that need attention are shown.',go:'fixes'};
@@ -58,7 +63,7 @@ guidedNextStep=function(){
 };
 
 guidedStepRows=function(){
-  const c=guidedCounts();if(!c)return[];
+  const c=guidedCounts();if(!c||shipmentIsComplete())return[];
   return [
     {key:'details',title:'Product details',desc:c.workflow.detailsReviewed?'Reviewed':c.searching?`${c.researched}/${c.gs.length} researched${c.active?` · ${c.active} active`:''}`:c.unresolved?`${c.unresolved} need attention`:'Ready to review',done:Boolean(c.workflow.detailsReviewed),go:c.unresolved?'fixes':'catalog',auto:true},
     {key:'review',title:'Review shipment',desc:c.workflow.reviewed?'Approved':'Check the final shipment information',done:Boolean(c.workflow.reviewed),go:'review'},
@@ -210,11 +215,46 @@ async function syncShipmentToWoo(){
     renderGuidedDashboard();
     return;
   }
-  w.syncedAt=new Date().toISOString();w.completedAt=w.syncedAt;state.status='Published to Website';save();toast('Shipment synced to WooCommerce');renderGuidedDashboard();
+  w.syncedAt=new Date().toISOString();
+  w.completedAt=w.syncedAt;
+  state.status='Complete';
+  state.completedAt=w.completedAt;
+  save();
+  if(typeof upsertManifestHistory==='function')upsertManifestHistory('completed');
+  toast('Shipment complete · saved to History');
+  renderGuidedDashboard();
+  if(typeof loadOperationsDashboard==='function')setTimeout(()=>loadOperationsDashboard(true),0);
 }
 
 const sfBaseRenderDashboard=renderGuidedDashboard;
 renderGuidedDashboard=function(){
+  if(shipmentIsComplete()){
+    const dash=ensureGuidedDashboard(),w=streamlinedWorkflow();
+    if(!dash)return;
+    const completedAt=w?.completedAt||w?.syncedAt||state?.completedAt;
+    dash.innerHTML=`
+      <div class="gd-hero card gd-done sf-complete-record">
+        <div class="gd-hero-copy">
+          <div class="eyebrow">Shipment complete</div>
+          <strong>✓ Complete & saved</strong>
+          <p>${completedAt?`Completed ${new Date(completedAt).toLocaleString()}. `:''}This shipment is now a documentation record. There are no remaining shipment steps or warnings.</p>
+        </div>
+        <div class="sf-complete-actions">
+          <button class="btn primary" id="sfManageWebsite">Website Inventory</button>
+          <button class="btn secondary" id="sfViewHistory">Shipment History</button>
+        </div>
+      </div>
+      <div class="card sf-complete-note">
+        <div class="eyebrow">After completion</div>
+        <strong>Need to change something customers see?</strong>
+        <p>Edit the live WooCommerce title, description, price, or photos from Website Inventory. The completed shipment record stays closed.</p>
+      </div>`;
+    dash.querySelector('#sfManageWebsite').onclick=()=>show('live-prices');
+    dash.querySelector('#sfViewHistory').onclick=()=>show('history');
+    const oldTasks=document.querySelector('#home .tasks');if(oldTasks)oldTasks.classList.add('gd-old-tasks');
+    const oldStats=document.querySelector('#home .stats');if(oldStats)oldStats.classList.add('gd-old-stats');
+    return;
+  }
   sfBaseRenderDashboard();
   const next=guidedNextStep(),w=streamlinedWorkflow();
   if(next.key==='sync'){
@@ -226,6 +266,14 @@ renderGuidedDashboard=function(){
   }
 };
 
+const sfBaseRenderLanding=renderLanding;
+renderLanding=function(){
+  sfBaseRenderLanding();
+  if(shipmentIsComplete()){
+    const card=document.getElementById('continueCard');
+    if(card)card.style.display='none';
+  }
+};
 const sfBaseShow=show;
 show=function(id){
   ensureFixesScreen();sfBaseShow(id);
@@ -237,7 +285,12 @@ show=function(id){
 
 // Any forced re-research should send Product Details back through review.
 const sfBaseEnrichModel=enrichModel;
-enrichModel=async function(g,force=false){const result=await sfBaseEnrichModel(g,force);if(force&&state){streamlinedWorkflow().detailsReviewed=false;save();}return result;};
+enrichModel=async function(g,force=false){
+  if(shipmentIsComplete()){toast('This shipment is complete. Update the live listing from Website Inventory.');return state?.enrichment?.[g?.model]||null;}
+  const result=await sfBaseEnrichModel(g,force);
+  if(force&&state){streamlinedWorkflow().detailsReviewed=false;save();}
+  return result;
+};
 
 const sfCss=document.createElement('style');sfCss.textContent=`
 .sf-fix-summary{margin-bottom:12px}.sf-fix-summary strong{display:block;font-size:20px;margin-top:3px}.sf-fix-summary p{margin:5px 0 0;color:var(--muted);font-size:12px}.sf-fix-actions{display:flex;gap:8px;margin-top:12px}.sf-fix-actions .btn{flex:1}.sf-price-toolbar{margin-bottom:10px}.sf-price-toolbar strong{display:block;font-size:20px;margin-top:3px}.sf-price-toolbar p{margin:4px 0 0;color:var(--muted);font-size:12px}.sf-price-list{display:grid;gap:8px}.sf-price-row{display:grid;grid-template-columns:1fr minmax(190px,260px);gap:18px;align-items:center;background:#fff;border:1px solid var(--line);border-radius:15px;padding:13px 14px}.sf-price-row.done{border-color:#b8ddc6;background:#fcfffd}.sf-price-product strong{display:block;font-size:14px;line-height:1.3}.sf-price-product span,.sf-price-product small{display:block;color:var(--muted);font-size:10px;margin-top:3px}.sf-price-row label>span{display:block;font-size:10px;font-weight:900;color:#53606d;margin-bottom:5px}.sf-price-row .money input{height:48px;font-size:18px}.sf-price-footer{position:sticky;bottom:0;display:flex;gap:9px;margin-top:14px;padding:12px 0 4px;background:rgba(244,246,248,.96);backdrop-filter:blur(8px)}.sf-price-footer .btn{flex:1}.sf-photo-skip{display:flex;align-items:center;justify-content:space-between;gap:15px;margin-bottom:13px}.sf-photo-skip strong{display:block;font-size:16px;margin-top:3px}.sf-photo-skip p{margin:4px 0 0;color:var(--muted);font-size:11px}.sf-photo-skip .btn{min-width:180px}@media(max-width:760px){.sf-price-row{grid-template-columns:1fr;gap:10px}.sf-price-footer,.sf-fix-actions,.sf-photo-skip{flex-direction:column;align-items:stretch}.sf-photo-skip .btn{min-width:0}}
@@ -245,3 +298,8 @@ const sfCss=document.createElement('style');sfCss.textContent=`
 
 ensureFixesScreen();
 if(state?.units?.length){streamlinedWorkflow();renderGuidedDashboard();}
+
+const sfCompleteCss=document.createElement('style');sfCompleteCss.textContent=`
+.sf-complete-record{align-items:center}.sf-complete-actions{display:flex;gap:8px;flex-wrap:wrap}.sf-complete-actions .btn{min-width:160px}.sf-complete-note{padding:16px 18px}.sf-complete-note strong{display:block;font-size:15px;margin-top:3px}.sf-complete-note p{margin:5px 0 0;color:var(--muted);font-size:11px;line-height:1.5}
+@media(max-width:760px){.sf-complete-actions{display:grid;grid-template-columns:1fr}.sf-complete-actions .btn{width:100%;min-width:0}}
+`;document.head.appendChild(sfCompleteCss);
