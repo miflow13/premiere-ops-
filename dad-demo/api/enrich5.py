@@ -21,6 +21,7 @@ _spec.loader.exec_module(_base)
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from auth_guard import session_valid
+from product_text import clean_product_title
 
 RETAILERS = (
     "homedepot.com",
@@ -1117,12 +1118,12 @@ def _aggregate(model, hint, retailers, manufacturer, diagnostics):
             if feature not in features:
                 features.append(feature)
 
-    title = _clean(best.get("title") or "")
+    title = clean_product_title(_clean(best.get("title") or ""))
     brand = _clean(best.get("brand") or "")
     if not brand and manufacturer:
         brand = _clean(manufacturer.get("brand") or "")
     if not title and manufacturer:
-        title = _clean(manufacturer.get("title") or "")
+        title = clean_product_title(_clean(manufacturer.get("title") or ""))
 
     description = max(descriptions, key=len) if descriptions else ""
     if not description:
@@ -1205,7 +1206,7 @@ def _url_evidence_result(model, hint, urls, diagnostics):
             if host == domain or host.endswith("." + domain):
                 brand = name
                 break
-        title = _clean(hint)
+        title = clean_product_title(_clean(hint))
         if len(title) > 180:
             title = title[:180]
         return {
