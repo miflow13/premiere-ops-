@@ -113,6 +113,9 @@ enrichModel=async function(g,force=false){
     };
   }
 
+  if(state.enrichment?.[g.model]&&state.enrichment[g.model].status!=='searching'){
+    state.enrichment[g.model].researchCompletedAt=new Date().toISOString();
+  }
   if(force&&state){
     const w=streamlinedWorkflow();
     w.detailsReviewed=false;
