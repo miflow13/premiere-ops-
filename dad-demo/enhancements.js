@@ -118,4 +118,12 @@ const css=document.createElement('style');css.textContent=`
 document.head.appendChild(css);
 
 ensurePhotoEnhancements();
-if(state?.units?.length&&state.lookupVersion!==PREMIER_ENRICHMENT_VERSION){state.enrichment={};state.websiteDrafts={};state.lookupVersion=PREMIER_ENRICHMENT_VERSION;save();setTimeout(()=>researchAllModels(false),300);}
+// Enrichment cache ownership belongs to app.js / product-details-v3.
+// Loading a newer UI helper must never erase completed model research or
+// restart searches on another signed-in device.
+if(state?.units?.length&&typeof LOOKUP_VERSION!=='undefined'&&state.lookupVersion!==LOOKUP_VERSION){
+  state.enrichment=state.enrichment||{};
+  state.websiteDrafts=state.websiteDrafts||{};
+  state.lookupVersion=LOOKUP_VERSION;
+  save();
+}
