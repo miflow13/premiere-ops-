@@ -123,6 +123,37 @@ BAD_FEATURE = re.compile(
     r"owners? center|customer care|service & support|proceed to checkout",
     re.I,
 )
+BAD_SPEC_KEY = re.compile(
+    r"^(?:min-width|max-width|min-height|max-height|line-height|font-size|"
+    r"font-weight|margin(?:-[a-z]+)?|padding(?:-[a-z]+)?|display|position|"
+    r"overflow(?:-[xy])?|z-index|flex(?:-[a-z]+)?|grid(?:-[a-z]+)?|"
+    r"background(?:-[a-z]+)?|border(?:-[a-z]+)?|box-shadow|transform|"
+    r"transition|opacity)$",
+    re.I,
+)
+CODE_NOISE = re.compile(
+    r"<\s*/?\s*(?:div|span|a|meta|script|style|link|img|input|button|section|"
+    r"article|table|tr|td|th)\b|(?:class|style|itemprop|itemscope|content|"
+    r"href|src)\s*=|schema\.org|bazaarvoice|@media|\b(?:const|let|var)\s+"
+    r"[A-Za-z_$]|\bdocument\.|\bwindow\.|=>|\{\s*[A-Za-z_-]+\s*:|"
+    r"\}\s*;?",
+    re.I,
+)
+
+
+def _looks_like_code(value):
+    raw = html.unescape(str(value or "")).strip()
+    if not raw:
+        return False
+    if CODE_NOISE.search(raw):
+        return True
+    # CSS/JS declarations tend to carry braces/semicolons or assignment-like
+    # fragments; normal appliance copy rarely does.
+    if ("{" in raw or "}" in raw) and not re.search(r"\b(?:cu\.?\s*ft|inch|inches)\b", raw, re.I):
+        return True
+    if raw.count(";") >= 2:
+        return True
+    return False
 DIMENSION_PATTERNS = {
     "Height": (
         r"^product height", r"^overall height", r"^height$",
@@ -142,7 +173,7 @@ DIMENSION_PATTERNS = {
 
 
 def _clean(value):
-    text = str(value or "")
+    text = html.unescape(str(value or ""))
     text = re.sub(r"!\[[^\]]*\]\([^\)]+\)", " ", text)
     text = re.sub(r"\[([^\]]+)\]\([^\)]+\)", r"\1", text)
     text = re.sub(r"<[^>]+>", " ", text)
@@ -151,16 +182,22 @@ def _clean(value):
 
 
 def _is_noise(key, value):
-    key = _clean(key)
-    value = _clean(value)
+    raw_key, raw_value = str(key or ""), str(value or "")
+    if _looks_like_code(raw_key) or _looks_like_code(raw_value):
+        return True
+
+    key = _clean(raw_key)
+    value = _clean(raw_value)
     both = f"{key} {value}"
     if not key or not value:
         return True
-    if NAV_NOISE.search(key):
+    if NAV_NOISE.search(key) or BAD_SPEC_KEY.search(key):
         return True
     if re.search(r"https?://|www\.|javascript:?|data:image", both, re.I):
         return True
     if key.startswith("[") or key.startswith("!["):
+        return True
+    if value.lower() in {"nbsp", "&nbsp;", "null", "undefined", "none"}:
         return True
     return False
 
@@ -267,12 +304,21 @@ def _markdown_specs(page):
 
 
 def _clean_feature(value):
-    text = _clean(value)
+    raw = str(value or "")
+    if _looks_like_code(raw):
+        return ""
+    text = _clean(raw)
     if not (8 <= len(text) <= 220):
         return ""
     if BAD_FEATURE.search(text):
         return ""
-    if re.search(r"https?://|www\.|javascript", text, re.I):
+    if re.search(
+        r"https?://|www\.|javascript|schema\.org|bazaarvoice|"
+        r"\b(?:const|let|var)\s+[A-Za-z_$]|\bprice\s*:\s*price\b|"
+        r"^(?:min|max)-(?:width|height)\b|^@media\b",
+        text,
+        re.I,
+    ):
         return ""
     return text
 
@@ -373,9 +419,13 @@ def _evaluate_retailer(url, model, hint):
     if not item.get("exact"):
         return None
 
+    # The direct fetch is raw HTML. Running the markdown line parser over
+    # raw HTML mistakes CSS declarations (max-width, height, etc.) for specs.
+    # Only use markdown extraction for the reader/plain-text fallback.
+    markdown_specs = _markdown_specs(page) if via == "reader" else {}
     item["specs"] = _merge_specs(
         item.get("specs") or {},
-        _markdown_specs(page),
+        markdown_specs,
     )
     item["features"] = _features_from_page(page, item.get("features") or [])
     description = _marketing_description(page, item.get("description") or "")
