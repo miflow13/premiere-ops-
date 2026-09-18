@@ -87,7 +87,7 @@ function groups(){
   if(!state)return[];
   const map=new Map();
   state.units.forEach((u,i)=>{
-    if(!map.has(u.model))map.set(u.model,{model:u.model,item:u.item,description:u.description,msrp:u.msrp,cost:u.cost,qty:0,indexes:[],sourceRows:[]});
+    if(!map.has(u.model))map.set(u.model,{model:u.model,brand:u.brand||'',item:u.item,description:u.description,msrp:u.msrp,cost:u.cost,qty:0,indexes:[],sourceRows:[]});
     const g=map.get(u.model);g.qty++;g.indexes.push(i);g.sourceRows.push(u.sourceRow);
   });
   return [...map.values()];
@@ -152,6 +152,7 @@ async function readManifest(file){
   const headerRow=layout.headerRow;
   const headers=(rows[headerRow]||[]).map(v=>String(v??'').trim());
   const modelI=layout.modelI>=0?layout.modelI:headerIndex(headers,['Model#','Model','Model Number','Mfr Model','Manufacturer Model','Model No','Model No.','SKU']);
+  const brandI=headerIndex(headers,['Brand','Manufacturer','Mfr','MFG','Make','Manufacturer Name']);
   const itemI=headerIndex(headers,['Item','Category','Type','Product Type','Appliance']);
   const descI=headerIndex(headers,['Description','Desc','Product Description','Item Description']);
   const msrpI=headerIndex(headers,['MSRP','Retail','Retail Price','List Price']);
@@ -168,13 +169,14 @@ async function readManifest(file){
       if(row.some(v=>String(v??'').trim()))issues.push(`Row ${r+1}: missing model number`);
       continue;
     }
+    const brand=brandI>=0?String(row[brandI]??'').trim():'';
     const item=itemI>=0?String(row[itemI]??'').trim():'';
     const description=descI>=0?String(row[descI]??'').trim():'';
     const msrp=msrpI>=0?parseMoney(row[msrpI]):null;
     const cost=costI>=0?parseMoney(row[costI]):null;
     units.push({
       unitId:`PRI-${String(units.length+1).padStart(6,'0')}`,
-      sourceRow:r+1,model,item:item||'Appliance',description:description||'',
+      sourceRow:r+1,model,brand:brand||'',item:item||'Appliance',description:description||'',
       msrp,cost,retail:null,premier:null,photos:{front:false,tag:false,damage:false}
     });
   }
