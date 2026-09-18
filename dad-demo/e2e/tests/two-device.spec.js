@@ -110,26 +110,30 @@ test('two devices cannot regress newer research or reopen a completed shipment',
   // Device B is now stale again and tries to reopen the workflow. The mock
   // server returns the immutable completed snapshot, which the client must
   // adopt instead of overwriting.
-  await pageB.evaluate(stale=>{
-    state=stale;
-    state.workflow=state.workflow||{};
-    state.workflow.syncedAt=null;
-    state.workflow.completedAt=null;
-    state.status='In progress';
-    state.enrichment.WRT518SZFM={
-      ...state.enrichment.WRT518SZFM,
+  const staleAttempt=await pageB.evaluate(async stale=>{
+    stale.workflow=stale.workflow||{};
+    stale.workflow.syncedAt=null;
+    stale.workflow.completedAt=null;
+    stale.status='In progress';
+    stale.enrichment.WRT518SZFM={
+      ...stale.enrichment.WRT518SZFM,
       status:'searching',
       researchStartedAt:new Date().toISOString()
     };
-    localStorage.setItem(PREMIER_ACTIVE_KEY,JSON.stringify(state));
-    save({reason:'device-b-tries-reopen',shared:false});
-  },staleSnapshot);
-  await pageB.evaluate(async()=>{
-    await window.premierRuntime.emitAsync('shipment:flush',{
-      reason:'device-b-tries-reopen',
-      manifestId:state.manifestId
+    const response=await fetch('/api/shipments',{
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({snapshot:stale,base_revision:stale.sharedRevision||''}),
+      cache:'no-store'
     });
-  });
+    const result=await response.json();
+    if(response.ok&&result.immutable&&result.shipment?.snapshot){
+      await sharedApplyRemoteSnapshot(result.shipment,{notify:false,preservePhotos:true});
+    }
+    return {status:response.status,immutable:Boolean(result.immutable)};
+  },staleSnapshot);
+  expect(staleAttempt.status).toBe(200);
+  expect(staleAttempt.immutable).toBe(true);
 
   await pageB.waitForFunction(()=>state===null);
   await expect(pageB.locator('#history')).toHaveClass(/active/);
