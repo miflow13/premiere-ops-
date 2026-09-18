@@ -115,4 +115,4 @@ const retailCss=document.createElement('style');retailCss.textContent=`
 document.head.appendChild(retailCss);
 
 refreshPhotoCopy();
-if(state?.units?.length&&state.lookupVersion!==RETAIL_ENRICHMENT_VERSION){state.enrichment={};state.websiteDrafts={};state.lookupVersion=RETAIL_ENRICHMENT_VERSION;save();setTimeout(()=>researchAllModels(false),350);}
+// Product-details-v3 owns enrichment cache invalidation so research only refreshes once.
