@@ -17,8 +17,9 @@ function loadState(){
       value.enrichment=value.enrichment||{};
       value.websiteDrafts=value.websiteDrafts||{};
       if(value.lookupVersion!==LOOKUP_VERSION){
-        value.enrichment={};
-        value.websiteDrafts={};
+        // Lookup implementation changes must not erase research already saved
+        // by this or another device. A user can explicitly retry unresolved
+        // models when needed.
         value.lookupVersion=LOOKUP_VERSION;
         localStorage.setItem(STORE_KEY,JSON.stringify(value));
       }
