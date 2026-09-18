@@ -219,8 +219,10 @@ function vfDecorateCustomerImages(onlyModel=null){
   });
 }
 
-const vfBaseRenderCatalog=renderCatalog;
-renderCatalog=function(){vfBaseRenderCatalog();vfDecorateCatalogImages();setTimeout(vfRankStockPhotos,0);};
+window.premierRuntime?.on('render:catalog:after',()=>{
+  vfDecorateCatalogImages();
+  setTimeout(vfRankStockPhotos,0);
+});
 
 if(typeof renderFixes==='function'){
   const vfBaseRenderFixes=renderFixes;
