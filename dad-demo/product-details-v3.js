@@ -1,4 +1,4 @@
-const PRODUCT_DETAILS_WORKFLOW_VERSION=20;
+const PRODUCT_DETAILS_WORKFLOW_VERSION=21;
 
 function allPremierPricesEntered(){
   if(!state?.units?.length)return false;
@@ -60,18 +60,66 @@ enrichModel=async function(g,force=false){
   const existing=state.enrichment?.[g.model];
   if(existing&&!force&&['found','review','not_found'].includes(existing.status))return existing;
   state.enrichment[g.model]={status:'searching'};save();
-  try{
+
+  const lookup=async(timeoutMs)=>{
     const controller=new AbortController();
-    const timeout=setTimeout(()=>controller.abort(),28000);
-    let response;
+    const timeout=setTimeout(()=>controller.abort(),timeoutMs);
     try{
-      response=await fetch('/api/enrich5',{method:'POST',headers:{'Content-Type':'application/json'},signal:controller.signal,body:JSON.stringify({model:g.model,brand:g.brand||'',item:g.item,description:g.description,hint:[g.brand,g.item,g.description].filter(Boolean).join(' ')})});
-    }finally{clearTimeout(timeout);}
-    if(!response.ok)throw new Error(`Lookup failed (${response.status})`);
-    state.enrichment[g.model]=await response.json();
-  }catch(err){const message=err?.name==='AbortError'?'Research timed out — retry this model':(err.message||'Lookup failed');state.enrichment[g.model]={status:'error',model:g.model,error:message,description:g.description||'',features:[],specs:{},images:[],image_candidates:[],confidence:'low'};}
-  if(force&&state){const w=streamlinedWorkflow();w.detailsReviewed=false;}
-  save();if(currentScreen==='catalog')renderCatalog();return state.enrichment[g.model];
+      const response=await fetch('/api/enrich5',{
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        signal:controller.signal,
+        body:JSON.stringify({
+          model:g.model,
+          brand:g.brand||'',
+          item:g.item,
+          description:g.description,
+          hint:[g.brand,g.item,g.description].filter(Boolean).join(' ')
+        })
+      });
+      if(!response.ok){
+        const error=new Error(`Lookup failed (${response.status})`);
+        error.status=response.status;
+        throw error;
+      }
+      return await response.json();
+    }finally{
+      clearTimeout(timeout);
+    }
+  };
+
+  try{
+    try{
+      state.enrichment[g.model]=await lookup(32000);
+    }catch(firstErr){
+      const transient=
+        firstErr?.name==='AbortError' ||
+        [408,425,429,500,502,503,504].includes(firstErr?.status);
+      if(!transient)throw firstErr;
+      await new Promise(resolve=>setTimeout(resolve,450));
+      state.enrichment[g.model]=await lookup(38000);
+      if(state.enrichment[g.model]&&typeof state.enrichment[g.model]==='object'){
+        state.enrichment[g.model].retried=true;
+      }
+    }
+  }catch(err){
+    const message=err?.name==='AbortError'
+      ?'Research timed out twice — retry this model'
+      :(err.message||'Lookup failed');
+    state.enrichment[g.model]={
+      status:'error',model:g.model,error:message,
+      description:g.description||'',features:[],specs:{},
+      images:[],image_candidates:[],confidence:'low'
+    };
+  }
+
+  if(force&&state){
+    const w=streamlinedWorkflow();
+    w.detailsReviewed=false;
+  }
+  save();
+  if(currentScreen==='catalog')renderCatalog();
+  return state.enrichment[g.model];
 };
 
 renderCatalog=function(){
