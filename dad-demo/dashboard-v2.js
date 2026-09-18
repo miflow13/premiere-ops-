@@ -39,9 +39,20 @@ function dv2Today(){
 }
 function dv2Actions(){
   const w=document.getElementById('dv2Actions');if(!w)return;const active=Boolean(state?.units?.length);
-  const items=[active?['▶','Continue Shipment','Return to current work','home',1]:['📦','New Shipment','Import a manifest','landing',1],['🏷️','Store Prices','View & update website prices','live-prices',0],['🗂️','History','Saved & completed shipments','history',0]];
-  w.innerHTML=items.map(x=>'<button class="dv2-action '+(x[4]?'primary-action':'')+'" data-go="'+x[3]+'"><span>'+x[0]+'</span><div><strong>'+x[1]+'</strong><small>'+x[2]+'</small></div><b>›</b></button>').join('');
+  const items=[
+    active?['▶','Continue Shipment','Return to current work','home',1,'go']:['📦','New Shipment','Import a manifest','landing',1,'go'],
+    ['＋','Add Individual Item','One appliance · no manifest needed','manual-item',0,'action'],
+    ['🏷️','Store Prices','View & update website prices','live-prices',0,'go'],
+    ['🗂️','History','Saved & completed shipments','history',0,'go']
+  ];
+  w.innerHTML=items.map(x=>{
+    const attr=x[5]==='action'?'data-action="'+x[3]+'"':'data-go="'+x[3]+'"';
+    return '<button class="dv2-action '+(x[4]?'primary-action':'')+'" '+attr+'><span>'+x[0]+'</span><div><strong>'+x[1]+'</strong><small>'+x[2]+'</small></div><b>›</b></button>';
+  }).join('');
   w.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>show(b.dataset.go));
+  w.querySelector('[data-action="manual-item"]')?.addEventListener('click',()=>{
+    if(typeof openIndividualItem==='function')openIndividualItem();
+  });
 }
 function dv2Metric(icon,value,label,note,go){
   return '<button class="card dv2-metric" '+(go?'data-go="'+go+'"':'')+'><span>'+icon+'</span><div><strong>'+escapeHtml(String(value))+'</strong><b>'+escapeHtml(label)+'</b><small>'+escapeHtml(note)+'</small></div></button>';
