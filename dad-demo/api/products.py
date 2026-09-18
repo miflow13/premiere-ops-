@@ -21,6 +21,15 @@ def auth_headers(consumer_key, consumer_secret):
     }
 
 
+def client_status_for_woo_error(status):
+    """Keep upstream Woo auth failures distinct from Premier session auth."""
+    try:
+        status = int(status)
+    except (TypeError, ValueError):
+        return 502
+    return 502 if status in (401, 403) else status
+
+
 def _strip_html(value):
     text = re.sub(r"<script[\\s\\S]*?</script>|<style[\\s\\S]*?</style>", " ", str(value or ""), flags=re.I)
     text = re.sub(r"<[^>]+>", " ", text)
@@ -170,8 +179,16 @@ class handler(BaseHTTPRequestHandler):
             except Exception:
                 detail = ""
             return self._json(
-                exc.code,
-                {"configured": True, "writable": False, "error": f"WooCommerce request failed ({exc.code})", "detail": detail},
+                client_status_for_woo_error(exc.code),
+                {
+                    "configured": True,
+                    "writable": False,
+                    "authenticated": True,
+                    "upstream": "woocommerce",
+                    "upstream_status": exc.code,
+                    "error": f"WooCommerce request failed ({exc.code})",
+                    "detail": detail,
+                },
             )
         except Exception as exc:
             return self._json(500, {"configured": True, "writable": False, "error": str(exc)})

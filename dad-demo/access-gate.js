@@ -155,10 +155,20 @@ async function premierStartApp(){
   }
 }
 
+async function premierResponseInvalidatesSession(response){
+  if(response?.status!==401)return false;
+  try{
+    const payload=await response.clone().json();
+    return payload?.authenticated===false;
+  }catch{
+    return false;
+  }
+}
+
 window.fetch=async function(input,init){
   const response=await premierNativeFetch(input,init);
   const url=typeof input==='string'?input:String(input?.url||'');
-  if(response.status===401&&!url.includes('/api/auth')){
+  if(!url.includes('/api/auth')&&await premierResponseInvalidatesSession(response)){
     window.PREMIER_SESSION_AUTHENTICATED=false;
     premierShowLogin('Your session expired. Sign in again to continue.');
   }

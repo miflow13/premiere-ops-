@@ -257,7 +257,7 @@ class handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if not session_valid(self.headers):
-            return self._json(401, {"error": "Sign in to Premier Intake first."})
+            return self._json(401, {"authenticated": False, "error": "Sign in to Premier Intake first."})
         try:
             length = int(self.headers.get("content-length", "0"))
             data = json.loads(self.rfile.read(length) or b"{}")

@@ -227,3 +227,15 @@ Regression coverage now checks:
 - completed History records open read-only without restoring `state`
 - Website Inventory remains reachable from the completed record
 - stale Device B cannot reopen a shipment completed by Device A
+
+
+## Reliability hardening — distinguish Premier auth from upstream 401s
+
+Implemented on this branch:
+
+- the access gate no longer logs staff out merely because any API request returns HTTP 401
+- session expiry now requires an explicit `authenticated: false` marker from a Premier-protected endpoint
+- protected image/product/market-price endpoints now use that same explicit auth marker
+- WooCommerce 401/403 responses from `/api/products` are translated to an upstream gateway error instead of impersonating a Premier login failure
+- upstream WooCommerce errors identify `upstream: "woocommerce"` and retain the original `upstream_status` for diagnostics
+- regression checks enforce the frontend and backend auth boundary

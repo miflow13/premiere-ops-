@@ -6,6 +6,13 @@ const gate=fs.readFileSync(path.join(root,'access-gate.js'),'utf8');
 const localScripts=[...gate.matchAll(/'\.\/([^']+\.js)'/g)].map(match=>match[1]);
 const failures=[];
 
+if(!gate.includes("payload?.authenticated===false")){
+  failures.push('access-gate.js: session expiry must require an explicit authenticated:false API response');
+}
+if(gate.includes("if(response.status===401&&!url.includes('/api/auth'))")){
+  failures.push('access-gate.js: raw HTTP 401 must not automatically expire the Premier session');
+}
+
 // These functions still replace an older implementation intentionally, but
 // there must be exactly one declared owner while the refactor is incremental.
 const singleOwnerAssignments=new Map([
