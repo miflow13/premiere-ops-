@@ -6,6 +6,7 @@ import time
 import json
 import os
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -27,9 +28,22 @@ def auth_headers(ck, cs):
 def request_json(url, headers, method="GET", payload=None, timeout=15):
     body = None if payload is None else json.dumps(payload).encode()
     req = urllib.request.Request(url, data=body, method=method, headers=headers)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        raw = resp.read().decode()
-        return json.loads(raw) if raw else None
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode()
+            return json.loads(raw) if raw else None
+    except urllib.error.HTTPError as exc:
+        raw = exc.read().decode("utf-8", "ignore")
+        detail = ""
+        try:
+            parsed = json.loads(raw) if raw else {}
+            detail = str(parsed.get("message") or parsed.get("code") or "").strip()
+        except Exception:
+            detail = raw.strip()[:300]
+        message = f"WooCommerce {exc.code}"
+        if detail:
+            message += f": {detail}"
+        raise RuntimeError(message) from exc
 
 
 class handler(BaseHTTPRequestHandler):
