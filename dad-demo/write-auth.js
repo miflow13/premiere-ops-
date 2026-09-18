@@ -102,26 +102,23 @@ function waApplyRowLocks(){
   });
 }
 
-const waBaseRenderRows=renderLiveStoreRows;
-renderLiveStoreRows=function(){
-  waBaseRenderRows();
+window.premierRuntime?.on('render:live-store:after',()=>{
   waEnsureUi();
   waRender();
   waApplyRowLocks();
-};
+});
 
-const waBaseUpdateProduct=updateLiveWebsiteProduct;
-updateLiveWebsiteProduct=async function(button){
+window.premierRuntime?.on('website:product-write:guard',()=>{
   if(
     liveStoreState?.source==='woocommerce-api' &&
     liveStoreState?.writable &&
     !writeAuthState.authenticated
   ){
     window.premierRequireLogin?.('Sign in again to edit WooCommerce.');
-    return;
+    return false;
   }
-  return waBaseUpdateProduct(button);
-};
+  return true;
+});
 
 window.premierRuntime?.on('route:after',({to})=>{
   if(to==='live-prices'){
