@@ -125,8 +125,10 @@ enrichModel=async function(g,force=false){
     w.detailsReviewed=false;
   }
   save();
+  const result=state.enrichment[g.model];
+  PremierHooks.emit('research:resolved',{group:g,result,force});
   if(currentScreen==='catalog')renderCatalog();
-  return state.enrichment[g.model];
+  return result;
 };
 
 renderCatalog=function(){
