@@ -1,0 +1,95 @@
+const {test,expect}=require('@playwright/test');
+const {
+  MockPremierBackend,
+  installMockRoutes,
+  waitForApp,
+  startShipmentFromDashboard,
+  PIXEL_PNG
+}=require('../mock-premier');
+
+test('Dad happy path: manifest to WooCommerce to closed documentation record',async({browser})=>{
+  const backend=new MockPremierBackend();
+  const context=await browser.newContext();
+  await installMockRoutes(context,backend);
+  const page=await context.newPage();
+
+  const pageErrors=[];
+  page.on('pageerror',error=>pageErrors.push(error.message));
+
+  await waitForApp(page);
+  await startShipmentFromDashboard(page);
+
+  await expect(page.locator('#gdContinue')).toContainText('Review Product Details');
+  await page.locator('#gdContinue').click();
+  await expect(page.locator('#catalog')).toHaveClass(/active/);
+  await expect(page.locator('#catalogProgress')).toContainText('1 of 1');
+
+  await page.locator('#createWebsiteDrafts').click();
+  await expect(page.locator('#review')).toHaveClass(/active/);
+  await page.locator('.wf-review-complete').click();
+
+  await expect(page.locator('#prices')).toHaveClass(/active/);
+  const price=page.locator('.sf-price-input[data-model="WRT518SZFM"]');
+  await price.fill('699');
+  await expect(page.locator('#sfPriceContinue')).toBeEnabled();
+  await page.locator('#sfPriceContinue').click();
+
+  await expect(page.locator('#photos')).toHaveClass(/active/);
+  await page.locator('#frontPhoto').setInputFiles({
+    name:'dad-fridge.png',
+    mimeType:'image/png',
+    buffer:PIXEL_PNG
+  });
+  await page.waitForFunction(()=>Boolean(state?.units?.[0]?.photos?.front));
+  await page.locator('#nextUnit').click();
+
+  await expect(page.locator('#home')).toHaveClass(/active/);
+  await expect(page.locator('#gdContinue')).toHaveText('Finish & Sync Website');
+
+  page.once('dialog',dialog=>dialog.accept());
+  await page.locator('#gdContinue').click();
+
+  await expect(page.locator('#guidedDashboard')).toContainText('Complete & saved');
+  await expect(page.locator('#guidedDashboard .gd-step')).toHaveCount(0);
+  await expect(page.locator('#guidedDashboard')).toContainText('There are no remaining shipment steps or warnings');
+
+  await page.waitForFunction(()=>state?.workflow?.completedAt&&state?.status==='Complete');
+  const completed=await page.evaluate(()=>({
+    manifestId:state.manifestId,
+    status:state.status,
+    enrichment:state.enrichment.WRT518SZFM.status,
+    title:listingData(groups()[0]).title
+  }));
+  expect(completed.status).toBe('Complete');
+  expect(completed.enrichment).toBe('found');
+
+  const liveProduct=backend.products.get('WRT518SZFM');
+  expect(liveProduct).toBeTruthy();
+  expect(liveProduct.name).toContain('Whirlpool WRT518SZFM');
+  expect(liveProduct.name).not.toMatch(/Plesser|AJ Madison|Home Depot|Lowes|Best Buy/i);
+  expect(liveProduct.description.length).toBeGreaterThan(40);
+  expect(backend.wooCalls).toHaveLength(1);
+
+  await page.locator('#sfViewHistory').click();
+  await expect(page.locator('#history')).toHaveClass(/active/);
+  await expect(page.locator('.mh-card')).toContainText('Complete');
+  await expect(page.locator('.mh-open')).toHaveText('View Record');
+
+  await page.evaluate(()=>show('home'));
+  await page.locator('#sfManageWebsite').click();
+  await expect(page.locator('#live-prices')).toHaveClass(/active/);
+  await expect(page.locator('#livePriceList .lsp-row')).toHaveCount(1);
+
+  const editor=page.locator('.lpe-editor');
+  await editor.locator('summary').click();
+  await editor.locator('.lpe-title').fill('Whirlpool WRT518SZFM Top Freezer Refrigerator');
+  await editor.locator('.lpe-description').fill('Updated customer-facing description for the exact Whirlpool WRT518SZFM refrigerator.');
+  await editor.locator('.lpe-save').click();
+  await expect(page.locator('#toast')).toContainText('Website listing updated');
+
+  expect(backend.products.get('WRT518SZFM').name).toBe('Whirlpool WRT518SZFM Top Freezer Refrigerator');
+  await page.waitForFunction(()=>state?.workflow?.completedAt&&state?.status==='Complete');
+
+  expect(pageErrors).toEqual([]);
+  await context.close();
+});
