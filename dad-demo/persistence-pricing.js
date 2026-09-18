@@ -6,11 +6,14 @@ const PREMIER_HISTORY_LIMIT=30;
 
 function manifestIdentity(snapshot=state){
   if(!snapshot)return '';
-  if(!snapshot.manifestId){
+  let id=snapshot.manifestId||'';
+  if(!id){
     const token=(globalThis.crypto&&crypto.randomUUID?crypto.randomUUID():`${Date.now()}-${Math.random().toString(16).slice(2)}`);
-    snapshot.manifestId=`manifest-${token}`;
+    id=`manifest-${token}`;
   }
-  return snapshot.manifestId;
+  id=window.premierRuntime?.pipe('manifest:identity',id,{snapshot})||id;
+  snapshot.manifestId=id;
+  return id;
 }
 function cloneJson(value){return JSON.parse(JSON.stringify(value));}
 function loadLocalManifestHistory(){
@@ -20,7 +23,10 @@ function loadManifestHistory(){
   const local=loadLocalManifestHistory();
   return window.premierRuntime?.pipe('history:load',local,{limit:PREMIER_HISTORY_LIMIT})||local;
 }
-function saveManifestHistory(rows){localStorage.setItem(PREMIER_HISTORY_KEY,JSON.stringify(rows.slice(0,PREMIER_HISTORY_LIMIT)));}
+function saveManifestHistory(rows){
+  const prepared=window.premierRuntime?.pipe('history:save',Array.isArray(rows)?rows:[],{limit:PREMIER_HISTORY_LIMIT})||rows||[];
+  localStorage.setItem(PREMIER_HISTORY_KEY,JSON.stringify(prepared.slice(0,PREMIER_HISTORY_LIMIT)));
+}
 function manifestProgress(snapshot){
   if(!snapshot?.units?.length)return {done:0,total:4,label:'Empty'};
   const map=new Map();snapshot.units.forEach(u=>{if(!map.has(u.model))map.set(u.model,[]);map.get(u.model).push(u);});
