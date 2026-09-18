@@ -106,8 +106,7 @@ function workflowProgress(){
   const prices=gs.length>0&&gs.every(g=>state.units[g.indexes[0]].premier!=null&&state.units[g.indexes[0]].premier!=='');
   const photos=state.units.length>0&&state.units.every(u=>{
     const hasMain=photoCount(u,'front')>0||Boolean(researchImageForUnit(u));
-    const hasTag=photoCount(u,'tag')>0;
-    return hasMain&&hasTag;
+    return hasMain;
   });
   const done=[review,research,photos,prices].filter(Boolean).length;
   return {review,research,photos,prices,done,total:4,all:done===4};
