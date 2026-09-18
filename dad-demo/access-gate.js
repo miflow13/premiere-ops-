@@ -20,6 +20,8 @@ const premierAppScripts=[
   './dashboard-insights.js',
   './visual-fixes.js',
   './navigation-photo-fix.js',
+  './photo-flow-v2.js',
+  './manual-item.js',
   './write-auth.js',
   './dashboard-v2.js'
 ];
