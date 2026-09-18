@@ -5,10 +5,10 @@ function ensureLiveStoreScreen(){
   const main=document.querySelector('main');if(!main)return;
   if(!document.getElementById('live-prices')){
     const section=document.createElement('section');section.id='live-prices';section.className='screen';section.innerHTML=`
-      <div class="head"><button class="back" id="livePricesBack">‹</button><div><h2>Live Website Prices</h2><p>See the prices currently on the WooCommerce website and update them directly from Premier Intake.</p></div></div>
+      <div class="head"><button class="back" id="livePricesBack">‹</button><div><h2>Website Inventory</h2><p>Search a live product, make the change, then update the website.</p></div></div>
       <div class="card lsp-toolbar">
-        <div class="lsp-toolbar-copy"><div class="eyebrow">WooCommerce inventory</div><strong id="livePriceStatus">Connecting to website…</strong><span id="livePriceMeta"></span></div>
-        <button class="btn secondary" id="refreshLivePrices">Refresh Website</button>
+        <div class="lsp-toolbar-copy"><div class="eyebrow">WooCommerce inventory</div><strong id="livePriceStatus">Loading website inventory…</strong><span id="livePriceMeta"></span></div>
+        <button class="btn secondary" id="refreshLivePrices">Refresh</button>
       </div>
       <div class="lsp-filters">
         <div class="field lsp-search-field"><label>Find an appliance</label><input id="livePriceSearch" type="search" placeholder="Search name or model / SKU"></div>
@@ -30,11 +30,11 @@ function ensureLiveStoreEntryPoints(){
   ensureLiveStoreScreen();
   const controls=document.getElementById('persistenceControls')||document.querySelector('.top');
   if(controls&&!document.getElementById('liveStorePricesButton')){
-    const button=document.createElement('button');button.id='liveStorePricesButton';button.className='btn secondary compact';button.textContent='Store Prices';button.onclick=()=>show('live-prices');controls.appendChild(button);
+    const button=document.createElement('button');button.id='liveStorePricesButton';button.className='btn secondary compact';button.textContent='Website Inventory';button.onclick=()=>show('live-prices');controls.appendChild(button);
   }
   const tasks=document.querySelector('#home .tasks');
   if(tasks&&!document.getElementById('liveStorePricesTask')){
-    const button=document.createElement('button');button.id='liveStorePricesTask';button.className='task';button.innerHTML='<div class="ico">🛒</div><div><strong>Live Store Prices</strong><span>Check what customers see on the website and change WooCommerce prices directly.</span></div><div class="arrow">›</div>';button.onclick=()=>show('live-prices');tasks.appendChild(button);
+    const button=document.createElement('button');button.id='liveStorePricesTask';button.className='task';button.innerHTML='<div class="ico">🏷️</div><div><strong>Website Inventory</strong><span>Edit live prices, titles, descriptions, and photos.</span></div><div class="arrow">›</div>';button.onclick=()=>show('live-prices');tasks.appendChild(button);
   }
 }
 
@@ -69,7 +69,7 @@ async function loadLiveStorePrices(reset=true){
   if(reset){liveStoreState.page=1;liveStoreState.products=[];}
   else liveStoreState.page+=1;
   const status=document.getElementById('livePriceStatus'),meta=document.getElementById('livePriceMeta'),notice=document.getElementById('livePriceNotice'),more=document.getElementById('loadMoreLivePrices');
-  status.textContent='Reading current website prices…';meta.textContent='';notice.innerHTML='';more.style.display='none';renderLiveStoreRows();
+  status.textContent='Reading website inventory…';meta.textContent='';notice.innerHTML='';more.style.display='none';renderLiveStoreRows();
   try{
     const params=new URLSearchParams({page:String(liveStoreState.page),per_page:'50',status:liveStoreState.status});if(liveStoreState.query)params.set('search',liveStoreState.query);
     const response=await fetch('/api/products?'+params.toString()),result=await response.json();
@@ -84,7 +84,7 @@ async function loadLiveStorePrices(reset=true){
       more.style.display=liveStoreState.page<liveStoreState.totalPages?'block':'none';
     }
   }catch(error){
-    if(!reset)liveStoreState.page=Math.max(1,liveStoreState.page-1);status.textContent='Could not load website prices';notice.innerHTML=`<div class="note bad-note"><strong>WooCommerce error:</strong> ${escapeHtml(error.message)}</div>`;
+    if(!reset)liveStoreState.page=Math.max(1,liveStoreState.page-1);status.textContent='Could not load website inventory';notice.innerHTML=`<div class="note bad-note"><strong>WooCommerce error:</strong> ${escapeHtml(error.message)}</div>`;
   }finally{liveStoreState.loading=false;renderLiveStoreRows();}
 }
 
