@@ -12,7 +12,7 @@ import urllib.parse
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
-from auth_guard import session_valid, write_enabled
+from auth_guard import session_valid, write_enabled as live_write_enabled
 
 
 def html_description(description, features, specs, brand="", model="", item=""):
@@ -142,7 +142,7 @@ class handler(BaseHTTPRequestHandler):
             base = os.getenv("WC_BASE_URL", "").rstrip("/")
             ck = os.getenv("WC_CONSUMER_KEY", "")
             cs = os.getenv("WC_CONSUMER_SECRET", "")
-            write_enabled = write_enabled()
+            live_writes_allowed = live_write_enabled()
 
             model = str(data.get("model") or "").strip()
             requested_status = str(data.get("status") or "draft").lower()
@@ -212,7 +212,7 @@ class handler(BaseHTTPRequestHandler):
                     },
                 )
 
-            if not write_enabled:
+            if not live_writes_allowed:
                 return self._json(
                     403,
                     {
