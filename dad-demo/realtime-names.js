@@ -35,19 +35,15 @@ function refreshResolvedScreens(model){
   if(currentScreen==='dashboard'&&typeof renderOperationsDashboard==='function')renderOperationsDashboard();
 }
 
-const rnBaseEnrichModel=enrichModel;
-enrichModel=async function(g,force=false){
-  const result=await rnBaseEnrichModel(g,force);
-  persistResolvedUnitNames(g);
-  if(state?.units?.length)save({reason:'model-resolved'});
-  refreshResolvedScreens(g.model);
-  return result;
-};
+window.premierRuntime?.on('research:model:resolved',({group})=>{
+  if(group)persistResolvedUnitNames(group);
+});
+window.premierRuntime?.on('research:model:after',({group})=>{
+  if(group)refreshResolvedScreens(group.model);
+});
 
-const rnBaseRenderUnit=renderUnit;
-renderUnit=function(){
-  rnBaseRenderUnit();
-  const unit=state?.units?.[unitIndex];if(!unit)return;
+window.premierRuntime?.on('render:unit:after',({unit})=>{
+  if(!unit)return;
   const g=groups().find(x=>x.model===unit.model),title=resolvedGroupName(g),data=g&&typeof listingData==='function'?listingData(g):null;
   if(title){
     const name=document.getElementById('unitModel');if(name)name.textContent=title;
