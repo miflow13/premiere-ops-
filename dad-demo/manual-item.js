@@ -149,9 +149,7 @@ async function miSubmit(event){
   try{
     if(state?.units?.length){
       save({reason:'manual-item-switch',immediate:true});
-      if(typeof sharedFlushShipment==='function'){
-        try{await sharedFlushShipment();}catch{}
-      }
+      try{await window.premierRuntime?.emitAsync('shipment:flush',{reason:'manual-item-switch',manifestId:state.manifestId});}catch{}
     }
 
     if(typeof clearSessionPhotos==='function')clearSessionPhotos();
