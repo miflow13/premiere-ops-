@@ -104,12 +104,10 @@ renderUnit=function(){
   npRenderMainPhotoFallback();
 };
 
-const npBaseShow=show;
-show=function(id){
-  npBaseShow(id);
+PremierHooks.on('screen:shown',({id})=>{
   npEnsureHeader();
   if(id==='photos')setTimeout(npRefreshPhotoScreen,0);
-};
+});
 
 if(typeof refreshPersistenceControls==='function'){
   const npBaseRefreshControls=refreshPersistenceControls;
