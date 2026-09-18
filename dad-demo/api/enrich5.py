@@ -10,6 +10,7 @@ import urllib.parse
 import urllib.error
 import ipaddress
 import time
+import sys
 
 _here = os.path.dirname(__file__)
 _spec = importlib.util.spec_from_file_location(
@@ -17,6 +18,9 @@ _spec = importlib.util.spec_from_file_location(
 )
 _base = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_base)
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+from auth_guard import session_valid
 
 RETAILERS = (
     "homedepot.com",
@@ -1186,6 +1190,19 @@ class handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self):
+        if not session_valid(self.headers):
+            return self._json(
+                401,
+                {
+                    "status": "error",
+                    "authenticated": False,
+                    "error": "Sign in to Premier Intake before researching products.",
+                    "features": [],
+                    "specs": {},
+                    "images": [],
+                    "image_candidates": [],
+                },
+            )
         try:
             length = int(self.headers.get("content-length", "0"))
             data = json.loads(self.rfile.read(length) or b"{}")
