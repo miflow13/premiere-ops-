@@ -488,11 +488,10 @@ async function sharedFlushShipment(){
 }
 
 
-save=function(){
-  spBaseSave();
+PremierHooks.on('state:saved',()=>{
   sharedDirty=true;
   sharedScheduleSave();
-};
+},{priority:0});
 
 async function sharedFetchShipment(id){
   const response=await fetch('/api/shipments?id='+encodeURIComponent(id),{cache:'no-store'});
