@@ -45,16 +45,14 @@ PremierHooks.on('research:resolved',({group:g})=>{
   refreshResolvedScreens(g.model);
 });
 
-const rnBaseRenderUnit=renderUnit;
-renderUnit=function(){
-  rnBaseRenderUnit();
-  const unit=state?.units?.[unitIndex];if(!unit)return;
+PremierHooks.on('unit:rendered',({unit})=>{
+  if(!unit)return;
   const g=groups().find(x=>x.model===unit.model),title=resolvedGroupName(g),data=g&&typeof listingData==='function'?listingData(g):null;
   if(title){
     const name=document.getElementById('unitModel');if(name)name.textContent=title;
     const desc=document.getElementById('unitDesc');if(desc)desc.textContent=`${data?.brand?data.brand+' · ':''}Model # ${unit.model}${unit.item?' · '+unit.item:''}`;
   }
-};
+});
 
 function hydrateResolvedUnitNames(){
   if(!state?.units?.length)return;
