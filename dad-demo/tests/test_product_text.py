@@ -1,0 +1,50 @@
+import os
+import sys
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(__file__))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+from product_text import clean_product_title
+
+
+class ProductTitleTests(unittest.TestCase):
+    def test_strips_plessers_suffix_without_separator(self):
+        raw = (
+            "Whirlpool WRT518SZFM 28 Inch, 17.66 Cu. Ft. Freestanding "
+            "Top Freezer Refrigerator: Stainless Steel Plesser's Appliances"
+        )
+        self.assertEqual(
+            clean_product_title(raw),
+            "Whirlpool WRT518SZFM 28 Inch, 17.66 Cu. Ft. Freestanding "
+            "Top Freezer Refrigerator: Stainless Steel",
+        )
+
+    def test_strips_retailer_after_separator(self):
+        self.assertEqual(
+            clean_product_title("GE GNE27JYMFS French Door Refrigerator | AJ Madison"),
+            "GE GNE27JYMFS French Door Refrigerator",
+        )
+
+    def test_strips_retailer_domain(self):
+        self.assertEqual(
+            clean_product_title("Bosch SHPM65Z55N Dishwasher - appliancesconnection.com"),
+            "Bosch SHPM65Z55N Dishwasher",
+        )
+
+    def test_does_not_strip_manufacturer_name(self):
+        self.assertEqual(
+            clean_product_title("GE Appliances GNE27JYMFS French Door Refrigerator"),
+            "GE Appliances GNE27JYMFS French Door Refrigerator",
+        )
+
+    def test_normalizes_markup_and_whitespace(self):
+        self.assertEqual(
+            clean_product_title(" <b>Whirlpool</b>   WRT518SZFM  "),
+            "Whirlpool WRT518SZFM",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
