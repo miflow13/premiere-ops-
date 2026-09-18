@@ -9,6 +9,7 @@ const premierAppScripts=[
   './workflow.js',
   './guided-dashboard.js',
   './streamlined-v2.js',
+  './image-research.js',
   './product-details-v3.js',
   './pricing-tools.js',
   './persistence-pricing.js',
