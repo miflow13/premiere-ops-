@@ -15,6 +15,7 @@ const premierAppScripts=[
   './site-prices.js',
   './operations-dashboard.js',
   './public-site-bridge.js',
+  './live-product-editor.js',
   './realtime-names.js',
   './workflow-polish.js',
   './dashboard-insights.js',
