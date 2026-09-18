@@ -178,6 +178,7 @@ async function miSubmit(event){
       shipmentName:`Individual · ${brand?brand+' ':''}${model}`,
       sourceFilename:'Manual item',
       importedAt:now,
+      createdAt:now,
       status:'In progress',
       issues:[],
       units,
