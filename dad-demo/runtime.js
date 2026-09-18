@@ -47,6 +47,21 @@ const PREMIER_RUNTIME_VERSION=1;
     return results;
   }
 
+  function check(event,payload={}){
+    const bucket=[...(listeners.get(event)||[])];
+    for(const entry of bucket){
+      try{
+        if(entry.handler(payload)===false)return false;
+      }catch(error){
+        console.error(`Premier runtime guard failed: ${event}`,error);
+        return false;
+      }finally{
+        if(entry.once)off(event,entry.handler);
+      }
+    }
+    return true;
+  }
+
   function aliasRoute(from,to){
     if(!from||!to)return;
     routeAliases.set(String(from),String(to));
@@ -66,6 +81,6 @@ const PREMIER_RUNTIME_VERSION=1;
 
   window.premierRuntime={
     version:PREMIER_RUNTIME_VERSION,
-    on,once,off,emit,emitAsync,aliasRoute,resolveRoute,listenerCount
+    on,once,off,emit,emitAsync,check,aliasRoute,resolveRoute,listenerCount
   };
 })();
