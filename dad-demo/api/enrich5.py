@@ -1,6 +1,7 @@
 from http.server import BaseHTTPRequestHandler
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import base64
+import html
 import importlib.util
 import json
 import os
