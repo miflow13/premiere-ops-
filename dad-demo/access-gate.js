@@ -2,6 +2,7 @@ const PREMIER_ACCESS_GATE_VERSION=1;
 
 const premierAppScripts=[
   'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js',
+  './runtime.js',
   './app.js',
   './enhancements.js',
   './retail-upgrades.js',
