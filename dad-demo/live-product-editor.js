@@ -1,6 +1,7 @@
 const LIVE_PRODUCT_EDITOR_VERSION=2;
 const lpeDrafts=new Map();
 const lpeOpenEditors=new Set();
+const lpePhotoSearches=new Map();
 let lpeBulkRunning=false;
 
 function lpeWriteReady(){
@@ -29,6 +30,112 @@ function lpeMarkDirty(productId){
   const draft=lpeDrafts.get(Number(productId));
   if(draft)draft.dirty=true;
 }
+function lpeImageKey(image){
+  if(!image)return '';
+  if(image.id)return `id:${image.id}`;
+  return `src:${String(image.src||'').trim()}`;
+}
+function lpeHasUnsavedPhotoChanges(product,draft){
+  const live=lpeImages(product).map(lpeImageKey),pending=(draft?.images||[]).map(lpeImageKey);
+  return live.length!==pending.length||live.some((value,index)=>value!==pending[index]);
+}
+function lpePhotoSearchState(product){
+  return lpePhotoSearches.get(Number(product?.id)||0)||null;
+}
+function lpePhotoSearchMarkup(product,canWrite){
+  const found=lpePhotoSearchState(product);
+  if(!found)return '';
+  if(found.searching)return '<div class="lpe-photo-search-note">Searching verified exact-model sources…</div>';
+  if(found.error)return `<div class="lpe-photo-search-note bad-note">${escapeHtml(found.error)}</div>`;
+  const candidates=Array.isArray(found.candidates)?found.candidates:[];
+  if(!candidates.length)return '<div class="lpe-photo-search-note">No verified exact-model photo candidates were found.</div>';
+  return `<div class="lpe-photo-search-results">
+    <div class="lpe-photo-search-copy"><strong>Verified photo options</strong><span>Choose a photo to make it the website's main image. Existing gallery photos stay behind it.</span></div>
+    <div class="lpe-photo-search-grid">${candidates.slice(0,8).map((candidate,index)=>{
+      const label=candidate.auto_select===true?'Recommended':'Use This Photo';
+      const source=candidate.source_kind==='manufacturer'?'Manufacturer':candidate.source_host||candidate.reason||'Exact-model source';
+      return `<button type="button" class="lpe-photo-candidate" data-url="${escAttr(candidate.url)}" ${canWrite?'':'disabled'}><img src="${escAttr(candidate.url)}" alt="Photo option ${index+1}" onerror="this.closest('button').style.display='none'"><span>${escapeHtml(label)}</span><small>${escapeHtml(source)}</small></button>`;
+    }).join('')}</div>
+  </div>`;
+}
+async function lpeSearchWebsitePhotos(product,button=null,status=null){
+  const productId=Number(product?.id)||0;
+  if(!String(product?.sku||'').trim()){
+    const message='This website item needs a model / SKU before photo search.';
+    if(status)status.textContent=message;
+    toast(message);
+    return;
+  }
+  if(typeof premierResearchExactModelImages!=='function'){
+    const message='Photo research is unavailable. Refresh and try again.';
+    if(status)status.textContent=message;
+    toast(message);
+    return;
+  }
+  lpePhotoSearches.set(productId,{searching:true,candidates:[],error:''});
+  lpeOpenEditors.add(productId);
+  if(button){button.disabled=true;button.textContent='Searching…';}
+  if(status)status.textContent='Searching verified exact-model sources…';
+  try{
+    const item=(product.categories||[]).map(category=>category.name).filter(Boolean).join(' ');
+    const found=await premierResearchExactModelImages({
+      model:product.sku,
+      item,
+      description:product.overview||product.short_description||product.name||'',
+      hint:[product.name,item,product.overview].filter(Boolean).join(' ')
+    });
+    lpePhotoSearches.set(productId,{searching:false,candidates:found.candidates||[],providers:found.providers||null,error:''});
+    const count=(found.candidates||[]).length;
+    if(status)status.textContent=count?`Found ${count} verified photo option${count===1?'':'s'}.`:'No verified exact-model photo was found.';
+    renderLiveStoreRows();
+    toast(count?`Found ${count} photo option${count===1?'':'s'}`:'No verified photo found');
+  }catch(error){
+    const message=error.message||'Could not search for a photo';
+    lpePhotoSearches.set(productId,{searching:false,candidates:[],error:message});
+    if(status)status.textContent=message;
+    renderLiveStoreRows();
+    toast(message);
+  }
+}
+async function lpeUseWebsitePhoto(product,url,status=null,button=null){
+  if(!lpeWriteReady()){toast('WooCommerce live editing must be enabled first');return;}
+  const draft=lpeDraft(product),productId=Number(product.id)||0;
+  if(lpeHasUnsavedPhotoChanges(product,draft)){
+    const message='You have unsaved photo edits. Click Update Listing before choosing a searched photo.';
+    if(status)status.textContent=message;
+    toast(message);
+    return;
+  }
+  const src=String(url||'').trim();
+  if(!/^https?:\/\//i.test(src)){toast('That photo URL is not valid.');return;}
+  if(button){button.disabled=true;button.querySelector('span')&&(button.querySelector('span').textContent='Saving…');}
+  if(status)status.textContent='Updating website photo only…';
+  try{
+    const existing=lpeImages(product).filter(image=>String(image.src||'').trim()!==src);
+    const images=[{src},...existing.map(image=>image.id?{id:image.id}:{src:image.src})].slice(0,12);
+    const response=await fetch('/api/product',{
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({product_id:product.id,model:product.sku||'',images})
+    });
+    const result=await response.json();
+    if(!response.ok||result.error)throw new Error(result.error||`Photo update failed (${response.status})`);
+    const updated=result.product;
+    const index=liveStoreState.products.findIndex(item=>Number(item.id)===productId);
+    if(index>=0)liveStoreState.products[index]={...liveStoreState.products[index],...updated};
+    draft.images=lpeImages(updated);
+    lpePhotoSearches.delete(productId);
+    lpeOpenEditors.add(productId);
+    renderLiveStoreRows();
+    toast('Website photo updated ✓');
+  }catch(error){
+    const message=error.message||'Could not update website photo';
+    if(status)status.textContent=message;
+    if(button){button.disabled=false;button.querySelector('span')&&(button.querySelector('span').textContent='Use This Photo');}
+    toast(message);
+  }
+}
+
 function lpeMeaningfulDescription(result){
   const text=String(result?.about_product||result?.description||'').replace(/\s+/g,' ').trim();
   if(!['found','review'].includes(result?.status)||text.length<40)return '';
@@ -176,12 +283,14 @@ function lpeEditorMarkup(product){
         <div class="lpe-section-head">
           <div><strong>Website photos</strong><small>Add, remove, reorder, or turn a real appliance photo into the same Premier showroom image used during intake.</small></div>
           <div class="lpe-photo-buttons">
+            <button type="button" class="btn secondary compact lpe-search-photo">${draft.images.length?'🔄 Find Replacement':'🔎 Search Photo'}</button>
             <label class="btn secondary compact lpe-upload-photo ${canWrite?'':'disabled'}">＋ Add Photo<input type="file" class="lpe-photo-input" data-mode="original" accept="image/jpeg,image/png,image/webp" hidden ${canWrite?'':'disabled'}></label>
             <label class="btn secondary compact lpe-upload-photo lpe-cutout ${canWrite?'':'disabled'}">✂ Remove Background<input type="file" class="lpe-photo-input" data-mode="cutout" accept="image/jpeg,image/png,image/webp" hidden ${canWrite?'':'disabled'}></label>
           </div>
         </div>
-        <div class="lpe-photo-help">Remove Background cuts out the appliance in your browser and places it into Premier's showroom background before upload.</div>
+        <div class="lpe-photo-help">Search Photo uses the exact model / SKU and only updates the image you choose. Remove Background uses a photo you upload and builds Premier's showroom image.</div>
         <div class="lpe-photo-grid">${draft.images.length?draft.images.map(lpeImageMarkup).join(''):'<div class="lpe-no-photos">No website photos yet.</div>'}</div>
+        ${lpePhotoSearchMarkup(product,canWrite)}
       </section>
       <div class="lpe-save-row">
         <span class="lpe-save-status">${canWrite?'Changes stay here until you update the website.':'Live editing is unavailable.'}</span>
@@ -210,6 +319,9 @@ function lpeWireEditor(row,product){
     }catch(error){status.textContent=error.message;toast(error.message);}
     finally{button.disabled=!lpeWriteReady();button.textContent='✨ Find Description';}
   });
+
+  editor.querySelector('.lpe-search-photo')?.addEventListener('click',event=>lpeSearchWebsitePhotos(product,event.currentTarget,status));
+  editor.querySelectorAll('.lpe-photo-candidate').forEach(button=>button.onclick=()=>lpeUseWebsitePhoto(product,button.dataset.url,status,button));
 
   editor.querySelectorAll('.lpe-remove-image').forEach(button=>button.onclick=()=>{
     const index=Number(button.closest('.lpe-photo').dataset.index);
@@ -408,9 +520,9 @@ lpeCss.textContent=`
 .lpe-fields input{height:45px}.lpe-fields textarea{resize:vertical;min-height:105px;line-height:1.5}
 .lpe-description-actions{display:flex;align-items:center;gap:9px}.lpe-description-actions span{font-size:9px;color:var(--muted)}
 .lpe-section-head{display:flex;justify-content:space-between;align-items:center;gap:12px}.lpe-section-head strong{display:block;font-size:12px}.lpe-section-head small{display:block;color:var(--muted);font-size:9px;margin-top:2px;max-width:620px}.lpe-photo-buttons{display:flex;gap:7px;flex-wrap:wrap;justify-content:flex-end}.lpe-cutout{background:#edf4f8!important;border-color:#cbdbe7!important;color:var(--navy)!important}.lpe-photo-help{margin-top:8px;padding:8px 10px;border-radius:10px;background:#f7f9fb;color:var(--muted);font-size:8px;line-height:1.45}
-.lpe-photo-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin-top:9px}.lpe-photo{border:1px solid var(--line);border-radius:11px;overflow:hidden;background:#f6f8fa}.lpe-photo img{display:block;width:100%;aspect-ratio:1;object-fit:contain;background:#fff}.lpe-photo-actions{display:flex;gap:5px;align-items:center;padding:6px}.lpe-photo-actions .btn{font-size:8px;padding:6px;min-height:28px}.lpe-main-badge{font-size:8px;font-weight:900;color:var(--good);background:var(--goodbg);padding:5px 7px;border-radius:999px}.lpe-no-photos{grid-column:1/-1;padding:18px;text-align:center;color:var(--muted);font-size:10px;border:1px dashed var(--line);border-radius:11px}
+.lpe-photo-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin-top:9px}.lpe-photo{border:1px solid var(--line);border-radius:11px;overflow:hidden;background:#f6f8fa}.lpe-photo img{display:block;width:100%;aspect-ratio:1;object-fit:contain;background:#fff}.lpe-photo-actions{display:flex;gap:5px;align-items:center;padding:6px}.lpe-photo-actions .btn{font-size:8px;padding:6px;min-height:28px}.lpe-main-badge{font-size:8px;font-weight:900;color:var(--good);background:var(--goodbg);padding:5px 7px;border-radius:999px}.lpe-no-photos{grid-column:1/-1;padding:18px;text-align:center;color:var(--muted);font-size:10px;border:1px dashed var(--line);border-radius:11px}.lpe-photo-search-note{margin-top:9px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:#f8faf9;color:var(--muted);font-size:9px}.lpe-photo-search-results{margin-top:10px;padding:11px;border:1px solid #d9e5e1;border-radius:12px;background:#fbfdfc}.lpe-photo-search-copy{display:flex;justify-content:space-between;gap:12px;align-items:end;margin-bottom:8px}.lpe-photo-search-copy strong{font-size:11px}.lpe-photo-search-copy span{font-size:8px;color:var(--muted)}.lpe-photo-search-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}.lpe-photo-candidate{border:1px solid var(--line);border-radius:10px;padding:0;background:#fff;overflow:hidden;text-align:left;cursor:pointer}.lpe-photo-candidate:disabled{opacity:.55;cursor:not-allowed}.lpe-photo-candidate img{display:block;width:100%;aspect-ratio:1;object-fit:contain;padding:5px;background:#fff}.lpe-photo-candidate span,.lpe-photo-candidate small{display:block;padding:0 7px}.lpe-photo-candidate span{padding-top:7px;font-size:9px;font-weight:900;color:var(--navy)}.lpe-photo-candidate small{padding-bottom:7px;margin-top:2px;font-size:7px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .lpe-upload-photo.disabled{opacity:.5;pointer-events:none}.lpe-save-row{display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid var(--line);padding-top:12px}.lpe-save-status{color:var(--muted);font-size:9px}.lpe-save{min-width:145px}
-@media(max-width:900px){.lpe-photo-grid{grid-template-columns:repeat(3,1fr)}}@media(max-width:600px){.lpe-description-actions,.lpe-save-row,.lpe-section-head{align-items:stretch;flex-direction:column}.lpe-photo-buttons{display:grid;grid-template-columns:1fr}.lpe-photo-buttons .btn{width:100%;justify-content:center}.lpe-photo-grid{grid-template-columns:repeat(2,1fr)}.lpe-save{width:100%}}
+@media(max-width:900px){.lpe-photo-grid{grid-template-columns:repeat(3,1fr)}.lpe-photo-search-grid{grid-template-columns:repeat(3,1fr)}}@media(max-width:600px){.lpe-description-actions,.lpe-save-row,.lpe-section-head{align-items:stretch;flex-direction:column}.lpe-photo-buttons{display:grid;grid-template-columns:1fr}.lpe-photo-buttons .btn{width:100%;justify-content:center}.lpe-photo-grid,.lpe-photo-search-grid{grid-template-columns:repeat(2,1fr)}.lpe-photo-search-copy{align-items:flex-start;flex-direction:column}.lpe-save{width:100%}}
 `;
 document.head.appendChild(lpeCss);
 

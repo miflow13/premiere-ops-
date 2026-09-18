@@ -5,6 +5,16 @@ const root=path.resolve(__dirname,'..');
 const gate=fs.readFileSync(path.join(root,'access-gate.js'),'utf8');
 const localScripts=[...gate.matchAll(/'\.\/([^']+\.js)'/g)].map(match=>match[1]);
 const failures=[];
+const imageResearchIndex=localScripts.indexOf('image-research.js');
+if(imageResearchIndex<0){
+  failures.push('access-gate.js: shared image-research.js must be loaded');
+}
+for(const consumer of ['product-details-v3.js','live-product-editor.js']){
+  const index=localScripts.indexOf(consumer);
+  if(index>=0&&imageResearchIndex>=0&&imageResearchIndex>index){
+    failures.push(`access-gate.js: image-research.js must load before ${consumer}`);
+  }
+}
 const dashboardV2=fs.readFileSync(path.join(root,'dashboard-v2.js'),'utf8');
 const dashboardV2CssPath=path.join(root,'dashboard-v2.css');
 
