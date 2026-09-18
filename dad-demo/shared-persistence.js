@@ -1,6 +1,5 @@
 const PREMIER_SHARED_PERSISTENCE_VERSION=3;
 
-const spBaseSave=save;
 const spBaseLoadManifestHistory=loadManifestHistory;
 const spBaseSaveManifestHistory=saveManifestHistory;
 const spBaseRenderManifestHistory=renderManifestHistory;
@@ -488,11 +487,11 @@ async function sharedFlushShipment(){
 }
 
 
-save=function(){
-  spBaseSave();
+window.premierRuntime?.on('state:after-save',({meta})=>{
+  if(meta?.shared===false)return;
   sharedDirty=true;
-  sharedScheduleSave();
-};
+  sharedScheduleSave(meta?.immediate?0:undefined);
+});
 
 async function sharedFetchShipment(id){
   const response=await fetch('/api/shipments?id='+encodeURIComponent(id),{cache:'no-store'});
