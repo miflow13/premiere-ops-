@@ -125,7 +125,10 @@ function renderLanding(){
 function updateStats(){
   renderLanding();
   document.getElementById('newManifest').style.display=state?.units?.length?'inline-flex':'none';
-  if(!state?.units?.length)return;
+  if(!state?.units?.length){
+    PremierHooks.emit('stats:updated',{state});
+    return;
+  }
   const gs=groups();
   const found=gs.filter(g=>state.enrichment?.[g.model]?.status==='found').length;
   const done=gs.filter(g=>['found','review','not_found','error'].includes(state.enrichment?.[g.model]?.status)).length;
@@ -142,6 +145,7 @@ function updateStats(){
   if(researchRunning){pill.textContent=`Researching ${done}/${gs.length}${active?` · ${active} active`:''}`;pill.className='status-pill work';}
   else if(done===gs.length){pill.textContent=`${found}/${gs.length} details found`;pill.className=found?'status-pill good':'status-pill bad';}
   else{pill.textContent=`${done}/${gs.length} researched`;pill.className='status-pill work';}
+  PremierHooks.emit('stats:updated',{state,groups:gs});
 }
 
 async function fileToBase64(file){
@@ -332,7 +336,7 @@ document.getElementById('createWebsiteDrafts').onclick=async()=>{
 
 function renderPrice(){
   const gs=groups(),card=document.getElementById('priceCard'),done=document.getElementById('priceDone');
-  if(priceIndex>=gs.length){card.style.display='none';done.style.display='block';updateStats();return;}
+  if(priceIndex>=gs.length){card.style.display='none';done.style.display='block';updateStats();PremierHooks.emit('price:rendered',{done:true});return;}
   card.style.display='block';done.style.display='none';
   const g=gs[priceIndex],u=state.units[g.indexes[0]],data=listingData(g);
   document.getElementById('priceCount').textContent=`${priceIndex+1} of ${gs.length}`;
@@ -346,6 +350,7 @@ function renderPrice(){
   document.getElementById('premier').value=u.premier??'';
   document.getElementById('prevPrice').disabled=priceIndex===0;
   document.getElementById('nextPrice').textContent=priceIndex===gs.length-1?'Save & Finish':'Save & Next';
+  PremierHooks.emit('price:rendered',{done:false,group:g,unit:u});
 }
 document.getElementById('nextPrice').onclick=()=>{
   const g=groups()[priceIndex];
@@ -374,6 +379,7 @@ function renderUnit(){
   document.getElementById('unitDesc').textContent=`${u.item}${u.description?' · '+u.description:''}`;
   document.getElementById('prevUnit').disabled=unitIndex===0;
   renderPhotoStatus();renderPhotoPreviews();
+  PremierHooks.emit('unit:rendered',{unit:u,unitIndex});
 }
 function renderPhotoStatus(){
   const u=state.units[unitIndex];
