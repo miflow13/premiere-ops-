@@ -451,8 +451,12 @@ renderManifestHistory=function(){
 window.addEventListener('pagehide',()=>{
   if(!sharedPersistenceConfigured||!state?.units?.length||!navigator.sendBeacon)return;
   try{
+    const snapshot=cloneJson(state);
     const body=new Blob(
-      [JSON.stringify({snapshot:cloneJson(state)})],
+      [JSON.stringify({
+        snapshot,
+        base_revision:snapshot.sharedRevision||''
+      })],
       {type:'application/json'}
     );
     navigator.sendBeacon('/api/shipments',body);
