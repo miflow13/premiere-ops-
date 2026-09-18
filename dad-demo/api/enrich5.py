@@ -21,6 +21,14 @@ RETAILERS = (
     "bestbuy.com",
     "ajmadison.com",
     "appliancesconnection.com",
+    "abt.com",
+    "pcrichard.com",
+    "build.com",
+    "plessers.com",
+    "warnersstellian.com",
+    "designerappliances.com",
+    "airportappliance.com",
+    "us-appliance.com",
 )
 
 MANUFACTURER_DOMAINS = tuple(getattr(_base, "DOMAIN_BRAND", {}).keys())
@@ -30,6 +38,61 @@ TRUSTED_PRODUCT_DOMAINS = tuple(dict.fromkeys(RETAILERS + MANUFACTURER_DOMAINS))
 def _host_matches(host, domains):
     host = str(host or "").lower().split(":", 1)[0].rstrip(".")
     return any(host == domain or host.endswith("." + domain) for domain in domains)
+
+
+def _normalize_input_model(value):
+    value = html.unescape(str(value or "")).upper().strip()
+    value = re.sub(r"^(?:MODEL|MOD|SKU)\s*(?:#|NO\.?|NUMBER)?\s*[:#-]?\s*", "", value)
+    value = re.sub(r"\s+", "", value)
+    return value[:80]
+
+
+def _compact_model(value):
+    return re.sub(r"[^A-Z0-9]", "", str(value or "").upper())
+
+
+def _model_variants(model):
+    raw = _normalize_input_model(model)
+    compact = _compact_model(raw)
+    out = []
+    for value in (raw, compact):
+        if value and value not in out:
+            out.append(value)
+
+    # Appliance manufacturers often append a two-digit engineering/revision
+    # code (00, 01, etc.). Search the base model too, but treat that as a
+    # review-level match unless the full model is also present.
+    if len(compact) >= 8 and re.search(r"0[0-9]$", compact):
+        base = compact[:-2]
+        if len(base) >= 6 and base not in out:
+            out.append(base)
+    return out
+
+
+def _model_match_strength(model, url="", page="", title=""):
+    variants = _model_variants(model)
+    if not variants:
+        return ""
+    target = _compact_model(variants[0])
+    haystack = _compact_model(" ".join((str(url or ""), str(title or ""), str(page or ""))))
+    if target and target in haystack:
+        return "exact"
+    for variant in variants[1:]:
+        compact = _compact_model(variant)
+        if compact and len(compact) >= 6 and compact in haystack:
+            return "revision"
+    return ""
+
+
+def _appliance_hint(hint):
+    text = _clean(hint)
+    match = re.search(
+        r"refrigerator|fridge|freezer|range|oven|cooktop|dishwasher|"
+        r"washer|washing machine|dryer|microwave|ice maker|hood|compactor",
+        text,
+        re.I,
+    )
+    return match.group(0) if match else "appliance"
 
 
 def _decode_search_target(value):
@@ -416,12 +479,19 @@ def _evaluate_retailer(url, model, hint):
         return None
 
     item = _base.evaluate(url, page, (), via, model, hint)
-    if not item.get("exact"):
+    match_strength = (
+        "exact"
+        if item.get("exact")
+        else _model_match_strength(model, url, page, item.get("title") or "")
+    )
+    if not match_strength:
         return None
 
+    item["exact"] = match_strength == "exact"
+    item["_match_strength"] = match_strength
+
     # The direct fetch is raw HTML. Running the markdown line parser over
-    # raw HTML mistakes CSS declarations (max-width, height, etc.) for specs.
-    # Only use markdown extraction for the reader/plain-text fallback.
+    # raw HTML mistakes CSS declarations for product specifications.
     markdown_specs = _markdown_specs(page) if via == "reader" else {}
     item["specs"] = _merge_specs(
         item.get("specs") or {},
@@ -435,7 +505,6 @@ def _evaluate_retailer(url, model, hint):
     item["_retailer"] = _host_matches(host, RETAILERS)
     item["_manufacturer"] = _host_matches(host, MANUFACTURER_DOMAINS)
     return item
-
 
 def _extract_search_urls(page):
     urls = []
@@ -464,113 +533,134 @@ def _extract_search_urls(page):
     return out
 
 
+def _run_search(engine, query, key=""):
+    if engine == "jina":
+        page, _ = _base.fetch(
+            "https://s.jina.ai/?" + urllib.parse.urlencode({"q": query}),
+            timeout=4,
+            max_bytes=900000,
+            headers={"Authorization": f"Bearer {key}"},
+        )
+    elif engine == "bing":
+        page, _ = _base.fetch(
+            "https://www.bing.com/search?"
+            + urllib.parse.urlencode({"q": query, "count": "15"}),
+            timeout=4,
+            max_bytes=900000,
+        )
+    else:
+        page, _ = _base.fetch(
+            "https://lite.duckduckgo.com/lite/?"
+            + urllib.parse.urlencode({"q": query}),
+            timeout=4,
+            max_bytes=900000,
+        )
+    return _extract_search_urls(page)
+
+
 def _search_retailer_urls(model, hint):
     key = os.getenv("JINA_API_KEY", "").strip()
     diagnostics = []
-    brand_hint = " ".join(str(hint or "").split()[:3])
+    variants = _model_variants(model)
+    primary = variants[0] if variants else model
+    compact = _compact_model(primary)
+    kind = _appliance_hint(hint)
+    inferred_domains = list(_base.infer_domains(hint))
 
-    retailer_filter = " OR ".join(f"site:{domain}" for domain in RETAILERS[:4])
-    manufacturer_domains = list(MANUFACTURER_DOMAINS)
-    manufacturer_chunks = [
-        " OR ".join(f"site:{domain}" for domain in manufacturer_domains[i:i + 5])
-        for i in range(0, len(manufacturer_domains), 5)
-    ]
-
+    retailer_filter = " OR ".join(f"site:{domain}" for domain in RETAILERS[:6])
     queries = [
-        f'"{model}" ({retailer_filter})',
-        f'"{model}" {brand_hint} appliance dimensions specifications',
-        f'"{model}" appliance manufacturer',
+        f'"{primary}" {kind}',
+        f'"{compact}" {kind} specifications',
+        f'"{primary}" appliance manufacturer',
+        f'"{primary}" ({retailer_filter})',
     ]
-    queries.extend(f'"{model}" ({chunk})' for chunk in manufacturer_chunks)
+    if inferred_domains:
+        queries.insert(
+            0,
+            f'"{primary}" (' + " OR ".join(f"site:{domain}" for domain in inferred_domains[:3]) + ")",
+        )
+    if len(variants) > 2:
+        queries.append(f'"{variants[-1]}" {kind} specifications')
+
+    queries = list(dict.fromkeys(q for q in queries if q))[:5]
+    tasks = []
+    for index, query in enumerate(queries, 1):
+        # Bing and DuckDuckGo complement each other. Run them concurrently
+        # instead of serially so one slow engine cannot consume the whole
+        # frontend lookup timeout.
+        tasks.append(("bing", index, query))
+        tasks.append(("ddg", index, query))
+        if key and index <= 2:
+            tasks.append(("jina", index, query))
+
+    found_urls = []
+    max_workers = min(6, len(tasks)) or 1
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+        futures = {
+            pool.submit(_run_search, engine, query, key): (engine, index)
+            for engine, index, query in tasks
+        }
+        for future in as_completed(futures):
+            engine, index = futures[future]
+            try:
+                found = future.result()
+                diagnostics.append(f"search:{engine}:q{index}:{len(found)}")
+                found_urls.extend(found)
+            except Exception as exc:
+                diagnostics.append(f"search:{engine}:q{index}:{type(exc).__name__}")
 
     links = []
-
-    for query in queries:
-        engine_urls = []
-
-        if key:
-            try:
-                page, _ = _base.fetch(
-                    "https://s.jina.ai/?" + urllib.parse.urlencode({"q": query}),
-                    timeout=5,
-                    max_bytes=900000,
-                    headers={"Authorization": f"Bearer {key}"},
-                )
-                found = _extract_search_urls(page)
-                diagnostics.append(f"search:jina:{len(found)}")
-                engine_urls.extend(found)
-            except Exception as exc:
-                diagnostics.append(f"search:jina:{type(exc).__name__}")
-
-        # Always try both public search fallbacks. A result set from one engine
-        # may contain only redirect/anti-bot pages while the other exposes the
-        # manufacturer's canonical product page.
-        for name, search_url in (
-            (
-                "bing",
-                "https://www.bing.com/search?"
-                + urllib.parse.urlencode({"q": query, "count": "15"}),
-            ),
-            (
-                "ddg",
-                "https://lite.duckduckgo.com/lite/?"
-                + urllib.parse.urlencode({"q": query}),
-            ),
-        ):
-            try:
-                page, _ = _base.fetch(search_url, timeout=5, max_bytes=900000)
-                found = _extract_search_urls(page)
-                diagnostics.append(f"search:{name}:{len(found)}")
-                engine_urls.extend(found)
-            except Exception as exc:
-                diagnostics.append(f"search:{name}:{type(exc).__name__}")
-
-        for url in engine_urls:
-            host = urllib.parse.urlparse(url).netloc.lower()
-            if not _host_matches(host, TRUSTED_PRODUCT_DOMAINS):
-                continue
-            path = urllib.parse.urlparse(url).path.lower()
-            if re.search(r"/questions?/|/reviews?/|/search|searchpage", path):
-                continue
-            if url not in links:
-                links.append(url)
-
-        # Once we have a healthy pool of trusted product/manufacturer URLs,
-        # avoid unnecessary search traffic.
-        if len(links) >= 10:
-            break
-
-    diagnostics.append(f"trusted:{len(links)}")
+    for url in found_urls:
+        url = _unwrap_search_url(url)
+        host = urllib.parse.urlparse(url).netloc.lower()
+        if not _host_matches(host, TRUSTED_PRODUCT_DOMAINS):
+            continue
+        path = urllib.parse.urlparse(url).path.lower()
+        if re.search(r"/questions?/|/reviews?/|/search|searchpage|/cart|/account", path):
+            continue
+        if url not in links:
+            links.append(url)
 
     def rank(url):
         host = urllib.parse.urlparse(url).netloc.lower()
         path = urllib.parse.urlparse(url).path.lower()
-        model_in_url = model.lower() in url.lower()
-        product_like = bool(re.search(r"/p/|/pd/|product|appliance", path))
+        compact_url = _compact_model(url)
+        model_in_url = any(_compact_model(v) in compact_url for v in variants if _compact_model(v))
+        product_like = bool(re.search(r"/p/|/pd/|product|appliance|refriger|washer|dryer|range|dishwasher", path))
         manufacturer = _host_matches(host, MANUFACTURER_DOMAINS)
-        retailer_rank = (
-            0 if "lowes.com" in host else
-            1 if "homedepot.com" in host else
-            2 if "ajmadison.com" in host else
-            3
-        )
         return (
             0 if model_in_url else 1,
             0 if manufacturer else 1,
             0 if product_like else 1,
-            retailer_rank,
+            host,
         )
 
     links.sort(key=rank)
-    return links[:10], diagnostics
+
+    # Diversify sources. Four links from one anti-bot retailer are less useful
+    # than one link each from four different sources.
+    selected = []
+    host_counts = {}
+    for url in links:
+        host = urllib.parse.urlparse(url).netloc.lower().replace("www.", "")
+        if host_counts.get(host, 0) >= 2:
+            continue
+        selected.append(url)
+        host_counts[host] = host_counts.get(host, 0) + 1
+        if len(selected) >= 10:
+            break
+
+    diagnostics.append(f"trusted:{len(links)}")
+    diagnostics.append(f"selected:{len(selected)}")
+    return selected, diagnostics
 
 def _fetch_retailers(urls, model, hint):
-    selected = list(dict.fromkeys(urls))[:4]
+    selected = list(dict.fromkeys(urls))[:8]
     if not selected:
         return [], []
 
     items, diagnostics = [], []
-    with ThreadPoolExecutor(max_workers=min(4, len(selected))) as pool:
+    with ThreadPoolExecutor(max_workers=min(6, len(selected))) as pool:
         futures = {
             pool.submit(_evaluate_retailer, url, model, hint): url
             for url in selected
@@ -582,36 +672,63 @@ def _fetch_retailers(urls, model, hint):
                 item = future.result()
                 if item:
                     items.append(item)
-                    diagnostics.append(f"retailer:{host}:match")
+                    diagnostics.append(
+                        f"source:{host}:match:{item.get('_match_strength', 'exact')}"
+                    )
                 else:
-                    diagnostics.append(f"retailer:{host}:miss")
+                    diagnostics.append(f"source:{host}:miss")
             except Exception as exc:
-                diagnostics.append(f"retailer:{host}:{type(exc).__name__}")
+                diagnostics.append(f"source:{host}:{type(exc).__name__}")
     return items, diagnostics
 
-
 def _manufacturer_fallback(model, hint):
-    urls, domains = _base.manufacturer_urls(model, hint)
     diagnostics = []
-    for url in urls[:2]:
+    candidates = []
+    domains = _base.infer_domains(hint)
+
+    for variant in _model_variants(model)[:3]:
+        urls, variant_domains = _base.manufacturer_urls(variant, hint)
+        for domain in variant_domains:
+            if domain not in domains:
+                domains.append(domain)
+        for url in urls:
+            if url not in candidates:
+                candidates.append(url)
+
+    for url in candidates[:4]:
         try:
             page, _, via = _fetch_fast(url)
             item = _base.evaluate(url, page, domains, via, model, hint)
-            if item.get("exact"):
+            match_strength = (
+                "exact"
+                if item.get("exact")
+                else _model_match_strength(model, url, page, item.get("title") or "")
+            )
+            diagnostics.append(
+                f"manufacturer:{urllib.parse.urlparse(url).netloc}:"
+                f"{match_strength or 'miss'}"
+            )
+            if match_strength:
                 safe_specs = {}
                 for key, value in (item.get("specs") or {}).items():
-                    if re.search(r"capacity|energy star", str(key), re.I):
-                        if _keep_spec(key, value):
-                            safe_specs[_clean(key)] = _clean(value)
+                    if _keep_spec(key, value):
+                        safe_specs[_clean(key)] = _clean(value)
                 item["specs"] = safe_specs
-                item["features"] = []
-                item["description"] = ""
+                item["features"] = [
+                    x for x in (_clean_feature(v) for v in item.get("features") or [])
+                    if x
+                ][:10]
                 item["_retailer"] = False
+                item["_manufacturer"] = True
+                item["_match_strength"] = match_strength
+                item["exact"] = match_strength == "exact"
                 return item, diagnostics
         except Exception as exc:
-            diagnostics.append(f"manufacturer:{type(exc).__name__}")
+            diagnostics.append(
+                f"manufacturer:{urllib.parse.urlparse(url).netloc}:"
+                f"{type(exc).__name__}"
+            )
     return None, diagnostics
-
 
 def _fallback_features(specs):
     out = []
@@ -774,13 +891,21 @@ def _aggregate(model, hint, retailers, manufacturer, diagnostics):
     if len(features) < 2:
         missing.append("features")
 
+    match_strengths = [item.get("_match_strength", "exact") for item in items]
+    exact_match = any(strength == "exact" for strength in match_strengths)
+
     return {
-        # Every item in this aggregate already passed an exact-model check.
-        # Missing optional specs are surfaced via missing_fields, but they are
-        # not a product-match failure and should not block the shipment.
-        "status": "found",
+        # Exact matches can proceed automatically. A base/revision-only match
+        # is useful but is surfaced for human review instead of silently
+        # treating a sibling engineering revision as identical.
+        "status": "found" if exact_match else "review",
         "model": model,
-        "confidence": "high" if retailers and enough_details else "medium",
+        "confidence": (
+            "high" if exact_match and retailers and enough_details
+            else "medium" if exact_match
+            else "low"
+        ),
+        "match_strength": "exact" if exact_match else "revision",
         "title": title,
         "description": description,
         "about_product": description,
@@ -806,11 +931,17 @@ def _aggregate(model, hint, retailers, manufacturer, diagnostics):
 
 
 def resolve(model, hint):
-    retailer_urls, diagnostics = _search_retailer_urls(model, hint)
+    # Direct manufacturer probing and general web discovery are independent,
+    # so overlap them. This cuts the common lookup path from two serial network
+    # phases down to one.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        search_future = pool.submit(_search_retailer_urls, model, hint)
+        manufacturer_future = pool.submit(_manufacturer_fallback, model, hint)
+        retailer_urls, diagnostics = search_future.result()
+        manufacturer, manufacturer_diag = manufacturer_future.result()
+
     retailers, retailer_diag = _fetch_retailers(retailer_urls, model, hint)
     diagnostics.extend(retailer_diag)
-
-    manufacturer, manufacturer_diag = _manufacturer_fallback(model, hint)
     diagnostics.extend(manufacturer_diag)
 
     return _aggregate(
@@ -836,7 +967,7 @@ class handler(BaseHTTPRequestHandler):
         try:
             length = int(self.headers.get("content-length", "0"))
             data = json.loads(self.rfile.read(length) or b"{}")
-            model = re.sub(r"\s+", "", str(data.get("model") or "").upper())[:80]
+            model = _normalize_input_model(data.get("model"))
             hint = " ".join(
                 str(data.get(k) or "")
                 for k in ("item", "description", "hint")
