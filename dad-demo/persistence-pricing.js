@@ -133,22 +133,11 @@ async function resumeManifest(id){
     typeof LOOKUP_VERSION!=='undefined' &&
     state.lookupVersion!==LOOKUP_VERSION;
 
-  // A lookup implementation update should never erase successful research.
-  // Only unresolved/failed models are made eligible for another attempt.
+  // A lookup implementation update is not a data change. Keep every saved
+  // research result intact; unresolved models can be retried explicitly.
   if(versionChanged){
     state.enrichment=state.enrichment||{};
-    for(const unit of state.units||[]){
-      const model=unit.model;
-      const existing=state.enrichment?.[model];
-      if(existing&&['not_found','error'].includes(existing.status)){
-        delete state.enrichment[model];
-      }
-    }
     state.lookupVersion=LOOKUP_VERSION;
-    const unresolved=(state.units||[]).some(unit=>!state.enrichment?.[unit.model]);
-    if(unresolved&&state.workflow){
-      state.workflow.detailsReviewed=false;
-    }
   }
 
   localStorage.setItem(PREMIER_ACTIVE_KEY,JSON.stringify(state));
