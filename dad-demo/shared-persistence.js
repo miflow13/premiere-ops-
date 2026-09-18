@@ -601,8 +601,8 @@ deleteManifest=async function(id,name='Shipment'){
   toast('Manifest deleted');
 };
 
-window.premierRuntime?.on('shipment:save-later',()=>{
-  sharedFlushShipment();
+window.premierRuntime?.on('shipment:flush',()=>{
+  return sharedFlushShipment();
 });
 
 renderManifestHistory=function(){
