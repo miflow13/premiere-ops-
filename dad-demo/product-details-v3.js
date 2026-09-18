@@ -58,6 +58,10 @@ function richerSpecGroups(data){
 // Use the richer enrichment endpoint without changing the manifest importer.
 enrichModel=async function(g,force=false){
   const existing=state.enrichment?.[g.model];
+  if(typeof shipmentIsComplete==='function'&&shipmentIsComplete()){
+    toast('This shipment is complete. Update the live listing from Website Inventory.');
+    return existing||null;
+  }
   if(existing&&!force&&['found','review','not_found'].includes(existing.status))return existing;
   state.enrichment[g.model]={status:'searching',researchStartedAt:new Date().toISOString()};save();
 
@@ -120,9 +124,12 @@ enrichModel=async function(g,force=false){
     const w=streamlinedWorkflow();
     w.detailsReviewed=false;
   }
-  save();
+  const result=state.enrichment[g.model];
+  window.premierRuntime?.emit('research:model:resolved',{group:g,result,force});
+  save({reason:'model-resolved'});
   if(currentScreen==='catalog')renderCatalog();
-  return state.enrichment[g.model];
+  window.premierRuntime?.emit('research:model:after',{group:g,result,force});
+  return result;
 };
 
 renderCatalog=function(){
@@ -140,13 +147,11 @@ renderCatalog=function(){
   wrap.querySelectorAll('.preview-one').forEach(btn=>btn.onclick=()=>{show('customer');setTimeout(()=>renderCustomerPreview(btn.dataset.model),0);});
   wrap.querySelectorAll('.pi-stock-choice').forEach(btn=>btn.onclick=()=>setStockImage(btn.dataset.model,btn.dataset.url));
   setTimeout(bindProductDetailsComplete,0);
+  window.premierRuntime?.emit('render:catalog:after',{groups:gs});
 };
 
-const pdBaseUpdateStats=updateStats;
-updateStats=function(){pdBaseUpdateStats();ensurePremierTotal();};
-
-const pdBaseSavePriceInput=savePriceInput;
-savePriceInput=function(input){pdBaseSavePriceInput(input);ensurePremierTotal();};
+window.premierRuntime?.on('stats:after',()=>ensurePremierTotal());
+window.premierRuntime?.on('pricing:model:after',()=>ensurePremierTotal());
 
 const pdCss=document.createElement('style');pdCss.textContent=`
 #home .shipment-value{align-items:center}.pd-total-values{display:flex;gap:28px;align-items:center}.pd-total-block small{display:block;color:#cfdae5;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.07em}.pd-total-block strong{display:block;font-size:30px;line-height:1;margin-top:4px}.pd-detail-card{padding:18px}.pd-product-top{display:grid;grid-template-columns:220px 1fr;gap:20px}.pd-detail-image{min-height:220px;border:1px solid var(--line);border-radius:16px;background:#f7f8f9;display:grid;place-items:center;overflow:hidden;color:var(--muted);font-size:11px}.pd-detail-image img{width:100%;height:100%;max-height:280px;object-fit:contain;padding:12px}.pd-product-summary h3{font-size:22px;line-height:1.3;margin:4px 0 6px}.pd-section{border-top:1px solid var(--line);padding:17px 0}.pd-section h4{font-size:16px;margin:0 0 10px}.pd-section p{margin:0;color:#3f4d59;line-height:1.65;font-size:14px}.pd-about p{font-size:15px;max-width:900px}.pd-dimensions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.pd-dimensions>div{background:#f5f7f9;border-radius:12px;padding:11px}.pd-dimensions span{display:block;font-size:10px;font-weight:900;color:#667085;text-transform:uppercase;letter-spacing:.04em}.pd-dimensions strong{display:block;font-size:16px;margin-top:3px}.pd-detail-card .wf-spec-table{max-width:100%}@media(max-width:760px){#home .shipment-value{align-items:flex-start}.pd-total-values{width:100%;justify-content:space-between;gap:15px}.pd-total-block strong{font-size:24px}.pd-product-top{grid-template-columns:1fr}.pd-dimensions{grid-template-columns:repeat(3,1fr)}.pd-about p{font-size:14px}}@media(max-width:480px){.pd-dimensions{grid-template-columns:1fr}.pd-total-values{flex-direction:column;align-items:flex-start}}

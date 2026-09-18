@@ -111,6 +111,7 @@ function renderFixes(){
   button.disabled=needs.length>0;button.textContent=needs.length?`Fix ${needs.length} product${needs.length===1?'':'s'} first`:'Complete Fixes — Review Product Details';
   hint.textContent=needs.length?'Only these products are blocking the next step.':'No other products need attention.';
   button.onclick=()=>{if(modelsNeedingFix().length)return;show('catalog');};
+  window.premierRuntime?.emit('render:fixes:after',{needs});
 }
 
 function bindProductDetailsComplete(){
@@ -128,7 +129,10 @@ function savePriceInput(input){
   const g=groups().find(x=>x.model===input.dataset.model);if(!g)return;
   const raw=input.value.trim(),value=raw===''?null:Number(raw);
   g.indexes.forEach(i=>state.units[i].premier=value);
-  save();input.closest('.sf-price-row')?.classList.toggle('done',value!==null&&!Number.isNaN(value));updatePriceListProgress();
+  save({reason:'price-change'});
+  input.closest('.sf-price-row')?.classList.toggle('done',value!==null&&!Number.isNaN(value));
+  updatePriceListProgress();
+  window.premierRuntime?.emit('pricing:model:after',{group:g,value,input});
 }
 function updatePriceListProgress(){
   const gs=groups(),priced=gs.filter(g=>{const v=state.units[g.indexes[0]]?.premier;return v!==null&&v!==undefined&&v!=='';}).length;
@@ -165,11 +169,10 @@ function ensurePhotoSkip(){
   const tag=document.getElementById('tagPhoto')?.closest('.photo-task');if(tag){const sub=tag.querySelector('.photo-task-sub');if(sub)sub.textContent='Optional. Add it when you want the physical serial/model tag saved with the unit.';}
 }
 
-const sfBaseRenderPhotoStatus=renderPhotoStatus;
-renderPhotoStatus=function(){
-  sfBaseRenderPhotoStatus();
-  const u=state.units?.[unitIndex],tag=document.getElementById('tagStatus');if(tag&&u&&!photoCount(u,'tag')){tag.textContent='Optional';tag.className='photo-status';}
-};
+window.premierRuntime?.on('render:photo-status:after',({unit:u})=>{
+  const tag=document.getElementById('tagStatus');
+  if(tag&&u&&!photoCount(u,'tag')){tag.textContent='Optional';tag.className='photo-status';}
+});
 
 function nextPhotoUnit(){
   const w=streamlinedWorkflow();if(w.photosSkipped){show('home');return;}
@@ -267,78 +270,65 @@ async function syncShipmentToWoo(){
   w.completedAt=w.syncedAt;
   state.status='Complete';
   state.completedAt=w.completedAt;
-  save();
-  if(typeof upsertManifestHistory==='function')upsertManifestHistory('completed');
+  save({reason:'completed',immediate:true});
   toast('Shipment complete · saved to History');
   renderGuidedDashboard();
   if(typeof loadOperationsDashboard==='function')setTimeout(()=>loadOperationsDashboard(true),0);
 }
 
-const sfBaseRenderDashboard=renderGuidedDashboard;
-renderGuidedDashboard=function(){
-  if(shipmentIsComplete()){
-    const dash=ensureGuidedDashboard(),w=streamlinedWorkflow();
-    if(!dash)return;
-    const completedAt=w?.completedAt||w?.syncedAt||state?.completedAt;
-    dash.innerHTML=`
-      <div class="gd-hero card gd-done sf-complete-record">
-        <div class="gd-hero-copy">
-          <div class="eyebrow">Shipment complete</div>
-          <strong>✓ Complete & saved</strong>
-          <p>${completedAt?`Completed ${new Date(completedAt).toLocaleString()}. `:''}This shipment is now a documentation record. There are no remaining shipment steps or warnings.</p>
-        </div>
-        <div class="sf-complete-actions">
-          <button class="btn primary" id="sfManageWebsite">Website Inventory</button>
-          <button class="btn secondary" id="sfViewHistory">Shipment History</button>
-        </div>
+window.premierRuntime?.on('render:guided-dashboard:guard',({dash})=>{
+  if(!shipmentIsComplete())return true;
+  const w=streamlinedWorkflow(),completedAt=w?.completedAt||w?.syncedAt||state?.completedAt;
+  dash.innerHTML=`
+    <div class="gd-hero card gd-done sf-complete-record">
+      <div class="gd-hero-copy">
+        <div class="eyebrow">Shipment complete</div>
+        <strong>✓ Complete & saved</strong>
+        <p>${completedAt?`Completed ${new Date(completedAt).toLocaleString()}. `:''}This shipment is now a documentation record. There are no remaining shipment steps or warnings.</p>
       </div>
-      <div class="card sf-complete-note">
-        <div class="eyebrow">After completion</div>
-        <strong>Need to change something customers see?</strong>
-        <p>Edit the live WooCommerce title, description, price, or photos from Website Inventory. The completed shipment record stays closed.</p>
-      </div>`;
-    dash.querySelector('#sfManageWebsite').onclick=()=>show('live-prices');
-    dash.querySelector('#sfViewHistory').onclick=()=>show('history');
-    const oldTasks=document.querySelector('#home .tasks');if(oldTasks)oldTasks.classList.add('gd-old-tasks');
-    const oldStats=document.querySelector('#home .stats');if(oldStats)oldStats.classList.add('gd-old-stats');
-    return;
-  }
-  sfBaseRenderDashboard();
-  const next=guidedNextStep(),w=streamlinedWorkflow();
-  if(next.key==='sync'){
+      <div class="sf-complete-actions">
+        <button class="btn primary" id="sfManageWebsite">Website Inventory</button>
+        <button class="btn secondary" id="sfViewHistory">Shipment History</button>
+      </div>
+    </div>
+    <div class="card sf-complete-note">
+      <div class="eyebrow">After completion</div>
+      <strong>Need to change something customers see?</strong>
+      <p>Edit the live WooCommerce title, description, price, or photos from Website Inventory. The completed shipment record stays closed.</p>
+    </div>`;
+  dash.querySelector('#sfManageWebsite').onclick=()=>show('live-prices');
+  dash.querySelector('#sfViewHistory').onclick=()=>show('history');
+  const oldTasks=document.querySelector('#home .tasks');if(oldTasks)oldTasks.classList.add('gd-old-tasks');
+  const oldStats=document.querySelector('#home .stats');if(oldStats)oldStats.classList.add('gd-old-stats');
+  return false;
+});
+window.premierRuntime?.on('render:guided-dashboard:after',({next})=>{
+  const w=streamlinedWorkflow();
+  if(next?.key==='sync'){
     const btn=document.getElementById('gdContinue');if(btn){btn.textContent='Finish & Sync Website';btn.onclick=syncShipmentToWoo;}
   }
-  if(next.key==='done'){
+  if(next?.key==='done'){
     const draft=document.getElementById('gdCreateDrafts');if(draft)draft.remove();
-    const hero=document.querySelector('#guidedDashboard .gd-hero-copy');if(hero)hero.innerHTML=`<div class="eyebrow">Shipment complete</div><strong>✓ Inventory synced to WooCommerce</strong><p>${w.syncedAt?`Completed ${new Date(w.syncedAt).toLocaleString()}.`:''} Matching SKUs were updated and new models were created.</p>`;
+    const hero=document.querySelector('#guidedDashboard .gd-hero-copy');
+    if(hero)hero.innerHTML=`<div class="eyebrow">Shipment complete</div><strong>✓ Inventory synced to WooCommerce</strong><p>${w.syncedAt?`Completed ${new Date(w.syncedAt).toLocaleString()}.`:''} Matching SKUs were updated and new models were created.</p>`;
   }
-};
-
-const sfBaseRenderLanding=renderLanding;
-renderLanding=function(){
-  sfBaseRenderLanding();
+});
+window.premierRuntime?.on('render:landing:after',()=>{
   if(shipmentIsComplete()){
     const card=document.getElementById('continueCard');
     if(card)card.style.display='none';
   }
-};
-const sfBaseShow=show;
-show=function(id){
-  ensureFixesScreen();sfBaseShow(id);
-  if(id==='fixes')renderFixes();
-  if(id==='catalog')setTimeout(bindProductDetailsComplete,0);
-  if(id==='prices')setTimeout(renderPricingList,0);
-  if(id==='photos'){setTimeout(()=>{ensurePhotoSkip();const next=document.getElementById('nextUnit');if(next)next.onclick=nextPhotoUnit;renderPhotoStatus();},0);}
-};
+});
+window.premierRuntime?.on('route:after',({to})=>{
+  ensureFixesScreen();
+  if(to==='fixes')renderFixes();
+  if(to==='catalog')setTimeout(bindProductDetailsComplete,0);
+  if(to==='prices')setTimeout(renderPricingList,0);
+  if(to==='photos'){setTimeout(()=>{ensurePhotoSkip();const next=document.getElementById('nextUnit');if(next)next.onclick=nextPhotoUnit;renderPhotoStatus();},0);}
+});
 
 // Any forced re-research should send Product Details back through review.
-const sfBaseEnrichModel=enrichModel;
-enrichModel=async function(g,force=false){
-  if(shipmentIsComplete()){toast('This shipment is complete. Update the live listing from Website Inventory.');return state?.enrichment?.[g?.model]||null;}
-  const result=await sfBaseEnrichModel(g,force);
-  if(force&&state){streamlinedWorkflow().detailsReviewed=false;save();}
-  return result;
-};
+
 
 const sfCss=document.createElement('style');sfCss.textContent=`
 .sf-fix-summary{margin-bottom:12px}.sf-fix-summary strong{display:block;font-size:20px;margin-top:3px}.sf-fix-summary p{margin:5px 0 0;color:var(--muted);font-size:12px}.sf-fix-actions{display:flex;gap:8px;margin-top:12px}.sf-fix-actions .btn{flex:1}.sf-price-toolbar{margin-bottom:10px}.sf-price-toolbar strong{display:block;font-size:20px;margin-top:3px}.sf-price-toolbar p{margin:4px 0 0;color:var(--muted);font-size:12px}.sf-price-list{display:grid;gap:8px}.sf-price-row{display:grid;grid-template-columns:1fr minmax(190px,260px);gap:18px;align-items:center;background:#fff;border:1px solid var(--line);border-radius:15px;padding:13px 14px}.sf-price-row.done{border-color:#b8ddc6;background:#fcfffd}.sf-price-product strong{display:block;font-size:14px;line-height:1.3}.sf-price-product span,.sf-price-product small{display:block;color:var(--muted);font-size:10px;margin-top:3px}.sf-price-row label>span{display:block;font-size:10px;font-weight:900;color:#53606d;margin-bottom:5px}.sf-price-row .money input{height:48px;font-size:18px}.sf-price-footer{position:sticky;bottom:0;display:flex;gap:9px;margin-top:14px;padding:12px 0 4px;background:rgba(244,246,248,.96);backdrop-filter:blur(8px)}.sf-price-footer .btn{flex:1}.sf-photo-skip{display:flex;align-items:center;justify-content:space-between;gap:15px;margin-bottom:13px}.sf-photo-skip strong{display:block;font-size:16px;margin-top:3px}.sf-photo-skip p{margin:4px 0 0;color:var(--muted);font-size:11px}.sf-photo-skip .btn{min-width:180px}@media(max-width:760px){.sf-price-row{grid-template-columns:1fr;gap:10px}.sf-price-footer,.sf-fix-actions,.sf-photo-skip{flex-direction:column;align-items:stretch}.sf-photo-skip .btn{min-width:0}}

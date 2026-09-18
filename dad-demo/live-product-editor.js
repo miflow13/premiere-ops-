@@ -388,17 +388,13 @@ async function lpeFillMissingDescriptions(){
   }
 }
 
-const lpeBaseRenderLiveStoreRows=renderLiveStoreRows;
-renderLiveStoreRows=function(){
-  lpeBaseRenderLiveStoreRows();
+window.premierRuntime?.on('render:live-store:after',()=>{
   lpeEnsureToolbar();
   lpeEnhanceRows();
-};
-const lpeBaseShow=show;
-show=function(id){
-  lpeBaseShow(id);
-  if(id==='live-prices')setTimeout(()=>{lpeEnsureToolbar();lpeEnhanceRows();},0);
-};
+});
+window.premierRuntime?.on('route:after',({to})=>{
+  if(to==='live-prices')setTimeout(()=>{lpeEnsureToolbar();lpeEnhanceRows();},0);
+});
 
 const lpeCss=document.createElement('style');
 lpeCss.textContent=`

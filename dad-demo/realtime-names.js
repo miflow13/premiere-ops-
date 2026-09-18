@@ -35,28 +35,21 @@ function refreshResolvedScreens(model){
   if(currentScreen==='dashboard'&&typeof renderOperationsDashboard==='function')renderOperationsDashboard();
 }
 
-const rnBaseEnrichModel=enrichModel;
-enrichModel=async function(g,force=false){
-  const result=await rnBaseEnrichModel(g,force);
-  persistResolvedUnitNames(g);
-  if(state?.units?.length){
-    try{localStorage.setItem('premier-dynamic-demo-v1',JSON.stringify(state));}catch{}
-    if(typeof upsertManifestHistory==='function')upsertManifestHistory('model-resolved');
-  }
-  refreshResolvedScreens(g.model);
-  return result;
-};
+window.premierRuntime?.on('research:model:resolved',({group})=>{
+  if(group)persistResolvedUnitNames(group);
+});
+window.premierRuntime?.on('research:model:after',({group})=>{
+  if(group)refreshResolvedScreens(group.model);
+});
 
-const rnBaseRenderUnit=renderUnit;
-renderUnit=function(){
-  rnBaseRenderUnit();
-  const unit=state?.units?.[unitIndex];if(!unit)return;
+window.premierRuntime?.on('render:unit:after',({unit})=>{
+  if(!unit)return;
   const g=groups().find(x=>x.model===unit.model),title=resolvedGroupName(g),data=g&&typeof listingData==='function'?listingData(g):null;
   if(title){
     const name=document.getElementById('unitModel');if(name)name.textContent=title;
     const desc=document.getElementById('unitDesc');if(desc)desc.textContent=`${data?.brand?data.brand+' · ':''}Model # ${unit.model}${unit.item?' · '+unit.item:''}`;
   }
-};
+});
 
 function hydrateResolvedUnitNames(){
   if(!state?.units?.length)return;

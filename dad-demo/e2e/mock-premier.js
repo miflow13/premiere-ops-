@@ -1,0 +1,298 @@
+const fs=require('node:fs');
+const path=require('node:path');
+
+const XLSX_BUNDLE=fs.readFileSync(require.resolve('xlsx/dist/xlsx.full.min.js'),'utf8');
+const PIXEL_PNG=Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAEAAAABgCAYAAACtxXToAAABX0lEQVR4nO2cMQ6CQBAAV+MDbWx8DAWPsbHxh1pp0IZF1HHvZioLQobJEsmhFyEiPbNZcvD+cLx+S+TTXM6n1LVtsyesdPERed9UpenJxnF81+lnDMPw+Dw3CbMTUO3iI5495yYhfQtUufg7Wd90gFYxAC1AYwBagMYAtACNAWgBmh0t8Ammz/4Ry55au58AA9ACNAagBWgMQAvQGIAWoOk+QBOPwmsWbLufAAPQAjQGoAVo0t8Cr4sOreAEZA+s9nI0Ije13U+AAWgBGgPQAjQGoAVoDEAL0HQfoIklMd8Or8AAtACNAWgBGgPQAjQGoAVoDEAL0BiAFqAxAC1AYwBagMYAtACNAWgBmu4DNLEs7i9FV2AAWoDGALQAjQFoARoD0AI0BqAFaAxAC9AYgBagMQAtQJMOUO1fY1nf2QDTPTmrRFiyp2h6W91qu8pG5LbWTd8C2X16/4VqviIQNxGjOUIWhIJxAAAAAElFTkSuQmCC',
+  'base64'
+);
+
+function json(route,status,payload){
+  return route.fulfill({
+    status,
+    contentType:'application/json',
+    headers:{'access-control-allow-origin':'*','cache-control':'no-store'},
+    body:JSON.stringify(payload)
+  });
+}
+
+function productView(product){
+  const images=(product.images||[]).map((src,index)=>typeof src==='string'?{id:null,src,name:'',alt:''}:{...src});
+  return {
+    id:product.id,
+    name:product.name,
+    sku:product.sku,
+    status:product.status||'publish',
+    permalink:product.permalink||`https://store.test/product/${product.sku.toLowerCase()}`,
+    regular_price:String(product.regular_price??''),
+    sale_price:String(product.sale_price??''),
+    price:String(product.sale_price||product.regular_price||''),
+    on_sale:Boolean(product.sale_price),
+    stock_status:'instock',
+    stock_quantity:product.stock_quantity??1,
+    manage_stock:true,
+    categories:product.categories||[{id:1,name:'New Appliances'}],
+    description:product.description||'',
+    short_description:product.short_description||'',
+    overview:product.overview||product.description||'',
+    images,
+    image:images[0]?.src||'',
+    date_created:product.date_created||'2026-09-18T12:00:00',
+    date_modified:new Date().toISOString()
+  };
+}
+
+class MockPremierBackend{
+  constructor(){
+    this.shipments=new Map();
+    this.products=new Map();
+    this.deleted=new Set();
+    this.revision=0;
+    this.productId=1000;
+    this.wooCalls=[];
+  }
+
+  nextRevision(){
+    this.revision+=1;
+    return new Date(Date.UTC(2026,8,18,20,0,this.revision)).toISOString();
+  }
+
+  shipmentRow(snapshot,savedAt,includeSnapshot=true){
+    const models=new Set((snapshot.units||[]).map(unit=>unit.model));
+    const complete=Boolean(snapshot.workflow?.completedAt||snapshot.workflow?.syncedAt);
+    const row={
+      id:snapshot.manifestId,
+      shipmentName:snapshot.shipmentName||snapshot.sourceFilename||'Shipment',
+      sourceFilename:snapshot.sourceFilename||'',
+      importedAt:snapshot.importedAt||snapshot.createdAt||savedAt,
+      savedAt,
+      status:complete?'Complete':snapshot.status||'In progress',
+      units:(snapshot.units||[]).length,
+      models:models.size,
+      totalMsrp:(snapshot.units||[]).reduce((sum,unit)=>sum+(Number(unit.msrp)||0),0),
+      progress:{done:complete?4:0,total:4,label:complete?'Complete':'In progress'}
+    };
+    if(includeSnapshot)row.snapshot=structuredClone(snapshot);
+    return row;
+  }
+
+  listShipments(){
+    return [...this.shipments.values()]
+      .sort((a,b)=>String(b.savedAt).localeCompare(String(a.savedAt)))
+      .map(row=>this.shipmentRow(row.snapshot,row.savedAt,false));
+  }
+
+  async handle(route){
+    const request=route.request();
+    const url=new URL(request.url());
+    const method=request.method();
+
+    if(url.pathname==='/api/auth'){
+      if(method==='DELETE')return json(route,200,{authenticated:false});
+      return json(route,200,{configured:true,authenticated:true,user:'Premier Staff'});
+    }
+
+    if(url.pathname==='/api/enrich5'||url.pathname==='/api/enrich'){
+      const body=JSON.parse(request.postData()||'{}');
+      const model=String(body.model||'WRT518SZFM').toUpperCase();
+      return json(route,200,{
+        status:'found',
+        model,
+        title:`Whirlpool ${model} 28 Inch 17.66 Cu. Ft. Top Freezer Refrigerator`,
+        description:'A verified exact-model top-freezer refrigerator with flexible storage, bright interior lighting, and practical everyday capacity.',
+        about_product:'A verified exact-model top-freezer refrigerator with flexible storage, bright interior lighting, and practical everyday capacity for a busy household.',
+        brand:'Whirlpool',
+        confidence:'high',
+        features:['Adjustable glass shelves','LED interior lighting','Humidity-controlled crispers'],
+        specs:{'Total Capacity':'17.66 cu. ft.','Width':'28 in.','Height':'67.4 in.','Depth':'31.6 in.'},
+        images:['https://images.test/WRT518SZFM.png'],
+        image_candidates:['https://images.test/WRT518SZFM.png'],
+        image_url:'https://images.test/WRT518SZFM.png',
+        selected_image:'https://images.test/WRT518SZFM.png',
+        source_url:`https://manufacturer.test/${model}`,
+        detail_sources:[`https://manufacturer.test/${model}`]
+      });
+    }
+
+    if(url.pathname==='/api/market_price'){
+      return json(route,200,{
+        status:'found',
+        current_price:749,
+        sale_price:749,
+        regular_price:899,
+        source_url:'https://retailer.test/WRT518SZFM',
+        source_host:'retailer.test',
+        confidence:'high'
+      });
+    }
+
+    if(url.pathname==='/api/shipments'){
+      const id=url.searchParams.get('id')||'';
+      if(method==='GET'&&id){
+        if(this.deleted.has(id))return json(route,410,{deleted:true,id});
+        const current=this.shipments.get(id);
+        if(!current)return json(route,404,{error:'Shipment not found'});
+        return json(route,200,{configured:true,shipment:this.shipmentRow(current.snapshot,current.savedAt,true)});
+      }
+      if(method==='GET'){
+        return json(route,200,{
+          configured:true,
+          shipments:this.listShipments(),
+          deleted_ids:[...this.deleted]
+        });
+      }
+      if(method==='DELETE'){
+        this.shipments.delete(id);
+        this.deleted.add(id);
+        return json(route,200,{configured:true,deleted:true,id});
+      }
+      if(method==='POST'){
+        const body=JSON.parse(request.postData()||'{}');
+        const snapshot=structuredClone(body.snapshot||{});
+        const manifestId=String(snapshot.manifestId||'');
+        if(!manifestId)return json(route,400,{error:'Missing manifest id'});
+        const current=this.shipments.get(manifestId);
+        if(current?.snapshot?.workflow?.completedAt||current?.snapshot?.workflow?.syncedAt){
+          return json(route,200,{
+            configured:true,
+            saved:true,
+            immutable:true,
+            shipment:this.shipmentRow(current.snapshot,current.savedAt,true)
+          });
+        }
+        const base=String(body.base_revision||'');
+        if(current&&base!==current.savedAt){
+          return json(route,409,{
+            configured:true,
+            conflict:true,
+            shipment:this.shipmentRow(current.snapshot,current.savedAt,true)
+          });
+        }
+        const savedAt=this.nextRevision();
+        snapshot.savedAt=savedAt;
+        this.shipments.set(manifestId,{snapshot,savedAt});
+        return json(route,200,{
+          configured:true,
+          saved:true,
+          shipment:this.shipmentRow(snapshot,savedAt,true)
+        });
+      }
+    }
+
+    if(url.pathname==='/api/woo'&&method==='POST'){
+      const body=JSON.parse(request.postData()||'{}');
+      const sku=String(body.model||'').toUpperCase();
+      this.wooCalls.push(structuredClone(body));
+      let product=this.products.get(sku);
+      if(!product){
+        product={id:++this.productId,sku,date_created:'2026-09-18T12:00:00'};
+      }
+      product={
+        ...product,
+        name:body.title||sku,
+        description:body.description||'',
+        overview:body.description||'',
+        regular_price:body.regular_price??'',
+        sale_price:body.sale_price??'',
+        status:'publish',
+        images:(body.images||[]).filter(Boolean),
+        stock_quantity:Number(body.quantity)||1,
+        permalink:`https://store.test/product/${sku.toLowerCase()}`
+      };
+      this.products.set(sku,product);
+      return json(route,200,{...productView(product),live:true,created:true});
+    }
+
+    if(url.pathname==='/api/products'&&method==='GET'){
+      const rows=[...this.products.values()].map(productView);
+      return json(route,200,{
+        configured:true,
+        writable:true,
+        products:rows,
+        total:rows.length,
+        total_pages:1,
+        page:1
+      });
+    }
+
+    if(url.pathname==='/api/price'&&method==='POST'){
+      const body=JSON.parse(request.postData()||'{}');
+      const sku=String(body.model||'').toUpperCase();
+      const product=this.products.get(sku)||[...this.products.values()].find(p=>Number(p.id)===Number(body.product_id));
+      if(!product)return json(route,404,{error:'Product not found'});
+      product.regular_price=body.regular_price??'';
+      product.sale_price=body.sale_price??'';
+      this.products.set(product.sku,product);
+      return json(route,200,{...productView(product),live:true});
+    }
+
+    if(url.pathname==='/api/product'&&method==='POST'){
+      const body=JSON.parse(request.postData()||'{}');
+      const product=[...this.products.values()].find(p=>Number(p.id)===Number(body.product_id))||this.products.get(String(body.model||'').toUpperCase());
+      if(!product)return json(route,404,{error:'Product not found'});
+      if(Object.hasOwn(body,'name'))product.name=String(body.name||'').trim();
+      if(Object.hasOwn(body,'description')){product.description=String(body.description||'');product.overview=product.description;}
+      if(Array.isArray(body.images))product.images=body.images.map(image=>image.src||image).filter(Boolean);
+      return json(route,200,{live:true,product:productView(product)});
+    }
+
+    if(url.pathname==='/api/images'&&method==='POST'){
+      return json(route,200,{id:'mock-image',url:'https://images.test/uploaded.jpg',content_type:'image/jpeg',bytes:128});
+    }
+
+    if(url.pathname==='/api/public_inventory'){
+      const rows=[...this.products.values()].map(productView);
+      return json(route,200,{products:rows,total:rows.length});
+    }
+
+    return json(route,200,{ok:true,configured:true,writable:true});
+  }
+}
+
+async function installMockRoutes(context,backend){
+  await context.route('**/xlsx.full.min.js',route=>route.fulfill({
+    status:200,
+    contentType:'application/javascript',
+    headers:{'access-control-allow-origin':'*'},
+    body:XLSX_BUNDLE
+  }));
+  await context.route('**/@imgly/background-removal@1.7.0/+esm',route=>route.fulfill({
+    status:200,
+    contentType:'application/javascript',
+    headers:{'access-control-allow-origin':'*'},
+    body:'export async function removeBackground(blob){ return blob; } export default removeBackground;'
+  }));
+  await context.route('https://images.test/**',route=>route.fulfill({
+    status:200,
+    contentType:'image/png',
+    headers:{'access-control-allow-origin':'*'},
+    body:PIXEL_PNG
+  }));
+  await context.route('https://manufacturer.test/**',route=>route.fulfill({status:200,body:'verified product source'}));
+  await context.route('https://retailer.test/**',route=>route.fulfill({status:200,body:'retailer source'}));
+  await context.route('**/api/**',route=>backend.handle(route));
+}
+
+async function waitForApp(page){
+  await page.goto('/');
+  await page.waitForFunction(()=>document.body.classList.contains('auth-locked')===false);
+  await page.waitForFunction(()=>typeof window.premierRuntime==='object'&&document.getElementById('dashboard'));
+}
+
+async function startShipmentFromDashboard(page){
+  await page.locator('#dv2Actions [data-go="landing"]').click();
+  await page.locator('#landing [data-go="upload"]').click();
+  await page.locator('#manifestFile').setInputFiles({
+    name:'dad-smoke-manifest.csv',
+    mimeType:'text/csv',
+    buffer:Buffer.from(
+      'Brand,Item,Description,Model Number,MSRP,Cost\n'+
+      'Whirlpool,Refrigerator,Top freezer refrigerator,WRT518SZFM,899,510\n'
+    )
+  });
+  await page.locator('#processManifest').click();
+  await page.waitForSelector('#home.active');
+  await page.waitForFunction(()=>state?.enrichment?.WRT518SZFM?.status==='found'&&researchRunning===false);
+}
+
+module.exports={MockPremierBackend,installMockRoutes,waitForApp,startShipmentFromDashboard,PIXEL_PNG};

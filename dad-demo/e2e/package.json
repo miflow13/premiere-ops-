@@ -1,0 +1,14 @@
+{
+  "name": "premier-intake-e2e",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "test": "playwright test",
+    "test:smoke": "playwright test tests/dad-workflow.spec.js",
+    "test:concurrency": "playwright test tests/two-device.spec.js"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.55.0",
+    "xlsx": "0.18.5"
+  }
+}

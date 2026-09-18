@@ -148,13 +148,8 @@ async function miSubmit(event){
 
   try{
     if(state?.units?.length){
-      save();
-      if(typeof sharedFlushShipment==='function'){
-        try{await sharedFlushShipment();}catch{}
-      }
-      if(typeof upsertManifestHistory==='function'){
-        upsertManifestHistory('manual-item');
-      }
+      save({reason:'manual-item-switch',immediate:true});
+      try{await window.premierRuntime?.emitAsync('shipment:flush',{reason:'manual-item-switch',manifestId:state.manifestId});}catch{}
     }
 
     if(typeof clearSessionPhotos==='function')clearSessionPhotos();
@@ -191,7 +186,7 @@ async function miSubmit(event){
     selectedManifest=null;
     priceIndex=0;
     unitIndex=0;
-    save();
+    save({reason:'manual-item'});
     closeIndividualItem();
     show('catalog');
     toast(`${qty} item${qty===1?'':'s'} added · researching ${model}`);

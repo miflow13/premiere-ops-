@@ -1,11 +1,5 @@
 const PREMIER_SHARED_PERSISTENCE_VERSION=3;
 
-const spBaseSave=save;
-const spBaseLoadManifestHistory=loadManifestHistory;
-const spBaseSaveManifestHistory=saveManifestHistory;
-const spBaseRenderManifestHistory=renderManifestHistory;
-const spBaseResumeManifest=resumeManifest;
-const spBaseSaveFinishLater=saveFinishLater;
 
 let sharedPersistenceConfigured=false;
 window.PREMIER_SHARED_STORAGE_CONFIGURED=false;
@@ -21,8 +15,8 @@ function sharedDateValue(value){
   return Number.isFinite(t)?t:0;
 }
 
-function sharedMergedHistory(){
-  const local=spBaseLoadManifestHistory()
+function sharedMergedHistory(localRows=loadLocalManifestHistory()){
+  const local=(Array.isArray(localRows)?localRows:[])
     .filter(row=>!sharedDeletedIds.has(row.id));
 
   if(!sharedPersistenceConfigured){
@@ -61,9 +55,7 @@ function sharedMergedHistory(){
 }
 
 
-loadManifestHistory=function(){
-  return sharedMergedHistory();
-};
+window.premierRuntime?.on('history:load',rows=>sharedMergedHistory(rows));
 
 function sharedSetUi(){
   const meta=document.getElementById('homeMeta');
@@ -186,8 +178,8 @@ async function sharedApplyRemoteSnapshot(remote,{notify=true,preservePhotos=fals
 
   try{localStorage.setItem(PREMIER_ACTIVE_KEY,JSON.stringify(state));}catch{}
 
-  const localRows=spBaseLoadManifestHistory().filter(row=>row.id!==state.manifestId);
-  spBaseSaveManifestHistory([
+  const localRows=loadLocalManifestHistory().filter(row=>row.id!==state.manifestId);
+  saveManifestHistory([
     {
       ...remote,
       snapshot:cloneJson(state),
@@ -204,7 +196,7 @@ async function sharedApplyRemoteSnapshot(remote,{notify=true,preservePhotos=fals
   sharedDirty=false;
 
   if(currentScreen==='home')updateStats();
-  else if(currentScreen==='history')spBaseRenderManifestHistory();
+  else if(currentScreen==='history')renderManifestHistory({refresh:false});
   else if(currentScreen==='catalog')renderCatalog();
   else if(currentScreen==='review')renderReview();
   else if(currentScreen==='prices')renderPrice();
@@ -215,7 +207,7 @@ async function sharedApplyRemoteSnapshot(remote,{notify=true,preservePhotos=fals
 }
 
 function sharedWriteLocalRows(rows){
-  spBaseSaveManifestHistory(
+  saveManifestHistory(
     rows
       .filter(row=>!sharedDeletedIds.has(row.id))
       .slice(0,PREMIER_HISTORY_LIMIT)
@@ -223,7 +215,7 @@ function sharedWriteLocalRows(rows){
 }
 
 function sharedMarkLocalSynced(id,savedAt=''){
-  const rows=spBaseLoadManifestHistory();
+  const rows=loadLocalManifestHistory();
   let changed=false;
   const next=rows.map(row=>{
     if(row.id!==id)return row;
@@ -238,7 +230,7 @@ function sharedMarkLocalSynced(id,savedAt=''){
 }
 
 function sharedDropLocalId(id){
-  const rows=spBaseLoadManifestHistory().filter(row=>row.id!==id);
+  const rows=loadLocalManifestHistory().filter(row=>row.id!==id);
   sharedWriteLocalRows(rows);
 }
 
@@ -260,8 +252,8 @@ function sharedRekeyUnsyncedActive(oldId,reason='sync identity reset'){
   sharedDeletedIds.delete(newId);
 
   // Remove the temporary local-history row under the rejected identity.
-  const local=spBaseLoadManifestHistory().filter(row=>row.id!==oldId);
-  spBaseSaveManifestHistory(local);
+  const local=loadLocalManifestHistory().filter(row=>row.id!==oldId);
+  saveManifestHistory(local);
 
   state.manifestId=newId;
   delete state.sharedRevision;
@@ -347,7 +339,7 @@ async function sharedRefreshHistory(render=true){
 
     // Remove locally cached rows the server says are deleted.
     if(sharedDeletedIds.size){
-      const local=spBaseLoadManifestHistory();
+      const local=loadLocalManifestHistory();
       sharedWriteLocalRows(local.filter(row=>!sharedDeletedIds.has(row.id)));
       if(state?.manifestId&&sharedDeletedIds.has(state.manifestId)){
         const activeId=state.manifestId;
@@ -366,7 +358,7 @@ async function sharedRefreshHistory(render=true){
 
     await sharedAdoptRemoteActiveIfNewer();
     sharedSetUi();
-    if(render&&currentScreen==='history')spBaseRenderManifestHistory();
+    if(render&&currentScreen==='history')renderManifestHistory({refresh:false});
     return result;
   }catch(error){
     sharedPersistenceConfigured=false;
@@ -488,11 +480,11 @@ async function sharedFlushShipment(){
 }
 
 
-save=function(){
-  spBaseSave();
+window.premierRuntime?.on('state:after-save',({meta})=>{
+  if(meta?.shared===false)return;
   sharedDirty=true;
-  sharedScheduleSave();
-};
+  sharedScheduleSave(meta?.immediate?0:undefined);
+});
 
 async function sharedFetchShipment(id){
   const response=await fetch('/api/shipments?id='+encodeURIComponent(id),{cache:'no-store'});
@@ -507,7 +499,8 @@ async function sharedFetchShipment(id){
   return result.shipment;
 }
 
-resumeManifest=async function(id){
+window.premierRuntime?.on('history:resume:before',async context=>{
+  const id=context.id;
   if(sharedPersistenceConfigured){
     try{
       const remote=await sharedFetchShipment(id);
@@ -516,8 +509,8 @@ resumeManifest=async function(id){
         snapshot.sharedRevision=remote.savedAt||snapshot.sharedRevision||'';
         snapshot.sharedEverSynced=true;
         snapshot.savedAt=remote.savedAt||snapshot.savedAt||'';
-        const local=spBaseLoadManifestHistory().filter(item=>item.id!==id);
-        spBaseSaveManifestHistory([
+        const local=loadLocalManifestHistory().filter(item=>item.id!==id);
+        saveManifestHistory([
           {
             ...remote,
             snapshot,
@@ -529,10 +522,11 @@ resumeManifest=async function(id){
         ]);
       }
     }catch(error){
+      context.handled=true;
       if(error.deleted){
         sharedClearActiveDeleted(error.id||id,false);
         toast('That shipment was deleted on another device.');
-        spBaseRenderManifestHistory();
+        renderManifestHistory({refresh:false});
         return;
       }
       toast(error.message||'Could not load shared shipment');
@@ -544,74 +538,54 @@ resumeManifest=async function(id){
       try{
         const remote=await sharedFetchShipment(id);
         if(remote?.snapshot){
-          const local=spBaseLoadManifestHistory().filter(item=>item.id!==id);
-          spBaseSaveManifestHistory([{...remote,_remoteNewer:false},...local]);
+          const snapshot=sharedNormalizeSnapshot(remote.snapshot);
+          snapshot.sharedRevision=remote.savedAt||snapshot.sharedRevision||'';
+          snapshot.sharedEverSynced=true;
+          snapshot.savedAt=remote.savedAt||snapshot.savedAt||'';
+          const local=loadLocalManifestHistory().filter(item=>item.id!==id);
+          saveManifestHistory([{...remote,snapshot,_remoteNewer:false,_sharedSynced:true,_sharedSavedAt:remote.savedAt||''},...local]);
         }
       }catch(error){
+        context.handled=true;
         toast(error.message||'Could not load shipment');
-        return;
       }
     }
   }
-
-  return spBaseResumeManifest(id);
-};
+});
 
 
-deleteManifest=async function(id,name='Shipment'){
-  const rows=loadManifestHistory();
-  const row=rows.find(item=>item.id===id);
-  if(!row)return;
-
-  if(!confirm(
-    `Delete "${name}" from Manifest History?\n\nThis removes the shared shipment for signed-in Premier staff. Products already published to WooCommerce are not deleted.`
-  ))return;
-
-  const deletingActive=Boolean(state?.units?.length&&state.manifestId===id);
-  if(deletingActive){
-    clearSessionPhotos();
-    localStorage.removeItem(PREMIER_ACTIVE_KEY);
-    state=null;selectedManifest=null;priceIndex=0;unitIndex=0;
-    if(typeof manifestFile!=='undefined'&&manifestFile)manifestFile.value='';
-    const fileName=document.getElementById('fileName');
-    if(fileName)fileName.textContent='';
-    if(typeof processManifest!=='undefined'&&processManifest)processManifest.style.display='none';
-  }
-
-  spBaseSaveManifestHistory(spBaseLoadManifestHistory().filter(item=>item.id!==id));
-  sharedRemoteRows=sharedRemoteRows.filter(item=>item.id!==id);
-  await deletePhotosForManifest(id);
-
+window.premierRuntime?.on('history:delete:before',context=>{
   if(sharedPersistenceConfigured){
-    try{
-      const response=await fetch('/api/shipments?id='+encodeURIComponent(id),{
-        method:'DELETE',
-        cache:'no-store'
-      });
-      const result=await response.json();
-      if(!response.ok)throw new Error(result.error||'Could not delete shared shipment');
-      sharedDeletedIds.add(id);
-    }catch(error){
-      console.warn(error);
-      toast('Deleted locally, but shared delete needs retry');
-    }
+    context.confirmMessage=`Delete "${context.name}" from Manifest History?\n\nThis removes the shared shipment for signed-in Premier staff. Products already published to WooCommerce are not deleted.`;
   }
+});
 
-  refreshPersistenceControls();
-  spBaseRenderManifestHistory();
-  if(deletingActive)show('landing');
-  toast('Manifest deleted');
-};
+window.premierRuntime?.on('history:delete:after',async context=>{
+  const id=context.id;
+  sharedRemoteRows=sharedRemoteRows.filter(item=>item.id!==id);
+  if(!sharedPersistenceConfigured)return;
 
-saveFinishLater=function(){
-  spBaseSaveFinishLater();
-  sharedFlushShipment();
-};
+  try{
+    const response=await fetch('/api/shipments?id='+encodeURIComponent(id),{
+      method:'DELETE',
+      cache:'no-store'
+    });
+    const result=await response.json();
+    if(!response.ok)throw new Error(result.error||'Could not delete shared shipment');
+    sharedDeletedIds.add(id);
+  }catch(error){
+    console.warn(error);
+    context.warning='Deleted locally, but shared delete needs retry';
+  }
+});
 
-renderManifestHistory=function(){
-  spBaseRenderManifestHistory();
-  sharedRefreshHistory(true);
-};
+window.premierRuntime?.on('shipment:flush',()=>{
+  return sharedFlushShipment();
+});
+
+window.premierRuntime?.on('render:history:after',({refresh})=>{
+  if(refresh)sharedRefreshHistory(true);
+});
 
 window.addEventListener('pagehide',()=>{
   if(!sharedPersistenceConfigured||!state?.units?.length||!navigator.sendBeacon)return;

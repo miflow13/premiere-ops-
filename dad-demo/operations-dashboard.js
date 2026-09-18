@@ -114,10 +114,17 @@ function renderOperationsDashboard(){
   if(!history.length)recent.innerHTML='<div class="ops-empty">No manifest history yet.</div>';
   else recent.innerHTML=`<div class="ops-list">${history.map(row=>`<button class="ops-list-row ops-manifest-row" data-manifest-id="${escAttr(row.id)}"><span>📄</span><div><strong>${escapeHtml(row.shipmentName||'Shipment')}</strong><small>${row.units||0} units · ${escapeHtml(row.progress?.label||'Saved')}</small></div><b>›</b></button>`).join('')}</div>`;
   recent.querySelectorAll('[data-manifest-id]').forEach(btn=>btn.onclick=()=>typeof resumeManifest==='function'?resumeManifest(btn.dataset.manifestId):show('history'));
+  window.premierRuntime?.emit('render:operations-dashboard:after',{metrics});
 }
 
 async function loadOperationsDashboard(force=false){
-  ensureOperationsDashboard();if(opsDashboardState.loading)return;if(opsDashboardState.lastLoaded&&!force&&Date.now()-opsDashboardState.lastLoaded<60000){renderOperationsDashboard();return;}
+  ensureOperationsDashboard();
+  const loadContext={force,handled:false,value:undefined};
+  await window.premierRuntime?.emitAsync('operations-dashboard:load:before',loadContext);
+  if(loadContext.handled)return loadContext.value;
+  if(opsDashboardState.loading)return;
+  if(opsDashboardState.lastLoaded&&!force&&Date.now()-opsDashboardState.lastLoaded<60000){renderOperationsDashboard();return;}
+  opsDashboardState.source='woocommerce-api';
   opsDashboardState.loading=true;opsDashboardState.error='';document.getElementById('opsRefresh').disabled=true;document.getElementById('opsRefresh').textContent='Refreshing…';
   try{
     let page=1,all=[],configured=true,total=0,totalPages=1;
@@ -132,8 +139,10 @@ async function loadOperationsDashboard(force=false){
   finally{opsDashboardState.loading=false;const btn=document.getElementById('opsRefresh');btn.disabled=false;btn.textContent='Refresh Dashboard';renderOperationsDashboard();}
 }
 
-const opsBaseShow=show;
-show=function(id){ensureOperationsDashboard();opsBaseShow(id);if(id==='dashboard')loadOperationsDashboard(false);};
+window.premierRuntime?.on('route:after',({to})=>{
+  ensureOperationsDashboard();
+  if(to==='dashboard')loadOperationsDashboard(false);
+});
 
 const opsBrand=document.getElementById('brandHome');if(opsBrand)opsBrand.onclick=()=>show('dashboard');
 const opsTopNew=document.getElementById('newManifest');if(opsTopNew)opsTopNew.onclick=()=>show('landing');

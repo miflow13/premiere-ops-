@@ -1,0 +1,73 @@
+const fs=require('node:fs');
+const path=require('node:path');
+
+const root=path.resolve(__dirname,'..');
+const gate=fs.readFileSync(path.join(root,'access-gate.js'),'utf8');
+const localScripts=[...gate.matchAll(/'\.\/([^']+\.js)'/g)].map(match=>match[1]);
+const failures=[];
+
+// These functions still replace an older implementation intentionally, but
+// there must be exactly one declared owner while the refactor is incremental.
+const singleOwnerAssignments=new Map([
+  ['renderCatalog','product-details-v3.js'],
+  ['enrichModel','product-details-v3.js'],
+  ['renderPricingList','pricing-tools.js'],
+]);
+
+// These lifecycles have already been migrated to explicit runtime hooks.
+// Reintroducing a function-replacement wrapper is a regression.
+const hookOwnedFunctions=[
+  'show',
+  'save',
+  'renderReview',
+  'renderUnit',
+  'renderPhotoStatus',
+  'renderLiveStoreRows',
+  'renderOperationsDashboard',
+  'renderGuidedDashboard',
+  'renderLanding',
+  'renderPrice',
+  'renderFixes',
+  'renderCustomerPreview',
+  'updateStats',
+  'savePriceInput',
+  'updateLiveWebsiteProduct',
+  'handleFrontPhoto',
+  'handleSimplePhoto',
+  'removePhoto',
+  'restorePhotosForManifest',
+  'refreshPersistenceControls',
+  'loadLiveStorePrices',
+  'loadOperationsDashboard',
+  'loadManifestHistory',
+  'renderManifestHistory',
+  'resumeManifest',
+  'deleteManifest',
+];
+
+for(const relative of localScripts){
+  const file=path.join(root,relative);
+  const source=fs.readFileSync(file,'utf8');
+
+  for(const fn of hookOwnedFunctions){
+    const pattern=new RegExp(`\\b${fn}\\s*=\\s*(?:async\\s+)?function\\b`);
+    if(pattern.test(source)){
+      failures.push(`${relative}: replaces ${fn}() instead of using its lifecycle hook`);
+    }
+  }
+
+  for(const [fn,owner] of singleOwnerAssignments){
+    const pattern=new RegExp(`\\b${fn}\\s*=\\s*(?:async\\s+)?function\\b`);
+    if(pattern.test(source)&&relative!==owner){
+      failures.push(`${relative}: reassigns ${fn}(); owner is ${owner}`);
+    }
+  }
+}
+
+if(failures.length){
+  console.error('Frontend architecture guard failed:');
+  for(const failure of failures)console.error(' - '+failure);
+  process.exit(1);
+}
+
+console.log(`Frontend architecture guard passed for ${localScripts.length} application scripts`);

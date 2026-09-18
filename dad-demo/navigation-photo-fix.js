@@ -97,35 +97,20 @@ function npRefreshPhotoScreen(){
   npRenderUnitOverview();npRenderMainPhotoFallback();
 }
 
-const npBaseRenderUnit=renderUnit;
-renderUnit=function(){
-  npBaseRenderUnit();
+window.premierRuntime?.on('render:unit:after',()=>{
   npRenderUnitOverview();
   npRenderMainPhotoFallback();
-};
+});
 
-const npBaseShow=show;
-show=function(id){
-  npBaseShow(id);
+window.premierRuntime?.on('route:after',({to})=>{
   npEnsureHeader();
-  if(id==='photos')setTimeout(npRefreshPhotoScreen,0);
-};
+  if(to==='photos')setTimeout(npRefreshPhotoScreen,0);
+});
 
-if(typeof refreshPersistenceControls==='function'){
-  const npBaseRefreshControls=refreshPersistenceControls;
-  refreshPersistenceControls=function(){
-    npBaseRefreshControls();
-    npEnsureHeader();
-  };
-}
-if(typeof restorePhotosForManifest==='function'){
-  const npBaseRestorePhotos=restorePhotosForManifest;
-  restorePhotosForManifest=async function(manifestId){
-    const result=await npBaseRestorePhotos(manifestId);
-    if(currentScreen==='photos'&&state?.units?.length)renderUnit();
-    return result;
-  };
-}
+window.premierRuntime?.on('persistence:controls:after',()=>npEnsureHeader());
+window.premierRuntime?.on('photos:restored',()=>{
+  if(currentScreen==='photos'&&state?.units?.length)renderUnit();
+});
 
 const npCss=document.createElement('style');
 npCss.textContent=`

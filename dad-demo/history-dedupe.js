@@ -1,7 +1,3 @@
-const hdRawLoadManifestHistory=loadManifestHistory;
-const hdRawSaveManifestHistory=saveManifestHistory;
-const hdRawManifestIdentity=manifestIdentity;
-
 function stableManifestSource(snapshot){
   if(!snapshot?.units?.length)return '';
   return snapshot.units.map(u=>[
@@ -40,57 +36,40 @@ function mergedHistoryRows(rows){
     newest.id=existing.id||row.id||newest.id;
     newest.fingerprint=fp;
     newest.firstImportedAt=existing.firstImportedAt||row.firstImportedAt||oldestImported;
-    newest.uploadCount=(Number(existing.uploadCount)||1)+(Number(row.uploadCount)||1);
+    newest.uploadCount=Math.max(Number(existing.uploadCount)||1,Number(row.uploadCount)||1)+1;
     if(newest.snapshot){newest.snapshot.manifestId=newest.id;newest.snapshot.manifestFingerprint=fp;}
     map.set(fp,newest);
   }
   return [...map.values()].sort((a,b)=>(new Date(b.savedAt||0).getTime()||0)-(new Date(a.savedAt||0).getTime()||0));
 }
 
-loadManifestHistory=function(){
-  const merged=mergedHistoryRows(hdRawLoadManifestHistory());
-  return merged;
-};
-saveManifestHistory=function(rows){
-  hdRawSaveManifestHistory(mergedHistoryRows(rows));
-};
-manifestIdentity=function(snapshot=state){
-  if(!snapshot)return '';
+window.premierRuntime?.on('history:load',rows=>mergedHistoryRows(rows));
+window.premierRuntime?.on('history:save',rows=>mergedHistoryRows(rows));
+
+window.premierRuntime?.on('manifest:identity',(currentId,{snapshot})=>{
+  if(!snapshot)return currentId;
   const fp=manifestContentFingerprint(snapshot);
-  if(!fp)return hdRawManifestIdentity(snapshot);
-  const history=mergedHistoryRows(hdRawLoadManifestHistory());
-  const sameById=history.find(row=>row.id===snapshot.manifestId&&rowFingerprint(row)===fp);
-  const sameByContent=history.find(row=>rowFingerprint(row)===fp);
+  if(!fp)return currentId;
   snapshot.manifestFingerprint=fp;
-  snapshot.manifestId=(sameById||sameByContent)?.id||snapshot.manifestId||`manifest-${fp}`;
-  return snapshot.manifestId;
-};
+  const history=mergedHistoryRows(loadLocalManifestHistory());
+  const sameById=history.find(row=>row.id===currentId&&rowFingerprint(row)===fp);
+  const sameByContent=history.find(row=>rowFingerprint(row)===fp);
+  return (sameById||sameByContent)?.id||currentId||`manifest-${fp}`;
+});
 
-const hdBaseUpsert=upsertManifestHistory;
-upsertManifestHistory=function(reason='autosave'){
-  if(!state?.units?.length)return;
-  manifestIdentity(state);
-  hdBaseUpsert(reason);
-  const rows=loadManifestHistory();
-  const current=rows.find(row=>row.id===state.manifestId);
-  if(current){
-    current.fingerprint=state.manifestFingerprint;
-    current.uploadCount=Math.max(1,Number(current.uploadCount)||1);
-    current.snapshot.manifestFingerprint=state.manifestFingerprint;
-    saveManifestHistory(rows);
-  }
-};
-
-const hdBaseRenderHistory=renderManifestHistory;
-renderManifestHistory=function(){
-  hdBaseRenderHistory();
+window.premierRuntime?.on('render:history:after',({rows})=>{
   document.querySelectorAll('#manifestHistoryList .mh-card').forEach((card,index)=>{
-    const row=loadManifestHistory()[index];
+    const row=rows?.[index];
     if(!row||Number(row.uploadCount)<=1)return;
     const small=card.querySelector('small');
-    if(small)small.textContent+=` · same manifest combined ${row.uploadCount} times`;
+    if(small&&!small.dataset.dedupeNote){
+      small.dataset.dedupeNote='1';
+      small.textContent+=` · same manifest combined ${row.uploadCount} times`;
+    }
   });
-};
+});
 
-// Migrate any duplicate browser history immediately without touching the active shipment.
-try{saveManifestHistory(hdRawLoadManifestHistory());}catch(error){console.warn('Could not merge duplicate manifest history',error);}
+// One-time local cleanup. This uses the persistence owner's save path, so the
+// same transform runs for future writes without replacing its functions.
+try{saveManifestHistory(loadLocalManifestHistory());}
+catch(error){console.warn('Could not merge duplicate manifest history',error);}

@@ -2,7 +2,7 @@ name: Premier Intake code checks
 
 on:
   push:
-    branches: [main]
+    branches: [main, "refactor/**", "test/**"]
     paths:
       - "dad-demo/**/*.py"
       - "dad-demo/**/*.js"
@@ -26,3 +26,7 @@ jobs:
           for file in dad-demo/*.js; do
             node --check "$file"
           done
+      - name: Run frontend runtime smoke test
+        run: node dad-demo/tests/runtime_smoke.js
+      - name: Enforce frontend architecture boundaries
+        run: node dad-demo/tests/architecture_guard.js
