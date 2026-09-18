@@ -114,9 +114,7 @@ PremierHooks.on('screen:shown',({id})=>{
   }
 });
 
-const gdBaseRenderPrice=renderPrice;
-renderPrice=function(){
-  gdBaseRenderPrice();
+PremierHooks.on('price:rendered',()=>{
   const retail=document.getElementById('retail'),premier=document.getElementById('premier');
   if(retail){
     retail.readOnly=true;retail.classList.add('gd-readonly');
@@ -131,18 +129,16 @@ renderPrice=function(){
   const done=document.getElementById('priceDone');if(done?.style.display!=='none'){
     const btn=done.querySelector('.btn');if(btn){btn.textContent='Continue to Photos';btn.onclick=()=>show('photos');}
   }
-};
+});
 
-const gdBaseRenderReview=renderReview;
-renderReview=function(){
-  gdBaseRenderReview();
+PremierHooks.on('review:rendered',()=>{
   const button=document.querySelector('#review .wf-review-complete');if(button){
     const workflow=ensureWorkflowState();
     button.textContent=workflow.reviewed?'✓ Reviewed — Continue to Pricing':'Looks Good — Continue to Pricing';
     button.className='btn primary wide wf-review-complete';
     button.onclick=()=>{workflow.reviewed=true;save();toast('Shipment reviewed');show('prices');};
   }
-};
+});
 
 const gdNextUnit=document.getElementById('nextUnit');
 if(gdNextUnit)gdNextUnit.onclick=()=>{
@@ -153,8 +149,7 @@ if(gdNextUnit)gdNextUnit.onclick=()=>{
   else{toast('Photos complete');show('home');}
 };
 
-const gdBaseUpdateStats=updateStats;
-updateStats=function(){gdBaseUpdateStats();renderGuidedDashboard();};
+PremierHooks.on('stats:updated',()=>renderGuidedDashboard());
 
 const guidedCss=document.createElement('style');guidedCss.textContent=`
 .gd-dashboard{display:grid;gap:13px;margin-top:14px}.gd-hero{display:flex;align-items:center;justify-content:space-between;gap:18px;border-color:#cfdce7;background:linear-gradient(145deg,#fff,#f8fbfd)}.gd-hero.gd-done{border-color:#b5ddc4;background:linear-gradient(145deg,#f8fffa,#eef9f2)}.gd-hero-copy strong{display:block;font-size:22px;margin-top:3px}.gd-hero-copy p{margin:5px 0 0;color:var(--muted);font-size:13px;line-height:1.45}.gd-hero .btn{min-width:245px}.gd-progress{padding:16px}.gd-progress-head{display:flex;align-items:center;justify-content:space-between;gap:12px}.gd-progress-head strong{display:block;font-size:15px}.gd-progress-head span{display:block;color:var(--muted);font-size:11px;margin-top:2px}.gd-progress-head b{font-size:20px;color:var(--navy)}.gd-bar{height:8px;background:#e8edf1;border-radius:999px;overflow:hidden;margin:12px 0 14px}.gd-bar span{display:block;height:100%;background:var(--good);border-radius:999px;transition:width .25s}.gd-steps{display:grid;gap:7px}.gd-step{width:100%;display:grid;grid-template-columns:38px 1fr auto;align-items:center;gap:10px;border:1px solid var(--line);border-radius:13px;background:#fff;padding:10px 12px;text-align:left}.gd-step-icon{width:32px;height:32px;border-radius:999px;background:#eef3f7;color:var(--navy);display:grid;place-items:center;font-size:12px;font-weight:950}.gd-step.done .gd-step-icon{background:var(--goodbg);color:var(--good)}.gd-step-copy b{display:block;font-size:13px}.gd-step-copy small{display:block;color:var(--muted);font-size:10px;margin-top:2px}.gd-step-arrow{color:#98a2ad;font-size:20px}.gd-old-tasks{display:none!important}.gd-old-stats{margin-top:13px}.gd-readonly{background:#f5f7f9!important;border-color:#e1e6ea!important;color:#52606d}.gd-edit-retail{border:0;background:transparent;color:var(--blue);font-size:10px;font-weight:900;margin-left:8px;padding:0}.price .field:first-of-type .hint:before{content:'Already filled from the manifest. ';font-weight:800;color:var(--good)}#catalog .sticky-actions{margin-top:20px}@media(max-width:760px){.gd-hero{flex-direction:column;align-items:stretch}.gd-hero .btn{min-width:0}.gd-progress-head{align-items:flex-start}.gd-step{grid-template-columns:34px 1fr auto}.gd-old-stats{display:none!important}}
