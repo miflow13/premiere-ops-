@@ -28,9 +28,9 @@ function dv2Ensure(){
 }
 function dv2Today(){
   const w=document.getElementById('dv2Today');if(!w)return;
-  const items=typeof diAttentionItems==='function'?diAttentionItems():[],active=Boolean(state?.units?.length),action=typeof diPrimaryAction==='function'?diPrimaryAction():{label:'New Shipment',go:'landing'};
+  const items=typeof diAttentionItems==='function'?diAttentionItems():[],complete=typeof shipmentIsComplete==='function'&&shipmentIsComplete(),active=Boolean(state?.units?.length)&&!complete,action=typeof diPrimaryAction==='function'?diPrimaryAction():{label:'New Shipment',go:'landing'};
   const total=items.reduce((s,x)=>s+(Number(x.count)||0),0),products=Number(opsDashboardState?.total)||opsDashboardState?.products?.length||0,connected=opsDashboardState?.source==='woocommerce-api';
-  let title='Everything looks caught up',detail=active?(state.shipmentName||'Current shipment')+' is ready to continue.':'No active shipment needs your attention.';
+  let title=complete?'Shipment complete':'Everything looks caught up',detail=complete?(state.shipmentName||'Shipment')+' is saved in History. Website changes can be made from Website Inventory.':active?(state.shipmentName||'Current shipment')+' is ready to continue.':'No active shipment needs your attention.';
   if(total){title=total+' thing'+(total===1?'':'s')+' need attention';detail=active?(state.shipmentName||'Current shipment')+' has unfinished work.':'There is saved work to review.';}else if(active)title='Shipment is moving along';
   const status=connected?products+' live product'+(products===1?'':'s')+' · WooCommerce connected':opsDashboardState?.source==='public-site'?products+' live listings · website connected':'Website data loading';
   const chips=items.length?'<div class="dv2-chips">'+items.slice(0,3).map(x=>'<button data-go="'+x.go+'"><b>'+x.count+'</b> '+escapeHtml(x.label)+'</button>').join('')+'</div>':'';
@@ -38,7 +38,7 @@ function dv2Today(){
   w.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>show(b.dataset.go));
 }
 function dv2Actions(){
-  const w=document.getElementById('dv2Actions');if(!w)return;const active=Boolean(state?.units?.length);
+  const w=document.getElementById('dv2Actions');if(!w)return;const complete=typeof shipmentIsComplete==='function'&&shipmentIsComplete(),active=Boolean(state?.units?.length)&&!complete;
   const items=[
     active?['▶','Continue Shipment','Return to current work','home',1,'go']:['📦','New Shipment','Import a manifest','landing',1,'go'],
     ['＋','Add Individual Item','One appliance · no manifest needed','manual-item',0,'action'],
@@ -83,11 +83,11 @@ function dv2Recent(){
 }
 function dv2MobileNav(){
   if(document.getElementById('dv2MobileNav'))return;const n=document.createElement('nav');n.id='dv2MobileNav';n.className='dv2-mobile-nav';n.innerHTML='<button data-route="dashboard"><span>⌂</span><b>Home</b></button><button data-route="shipment"><span>📦</span><b>Shipment</b></button><button data-route="live-prices"><span>🏷</span><b>Prices</b></button><button data-route="history"><span>🗂</span><b>History</b></button>';document.body.appendChild(n);
-  n.querySelector('[data-route="dashboard"]').onclick=()=>show('dashboard');n.querySelector('[data-route="shipment"]').onclick=()=>show(state?.units?.length?'home':'landing');n.querySelector('[data-route="live-prices"]').onclick=()=>show('live-prices');n.querySelector('[data-route="history"]').onclick=()=>show('history');
+  n.querySelector('[data-route="dashboard"]').onclick=()=>show('dashboard');n.querySelector('[data-route="shipment"]').onclick=()=>show(state?.units?.length&&!(typeof shipmentIsComplete==='function'&&shipmentIsComplete())?'home':'landing');n.querySelector('[data-route="live-prices"]').onclick=()=>show('live-prices');n.querySelector('[data-route="history"]').onclick=()=>show('history');
 }
 function dv2Chrome(){
   dv2MobileNav();const dash=currentScreen==='dashboard',controls=document.getElementById('persistenceControls'),newBtn=document.getElementById('newManifest');if(controls)controls.classList.toggle('dv2-hide-on-dashboard',dash);if(newBtn)newBtn.classList.toggle('dv2-hide-on-dashboard',dash);
-  const workflow=['home','catalog','fixes','review','prices','photos','customer','upload','landing'],route=currentScreen==='dashboard'?'dashboard':currentScreen==='live-prices'?'live-prices':currentScreen==='history'?'history':workflow.includes(currentScreen)?'shipment':'dashboard';
+  const workflow=['home','catalog','fixes','review','prices','photos','customer','upload','landing'],completed=typeof shipmentIsComplete==='function'&&shipmentIsComplete(),route=currentScreen==='dashboard'?'dashboard':currentScreen==='live-prices'?'live-prices':currentScreen==='history'?'history':workflow.includes(currentScreen)&&!completed?'shipment':'dashboard';
   document.querySelectorAll('#dv2MobileNav button').forEach(b=>b.classList.toggle('active',b.dataset.route===route));
 }
 function dv2Render(){dv2Ensure();dv2Today();dv2Actions();dv2Metrics();dv2Overview();dv2Attention();dv2Recent();dv2Chrome();}
