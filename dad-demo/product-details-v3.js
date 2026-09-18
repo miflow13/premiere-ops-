@@ -1,4 +1,4 @@
-const PRODUCT_DETAILS_WORKFLOW_VERSION=22;
+const PRODUCT_DETAILS_WORKFLOW_VERSION=23;
 
 function allPremierPricesEntered(){
   if(!state?.units?.length)return false;
