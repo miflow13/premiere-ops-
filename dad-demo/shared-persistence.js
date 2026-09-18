@@ -4,7 +4,6 @@ const spBaseLoadManifestHistory=loadManifestHistory;
 const spBaseSaveManifestHistory=saveManifestHistory;
 const spBaseRenderManifestHistory=renderManifestHistory;
 const spBaseResumeManifest=resumeManifest;
-const spBaseSaveFinishLater=saveFinishLater;
 
 let sharedPersistenceConfigured=false;
 window.PREMIER_SHARED_STORAGE_CONFIGURED=false;
@@ -602,10 +601,9 @@ deleteManifest=async function(id,name='Shipment'){
   toast('Manifest deleted');
 };
 
-saveFinishLater=function(){
-  spBaseSaveFinishLater();
+window.premierRuntime?.on('shipment:save-later',()=>{
   sharedFlushShipment();
-};
+});
 
 renderManifestHistory=function(){
   spBaseRenderManifestHistory();
