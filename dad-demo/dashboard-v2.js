@@ -53,19 +53,19 @@ function dv2Metrics(){
   w.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>show(b.dataset.go));
 }
 function dv2Overview(){
-  const w=document.getElementById('dv2Overview');if(!w)return,c=dv2Counts(),total=Math.max(c.total,1);
+  const w=document.getElementById('dv2Overview');if(!w)return;const c=dv2Counts(),total=Math.max(c.total,1);
   const seg=[['New',c.newCount,'new'],['Scratch & Dent',c.scratchCount,'scratch'],['Used',c.usedCount,'used']];
   w.innerHTML='<div class="dv2-section-head"><div><div class="eyebrow">Inventory overview</div><strong>What is currently online</strong></div><button class="dv2-link" data-go="live-prices">View inventory →</button></div><div class="dv2-condition-grid">'+seg.map(x=>'<div><span class="dv2-condition-dot '+x[2]+'"></span><strong>'+x[1]+'</strong><small>'+x[0]+'</small></div>').join('')+'</div><div class="dv2-condition-bar">'+seg.filter(x=>x[1]>0).map(x=>'<i class="'+x[2]+'" style="width:'+Math.max(2,x[1]/total*100)+'%" title="'+x[0]+': '+x[1]+'"></i>').join('')+'</div><p>'+c.total+' live listing'+(c.total===1?'':'s')+' currently visible.</p>';
   w.querySelector('[data-go]').onclick=()=>show('live-prices');
 }
 function dv2Attention(){
-  const w=document.getElementById('dv2Attention');if(!w)return,items=typeof diAttentionItems==='function'?diAttentionItems():[];
+  const w=document.getElementById('dv2Attention');if(!w)return;const items=typeof diAttentionItems==='function'?diAttentionItems():[];
   if(!items.length){w.hidden=true;w.innerHTML='';return;}w.hidden=false;
   w.innerHTML='<div class="dv2-section-head"><div><div class="eyebrow">Needs attention</div><strong>Things to take care of</strong></div></div><div class="dv2-attention-list">'+items.map(x=>'<button data-go="'+x.go+'"><b>'+x.count+'</b><span>'+escapeHtml(x.label)+'</span><i>›</i></button>').join('')+'</div>';
   w.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>show(b.dataset.go));
 }
 function dv2Recent(){
-  const w=document.getElementById('dv2Recent');if(!w)return,rows=dv2Activity();
+  const w=document.getElementById('dv2Recent');if(!w)return;const rows=dv2Activity();
   const body=rows.length?rows.map(r=>'<button '+(r.manifestId?'data-manifest="'+escAttr(r.manifestId)+'"':'data-go="'+r.go+'"')+'><span class="dv2-activity-icon">'+(r.image?'<img src="'+escAttr(r.image)+'" alt="">':r.icon)+'</span><div><strong>'+escapeHtml(r.title)+'</strong><small>'+escapeHtml(r.meta)+'</small></div><time>'+dv2Time(r.at)+'</time></button>').join(''):'<div class="dv2-empty">Activity will appear here as inventory and shipments change.</div>';
   w.innerHTML='<div class="dv2-section-head"><div><div class="eyebrow">Recent activity</div><strong>Latest changes</strong></div></div><div class="dv2-activity">'+body+'</div>';
   w.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>show(b.dataset.go));w.querySelectorAll('[data-manifest]').forEach(b=>b.onclick=()=>typeof resumeManifest==='function'?resumeManifest(b.dataset.manifest):show('history'));
