@@ -1,4 +1,4 @@
-const PREMIER_SHARED_PERSISTENCE_VERSION=2;
+const PREMIER_SHARED_PERSISTENCE_VERSION=3;
 
 const spBaseSave=save;
 const spBaseLoadManifestHistory=loadManifestHistory;
@@ -14,6 +14,7 @@ let sharedDeletedIds=new Set();
 let sharedSaveTimer=null;
 let sharedSaving=false;
 let sharedSaveQueued=false;
+let sharedDirty=false;
 
 function sharedDateValue(value){
   const t=Date.parse(value||'');
@@ -82,18 +83,101 @@ function sharedSetUi(){
   }
 }
 
+function sharedEnrichmentQuality(entry){
+  const status=entry?.status||'';
+  if(status==='found')return 5;
+  if(status==='review')return 4;
+  if(status==='not_found')return 2;
+  if(status==='error')return 1;
+  if(status==='searching')return 0;
+  return -1;
+}
+function sharedHasResolvedData(entry){
+  if(!entry||typeof entry!=='object')return false;
+  return Boolean(
+    String(entry.title||'').trim() ||
+    String(entry.description||entry.about_product||'').trim() ||
+    String(entry.source_url||'').trim() ||
+    Object.keys(entry.specs||{}).length ||
+    (entry.features||[]).length ||
+    (entry.images||[]).length
+  );
+}
 function sharedNormalizeSnapshot(snapshot){
   const next=cloneJson(snapshot||{});
   next.enrichment=next.enrichment||{};
   next.websiteDrafts=next.websiteDrafts||{};
+  next.workflow=next.workflow||{};
+  const locked=Boolean(next.workflow.detailsReviewed||next.workflow.syncedAt||next.workflow.completedAt);
+  if(locked){
+    Object.entries(next.enrichment).forEach(([model,entry])=>{
+      if(entry?.status==='searching'){
+        next.enrichment[model]={
+          ...entry,
+          status:sharedHasResolvedData(entry)?'found':'review',
+          researchRecovered:true,
+          researchCompletedAt:entry.researchCompletedAt||next.savedAt||new Date().toISOString()
+        };
+      }
+    });
+  }
   if(typeof LOOKUP_VERSION!=='undefined')next.lookupVersion=LOOKUP_VERSION;
   return next;
 }
+function sharedMergeSnapshots(localSnapshot,remoteSnapshot,remoteSavedAt=''){
+  const local=sharedNormalizeSnapshot(localSnapshot||{});
+  const remote=sharedNormalizeSnapshot(remoteSnapshot||{});
+  const merged=cloneJson(remote);
 
-async function sharedApplyRemoteSnapshot(remote,{notify=true}={}){
+  merged.enrichment={...(remote.enrichment||{})};
+  const models=new Set([...Object.keys(remote.enrichment||{}),...Object.keys(local.enrichment||{})]);
+  for(const model of models){
+    const l=local.enrichment?.[model],r=remote.enrichment?.[model];
+    if(!r&&l){merged.enrichment[model]=cloneJson(l);continue;}
+    if(!l)continue;
+    const lq=sharedEnrichmentQuality(l),rq=sharedEnrichmentQuality(r);
+    const lt=sharedDateValue(l.researchCompletedAt||l.checkedAt||'');
+    const rt=sharedDateValue(r?.researchCompletedAt||r?.checkedAt||'');
+    if(lq>rq || (lq===rq&&lt>rt))merged.enrichment[model]=cloneJson(l);
+  }
+
+  merged.workflow={...(remote.workflow||{})};
+  const lw=local.workflow||{},rw=remote.workflow||{};
+  for(const key of ['detailsReviewed','reviewed','photosSkipped']){
+    merged.workflow[key]=Boolean(rw[key]||lw[key]);
+  }
+  merged.workflow.syncedAt=rw.syncedAt||lw.syncedAt||null;
+  merged.workflow.completedAt=rw.completedAt||lw.completedAt||merged.workflow.syncedAt||null;
+  merged.workflow.syncResults=rw.syncResults||lw.syncResults||null;
+
+  const remoteUnits=Array.isArray(remote.units)?remote.units:[];
+  const localUnits=Array.isArray(local.units)?local.units:[];
+  const localById=new Map(localUnits.map(u=>[u.unitId||`${u.model}|${u.serial||''}`,u]));
+  merged.units=remoteUnits.map(unit=>{
+    const key=unit.unitId||`${unit.model}|${unit.serial||''}`;
+    const lu=localById.get(key);
+    if(!lu)return unit;
+    const out={...unit,photos:{...(unit.photos||{})}};
+    if((out.premier===null||out.premier===undefined||out.premier==='')&&lu.premier!==null&&lu.premier!==undefined&&lu.premier!=='')out.premier=lu.premier;
+    if((out.retail===null||out.retail===undefined||out.retail==='')&&lu.retail!==null&&lu.retail!==undefined&&lu.retail!=='')out.retail=lu.retail;
+    for(const kind of ['front','tag','damage','gallery'])if(lu.photos?.[kind])out.photos[kind]=true;
+    return out;
+  });
+
+  merged.titleOverrides={...(local.titleOverrides||{}),...(remote.titleOverrides||{})};
+  merged.marketPrices={...(local.marketPrices||{}),...(remote.marketPrices||{})};
+  merged.websiteDrafts={...(local.websiteDrafts||{}),...(remote.websiteDrafts||{})};
+  merged.sharedRevision=remoteSavedAt||remote.sharedRevision||'';
+  merged.sharedEverSynced=true;
+  merged.savedAt=remoteSavedAt||remote.savedAt||local.savedAt||'';
+  if(merged.workflow.syncedAt)merged.status='Published to Website';
+  return sharedNormalizeSnapshot(merged);
+}
+
+async function sharedApplyRemoteSnapshot(remote,{notify=true,preservePhotos=false}={}){
   if(!remote?.snapshot)return false;
 
-  try{clearSessionPhotos();}catch{}
+  if(!preservePhotos){try{clearSessionPhotos();}catch{}}
   state=sharedNormalizeSnapshot(remote.snapshot);
   state.sharedRevision=remote.savedAt||state.sharedRevision||'';
   state.sharedEverSynced=true;
@@ -116,7 +200,8 @@ async function sharedApplyRemoteSnapshot(remote,{notify=true}={}){
 
   priceIndex=0;
   unitIndex=0;
-  try{await restorePhotosForManifest(state.manifestId);}catch{}
+  if(!preservePhotos){try{await restorePhotosForManifest(state.manifestId);}catch{}}
+  sharedDirty=false;
 
   if(currentScreen==='home')updateStats();
   else if(currentScreen==='history')spBaseRenderManifestHistory();
@@ -216,6 +301,7 @@ function sharedClearActiveDeleted(id,notify=true){
 
 async function sharedAdoptRemoteActiveIfNewer(){
   if(!sharedPersistenceConfigured||!state?.units?.length||!state.manifestId)return false;
+  if(sharedDirty){sharedScheduleSave(80);return false;}
   const remoteRow=sharedRemoteRows.find(row=>row.id===state.manifestId);
   if(!remoteRow)return false;
 
@@ -336,10 +422,20 @@ async function sharedFlushShipment(){
           return false;
         }
       }
-      // Another device saved after this device's base revision. Do not
-      // overwrite it; load the server revision and let the user continue.
-      await sharedApplyRemoteSnapshot(result.shipment,{notify:false});
-      toast('Newer changes were saved on another device · latest version loaded');
+      // Merge only monotonic/completed work from this device into the newer
+      // server revision. Stable product research must never be replaced by a
+      // stale "searching" snapshot from another open device.
+      const merged=sharedMergeSnapshots(snapshot,result.shipment.snapshot,result.shipment.savedAt||'');
+      const remoteNormalized=sharedNormalizeSnapshot(result.shipment.snapshot);
+      const needsResave=JSON.stringify(merged)!==JSON.stringify({
+        ...remoteNormalized,
+        sharedRevision:merged.sharedRevision,
+        sharedEverSynced:true,
+        savedAt:merged.savedAt
+      });
+      await sharedApplyRemoteSnapshot({...result.shipment,snapshot:merged},{notify:false,preservePhotos:true});
+      if(needsResave){sharedDirty=true;sharedScheduleSave(120);}
+      toast(needsResave?'Combined newer changes from both devices':'Newer changes from the other device loaded');
       return false;
     }
     if(response.status===503&&!result.configured){
@@ -368,6 +464,8 @@ async function sharedFlushShipment(){
         try{localStorage.setItem(PREMIER_ACTIVE_KEY,JSON.stringify(state));}catch{}
       }
     }
+    if(state?.manifestId===snapshot.manifestId&&state.savedAt===snapshot.savedAt)sharedDirty=false;
+    else if(state?.manifestId===snapshot.manifestId)sharedDirty=true;
     sharedSetUi();
     return true;
   }catch(error){
@@ -385,6 +483,7 @@ async function sharedFlushShipment(){
 
 save=function(){
   spBaseSave();
+  sharedDirty=true;
   sharedScheduleSave();
 };
 
