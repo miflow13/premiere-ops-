@@ -96,6 +96,7 @@ async function sharedApplyRemoteSnapshot(remote,{notify=true}={}){
   try{clearSessionPhotos();}catch{}
   state=sharedNormalizeSnapshot(remote.snapshot);
   state.sharedRevision=remote.savedAt||state.sharedRevision||'';
+  state.sharedEverSynced=true;
   state.savedAt=remote.savedAt||state.savedAt||'';
   manifestIdentity(state);
 
@@ -154,6 +155,44 @@ function sharedMarkLocalSynced(id,savedAt=''){
 function sharedDropLocalId(id){
   const rows=spBaseLoadManifestHistory().filter(row=>row.id!==id);
   sharedWriteLocalRows(rows);
+}
+
+function sharedFreshIdentity(){
+  const token=(globalThis.crypto&&crypto.randomUUID)
+    ?crypto.randomUUID()
+    :`${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  return `manifest-${token}`;
+}
+
+function sharedRekeyUnsyncedActive(oldId,reason='sync identity reset'){
+  if(!state?.units?.length||state.manifestId!==oldId)return false;
+  if(state.sharedEverSynced||state.sharedRevision)return false;
+
+  clearTimeout(sharedSaveTimer);
+  sharedSaveTimer=null;
+
+  const newId=sharedFreshIdentity();
+  sharedDeletedIds.delete(newId);
+
+  // Remove the temporary local-history row under the rejected identity.
+  const local=spBaseLoadManifestHistory().filter(row=>row.id!==oldId);
+  spBaseSaveManifestHistory(local);
+
+  state.manifestId=newId;
+  delete state.sharedRevision;
+  delete state.sharedEverSynced;
+  state.createdAt=state.createdAt||new Date().toISOString();
+  state.savedAt=new Date().toISOString();
+
+  try{
+    localStorage.setItem(PREMIER_ACTIVE_KEY,JSON.stringify(state));
+    upsertManifestHistory(reason);
+  }catch{}
+
+  sharedSetUi();
+  sharedScheduleSave(120);
+  console.warn('Re-keyed unsynced shipment after rejected sync identity',oldId,newId);
+  return true;
 }
 
 function sharedClearActiveDeleted(id,notify=true){
@@ -225,7 +264,12 @@ async function sharedRefreshHistory(render=true){
       const local=spBaseLoadManifestHistory();
       sharedWriteLocalRows(local.filter(row=>!sharedDeletedIds.has(row.id)));
       if(state?.manifestId&&sharedDeletedIds.has(state.manifestId)){
-        sharedClearActiveDeleted(state.manifestId,true);
+        const activeId=state.manifestId;
+        if(state.sharedEverSynced||state.sharedRevision){
+          sharedClearActiveDeleted(activeId,true);
+        }else{
+          sharedRekeyUnsyncedActive(activeId,'fresh-manifest-rekey');
+        }
       }
     }
 
@@ -275,10 +319,23 @@ async function sharedFlushShipment(){
     const result=await response.json();
 
     if(response.status===410&&result.deleted){
-      sharedClearActiveDeleted(result.id||snapshot.manifestId,true);
+      const rejectedId=result.id||snapshot.manifestId;
+      if(!snapshot.sharedEverSynced&&!snapshot.sharedRevision&&state?.manifestId===rejectedId){
+        if(sharedRekeyUnsyncedActive(rejectedId,'fresh-manifest-rekey')){
+          toast('Fresh manifest ID repaired · syncing again');
+          return false;
+        }
+      }
+      sharedClearActiveDeleted(rejectedId,true);
       return false;
     }
     if(response.status===409&&result.shipment?.snapshot){
+      if(!snapshot.sharedEverSynced&&!snapshot.sharedRevision&&state?.manifestId===snapshot.manifestId){
+        if(sharedRekeyUnsyncedActive(snapshot.manifestId,'fresh-manifest-conflict-rekey')){
+          toast('Fresh manifest ID repaired · syncing again');
+          return false;
+        }
+      }
       // Another device saved after this device's base revision. Do not
       // overwrite it; load the server revision and let the user continue.
       await sharedApplyRemoteSnapshot(result.shipment,{notify:false});
@@ -304,6 +361,7 @@ async function sharedFlushShipment(){
       if(state?.manifestId===result.shipment.id){
         const serverRevision=result.shipment.savedAt||state.sharedRevision||'';
         state.sharedRevision=serverRevision;
+        state.sharedEverSynced=true;
         // Only replace savedAt when no newer local edit happened while this
         // request was in flight.
         if(state.savedAt===snapshot.savedAt)state.savedAt=serverRevision;
@@ -350,6 +408,7 @@ resumeManifest=async function(id){
       if(remote?.snapshot){
         const snapshot=sharedNormalizeSnapshot(remote.snapshot);
         snapshot.sharedRevision=remote.savedAt||snapshot.sharedRevision||'';
+        snapshot.sharedEverSynced=true;
         snapshot.savedAt=remote.savedAt||snapshot.savedAt||'';
         const local=spBaseLoadManifestHistory().filter(item=>item.id!==id);
         spBaseSaveManifestHistory([
