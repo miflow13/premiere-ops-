@@ -1,5 +1,5 @@
 const STORE_KEY='premier-dynamic-demo-v1';
-const LOOKUP_VERSION=19;
+const LOOKUP_VERSION=20;
 const PLACEHOLDER_BLUE='#2F6FA6';
 let state=loadState();
 let selectedManifest=null;
@@ -261,7 +261,7 @@ async function researchAllModels(force=true){
       updateStats();
     }
   }
-  await Promise.all(Array.from({length:Math.min(3,gs.length)},()=>worker()));
+  await Promise.all(Array.from({length:Math.min(2,gs.length)},()=>worker()));
   researchRunning=false;updateStats();
   if(currentScreen==='catalog')renderCatalog();
   toast('Model research finished');
