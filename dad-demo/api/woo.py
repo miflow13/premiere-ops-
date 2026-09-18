@@ -15,20 +15,45 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from auth_guard import session_valid, write_enabled
 
 
-def html_description(description, features, specs):
+def html_description(description, features, specs, brand="", model="", item=""):
     parts = []
+
+    identity = []
+    if brand:
+        identity.append(("Brand", str(brand)))
+    if model:
+        identity.append(("Model", str(model)))
+    if item:
+        identity.append(("Appliance Type", str(item)))
+    if identity:
+        rows = "".join(
+            f"<tr><th>{escape(k)}</th><td>{escape(v)}</td></tr>"
+            for k, v in identity
+        )
+        parts.append(f"<h3>Product Details</h3><table><tbody>{rows}</tbody></table>")
+
     if description:
         parts.append(f"<h3>Product Overview</h3><p>{escape(str(description))}</p>")
-    if features:
-        items = "".join(f"<li>{escape(str(item))}</li>" for item in list(features)[:14])
+
+    clean_features = [str(item).strip() for item in (features or []) if str(item).strip()]
+    if clean_features:
+        items = "".join(f"<li>{escape(item)}</li>" for item in clean_features[:24])
         parts.append(f"<h3>Key Features</h3><ul>{items}</ul>")
 
     specs = dict(specs or {})
     dimensions = []
     other_specs = []
     for key, value in specs.items():
-        row = (str(key), str(value))
-        if re.search(r"height|width|depth|dimension|clearance|door open|cutout|opening", str(key), re.I):
+        key = str(key).strip()
+        value = str(value).strip()
+        if not key or not value:
+            continue
+        row = (key, value)
+        if re.search(
+            r"height|width|depth|dimension|clearance|door open|cutout|opening",
+            key,
+            re.I,
+        ):
             dimensions.append(row)
         else:
             other_specs.append(row)
@@ -36,16 +61,49 @@ def html_description(description, features, specs):
     if dimensions:
         rows = "".join(
             f"<tr><th>{escape(k)}</th><td>{escape(v)}</td></tr>"
-            for k, v in dimensions[:18]
+            for k, v in dimensions[:30]
         )
         parts.append(f"<h3>Dimensions</h3><table><tbody>{rows}</tbody></table>")
 
     if other_specs:
         rows = "".join(
             f"<tr><th>{escape(k)}</th><td>{escape(v)}</td></tr>"
-            for k, v in other_specs[:50]
+            for k, v in other_specs[:80]
         )
         parts.append(f"<h3>Specifications</h3><table><tbody>{rows}</tbody></table>")
+
+    return "".join(parts)
+
+
+def product_attributes(brand="", model="", item=""):
+    rows = []
+    for name, value in (
+        ("Brand", brand),
+        ("Model Number", model),
+        ("Appliance Type", item),
+    ):
+        value = str(value or "").strip()
+        if value:
+            rows.append(
+                {
+                    "name": name,
+                    "visible": True,
+                    "variation": False,
+                    "options": [value],
+                }
+            )
+    return rows
+
+
+def short_description(description, features):
+    description = str(description or "").strip()
+    clean_features = [str(item).strip() for item in (features or []) if str(item).strip()]
+    parts = []
+    if description:
+        parts.append(f"<p>{escape(description[:700])}</p>")
+    if clean_features:
+        items = "".join(f"<li>{escape(item)}</li>" for item in clean_features[:5])
+        parts.append(f"<ul>{items}</ul>")
     return "".join(parts)
 
 
@@ -91,6 +149,12 @@ class handler(BaseHTTPRequestHandler):
             status = requested_status if requested_status in ("draft", "publish", "private") else "draft"
             regular_price = data.get("regular_price")
             sale_price = data.get("sale_price")
+            brand = str(data.get("brand") or "").strip()
+            item = str(data.get("item") or "").strip()
+            source_url = str(data.get("source_url") or "").strip()
+            confidence = str(data.get("confidence") or "").strip()
+            features = data.get("features") or []
+            specs = data.get("specs") or {}
 
             product = {
                 "name": data.get("title") or model or "Appliance",
@@ -99,18 +163,28 @@ class handler(BaseHTTPRequestHandler):
                 "sku": model,
                 "description": html_description(
                     data.get("description") or "",
-                    data.get("features") or [],
-                    data.get("specs") or {},
+                    features,
+                    specs,
+                    brand,
+                    model,
+                    item,
                 ),
-                "short_description": (
-                    f"<p>{escape(str(data.get('description') or ''))}</p>"
-                    if data.get("description")
-                    else ""
+                "short_description": short_description(
+                    data.get("description") or "",
+                    features,
                 ),
+                "attributes": product_attributes(brand, model, item),
                 "regular_price": "" if regular_price in (None, "") else str(regular_price),
                 "manage_stock": True,
                 "stock_quantity": int(data.get("quantity") or 1),
                 "stock_status": "instock",
+                "catalog_visibility": "visible",
+                "meta_data": [
+                    {"key": "_premier_intake_managed", "value": "1"},
+                    {"key": "_premier_research_source", "value": source_url},
+                    {"key": "_premier_research_confidence", "value": confidence},
+                    {"key": "_premier_researched_brand", "value": brand},
+                ],
             }
             if sale_price not in (None, ""):
                 product["sale_price"] = str(sale_price)
