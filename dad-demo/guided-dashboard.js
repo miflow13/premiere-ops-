@@ -56,7 +56,10 @@ function ensureGuidedDashboard(){
 
 function renderGuidedDashboard(){
   if(!state?.units?.length)return;
-  const dash=ensureGuidedDashboard(),c=guidedCounts(),next=guidedNextStep(),steps=guidedStepRows();if(!dash||!c)return;
+  const dash=ensureGuidedDashboard();
+  if(!dash)return;
+  if(window.premierRuntime?.check('render:guided-dashboard:guard',{dash,state})===false)return;
+  const c=guidedCounts(),next=guidedNextStep(),steps=guidedStepRows();if(!c)return;
   const pct=Math.round((steps.filter(s=>s.done).length/steps.length)*100);
   dash.innerHTML=`
     <div class="gd-hero card ${next.done?'gd-done':''}">
@@ -85,6 +88,7 @@ function renderGuidedDashboard(){
   const oldTasks=home.querySelector('.tasks');if(oldTasks)oldTasks.classList.add('gd-old-tasks');
   const oldStats=home.querySelector('.stats');if(oldStats)oldStats.classList.add('gd-old-stats');
   const oldFinish=document.getElementById('workflowFinishCard');if(oldFinish)oldFinish.style.display='none';
+  window.premierRuntime?.emit('render:guided-dashboard:after',{dash,counts:c,next,steps});
 }
 
 function firstUnpricedIndex(){
@@ -114,9 +118,7 @@ window.premierRuntime?.on('route:after',({to})=>{
   }
 });
 
-const gdBaseRenderPrice=renderPrice;
-renderPrice=function(){
-  gdBaseRenderPrice();
+window.premierRuntime?.on('render:price:after',()=>{
   const retail=document.getElementById('retail'),premier=document.getElementById('premier');
   if(retail){
     retail.readOnly=true;retail.classList.add('gd-readonly');
@@ -131,7 +133,7 @@ renderPrice=function(){
   const done=document.getElementById('priceDone');if(done?.style.display!=='none'){
     const btn=done.querySelector('.btn');if(btn){btn.textContent='Continue to Photos';btn.onclick=()=>show('photos');}
   }
-};
+});
 
 window.premierRuntime?.on('render:review:after',()=>{
   const button=document.querySelector('#review .wf-review-complete');if(button){
