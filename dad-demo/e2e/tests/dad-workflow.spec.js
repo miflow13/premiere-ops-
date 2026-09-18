@@ -21,6 +21,9 @@ test('Dad happy path: manifest to WooCommerce to closed documentation record',as
   });
 
   await waitForApp(page);
+  await expect(page.locator('#dv2Dashboard')).toBeVisible();
+  await expect(page.locator('#dv2Metrics')).toContainText('On sale');
+  await expect(page.locator('#dv2Dashboard')).not.toContainText(/Low stock|low or out of stock/i);
   await startShipmentFromDashboard(page);
 
   await expect(page.locator('#gdContinue')).toContainText('Review Product Details');
