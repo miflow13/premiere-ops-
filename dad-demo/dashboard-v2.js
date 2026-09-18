@@ -82,7 +82,7 @@ function dv2Recent(){
   w.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>show(b.dataset.go));w.querySelectorAll('[data-manifest]').forEach(b=>b.onclick=()=>typeof resumeManifest==='function'?resumeManifest(b.dataset.manifest):show('history'));
 }
 function dv2MobileNav(){
-  if(document.getElementById('dv2MobileNav'))return;const n=document.createElement('nav');n.id='dv2MobileNav';n.className='dv2-mobile-nav';n.innerHTML='<button data-route="dashboard"><span>⌂</span><b>Home</b></button><button data-route="shipment"><span>📦</span><b>Shipment</b></button><button data-route="live-prices"><span>🏷</span><b>Prices</b></button><button data-route="history"><span>🗂</span><b>History</b></button>';document.body.appendChild(n);
+  if(document.getElementById('dv2MobileNav'))return;const n=document.createElement('nav');n.id='dv2MobileNav';n.className='dv2-mobile-nav';n.innerHTML='<button data-route="dashboard"><span>⌂</span><b>Home</b></button><button data-route="shipment"><span>📦</span><b>Shipment</b></button><button data-route="live-prices"><span>🏷</span><b>Inventory</b></button><button data-route="history"><span>🗂</span><b>History</b></button>';document.body.appendChild(n);
   n.querySelector('[data-route="dashboard"]').onclick=()=>show('dashboard');n.querySelector('[data-route="shipment"]').onclick=()=>show(state?.units?.length&&!(typeof shipmentIsComplete==='function'&&shipmentIsComplete())?'home':'landing');n.querySelector('[data-route="live-prices"]').onclick=()=>show('live-prices');n.querySelector('[data-route="history"]').onclick=()=>show('history');
 }
 function dv2Chrome(){
