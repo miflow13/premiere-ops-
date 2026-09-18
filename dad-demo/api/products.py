@@ -2,6 +2,7 @@ from http.server import BaseHTTPRequestHandler
 import base64
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.parse
@@ -20,9 +21,39 @@ def auth_headers(consumer_key, consumer_secret):
     }
 
 
+def _strip_html(value):
+    text = re.sub(r"<script[\\s\\S]*?</script>|<style[\\s\\S]*?</style>", " ", str(value or ""), flags=re.I)
+    text = re.sub(r"<[^>]+>", " ", text)
+    return re.sub(r"\\s+", " ", text).strip()
+
+
+def _overview(item):
+    description = str(item.get("description") or "")
+    match = re.search(
+        r"<h3>\\s*Product Overview\\s*</h3>\\s*<p>([\\s\\S]*?)</p>",
+        description,
+        re.I,
+    )
+    if match:
+        return _strip_html(match.group(1))
+    return _strip_html(item.get("short_description") or "")
+
+
 def product_view(item):
-    images = item.get("images") or []
-    image = images[0].get("src") if images and isinstance(images[0], dict) else ""
+    image_rows = []
+    for image in item.get("images") or []:
+        if not isinstance(image, dict):
+            continue
+        src = str(image.get("src") or "").strip()
+        if not src:
+            continue
+        image_rows.append({
+            "id": image.get("id"),
+            "src": src,
+            "name": image.get("name") or "",
+            "alt": image.get("alt") or "",
+        })
+    image = image_rows[0]["src"] if image_rows else ""
     categories = []
     for category in item.get("categories") or []:
         if isinstance(category, dict) and category.get("name"):
@@ -41,6 +72,10 @@ def product_view(item):
         "stock_quantity": item.get("stock_quantity"),
         "manage_stock": bool(item.get("manage_stock")),
         "categories": categories,
+        "description": item.get("description") or "",
+        "short_description": item.get("short_description") or "",
+        "overview": _overview(item),
+        "images": image_rows,
         "image": image or "",
         "date_created": item.get("date_created") or "",
         "date_modified": item.get("date_modified") or "",
