@@ -1183,7 +1183,7 @@ def _research_provider_usage(items, diagnostics):
     diagnostics = [str(value) for value in (diagnostics or [])]
     jina_search = any(value.startswith("search:jina:") for value in diagnostics)
     jina_search_success = any(
-        re.match(r"^search:jina:[^:]+:\\d+$", value)
+        re.match(r"^search:jina:[^:]+:\d+$", value)
         for value in diagnostics
     )
     jina_reader = any(
