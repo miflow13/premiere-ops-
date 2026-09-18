@@ -6,6 +6,7 @@ import hmac
 import time
 import json
 import os
+import re
 import urllib.parse
 import urllib.request
 
@@ -13,14 +14,32 @@ import urllib.request
 def html_description(description, features, specs):
     parts = []
     if description:
-        parts.append(f"<h3>About this product</h3><p>{escape(str(description))}</p>")
+        parts.append(f"<h3>Product Overview</h3><p>{escape(str(description))}</p>")
     if features:
-        items = "".join(f"<li>{escape(str(item))}</li>" for item in list(features)[:10])
-        parts.append(f"<h3>Key features</h3><ul>{items}</ul>")
-    if specs:
+        items = "".join(f"<li>{escape(str(item))}</li>" for item in list(features)[:14])
+        parts.append(f"<h3>Key Features</h3><ul>{items}</ul>")
+
+    specs = dict(specs or {})
+    dimensions = []
+    other_specs = []
+    for key, value in specs.items():
+        row = (str(key), str(value))
+        if re.search(r"height|width|depth|dimension|clearance|door open|cutout|opening", str(key), re.I):
+            dimensions.append(row)
+        else:
+            other_specs.append(row)
+
+    if dimensions:
         rows = "".join(
-            f"<tr><th>{escape(str(k))}</th><td>{escape(str(v))}</td></tr>"
-            for k, v in list(specs.items())[:40]
+            f"<tr><th>{escape(k)}</th><td>{escape(v)}</td></tr>"
+            for k, v in dimensions[:18]
+        )
+        parts.append(f"<h3>Dimensions</h3><table><tbody>{rows}</tbody></table>")
+
+    if other_specs:
+        rows = "".join(
+            f"<tr><th>{escape(k)}</th><td>{escape(v)}</td></tr>"
+            for k, v in other_specs[:50]
         )
         parts.append(f"<h3>Specifications</h3><table><tbody>{rows}</tbody></table>")
     return "".join(parts)
@@ -102,6 +121,11 @@ class handler(BaseHTTPRequestHandler):
                     data.get("description") or "",
                     data.get("features") or [],
                     data.get("specs") or {},
+                ),
+                "short_description": (
+                    f"<p>{escape(str(data.get('description') or ''))}</p>"
+                    if data.get("description")
+                    else ""
                 ),
                 "regular_price": "" if regular_price in (None, "") else str(regular_price),
                 "manage_stock": True,
