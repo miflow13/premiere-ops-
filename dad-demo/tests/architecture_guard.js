@@ -36,6 +36,8 @@ const hookOwnedFunctions=[
   'removePhoto',
   'restorePhotosForManifest',
   'refreshPersistenceControls',
+  'loadLiveStorePrices',
+  'loadOperationsDashboard',
 ];
 
 for(const relative of localScripts){
