@@ -1,6 +1,9 @@
 from http.server import BaseHTTPRequestHandler
-import html, json, os, re, urllib.error, urllib.parse, urllib.request
+import html, json, os, re, sys, urllib.error, urllib.parse, urllib.request
 from html.parser import HTMLParser
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+from auth_guard import session_valid
 
 UA="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/153 Safari/537.36"
 BRANDS={
@@ -310,6 +313,8 @@ class handler(BaseHTTPRequestHandler):
  def sendj(self,status,payload):
   body=json.dumps(payload).encode();self.send_response(status);self.send_header("Content-Type","application/json");self.send_header("Cache-Control","no-store");self.send_header("Content-Length",str(len(body)));self.end_headers();self.wfile.write(body)
  def do_POST(self):
+  if not session_valid(self.headers):
+   return self.sendj(401,{"status":"error","authenticated":False,"error":"Sign in to Premier Intake first.","features":[],"specs":{},"images":[],"image_candidates":[]})
   try:
    data=json.loads(self.rfile.read(int(self.headers.get("content-length","0"))) or b"{}");model=re.sub(r"\s+","",str(data.get("model") or "").upper())[:80];hint=" ".join(str(data.get(k) or "") for k in ("item","description","hint"))[:700]
    self.sendj(200,resolve(model,hint) if model else {"error":"model is required"})
