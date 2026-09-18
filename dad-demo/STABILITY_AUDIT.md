@@ -1,0 +1,104 @@
+# Premier Intake — Stability Audit
+
+_Last reviewed: 2026-09-18_
+
+Premier Intake is now a live internal operations application, not the original v0.6 browser/SQLite demo. This document describes the current production architecture and the stability work still worth doing.
+
+## Current workflow
+
+1. Import an XLSX/XLS/CSV shipment manifest.
+2. Research unique model numbers against exact-model product sources.
+3. Resolve only the models that need human attention.
+4. Review shipment information.
+5. Price all models from one screen, with current website-price research separated from MSRP.
+6. Add listing photos or use verified stock photos. Uploaded appliance photos can be cut out and placed in Premier's showroom background.
+7. Perform one final WooCommerce sync.
+8. Mark the shipment **Complete** and preserve it as documentation.
+9. Make any later customer-facing changes from **Website Inventory** without reopening the completed shipment.
+
+## Production data boundaries
+
+- **Postgres** is the shared authority for shipment snapshots and completion history.
+- **localStorage** is a local working/cache layer, not the cross-device authority.
+- **IndexedDB** keeps browser-side intake photos available across reloads on the same device.
+- **WooCommerce** is the authority for live website products after publication.
+- **Premier product image storage** temporarily/publicly serves images that WooCommerce needs to import.
+
+Shared shipment writes use an optimistic revision check. A stale device receives the newer server snapshot rather than silently overwriting it. Completed shipments are immutable on the server.
+
+## Guardrails now in place
+
+- Signed, HttpOnly, SameSite=Strict staff session cookie.
+- Live WooCommerce writes require both authentication and `WC_WRITE_ENABLED`.
+- Exact SKU/model matching for WooCommerce updates.
+- Conservative product-research states: found, review, not found, or error.
+- Completed shipments cannot regress back into research or active workflow steps.
+- Deleted shared shipments use tombstones so stale devices cannot recreate them.
+- Product titles are sanitized before research results become listing titles and again at the WooCommerce write boundary.
+- CI compiles all Python, runs regression tests, and syntax-checks every production JavaScript file.
+
+## Highest-value remaining engineering work
+
+### 1. Consolidate the frontend extension chain
+
+The main technical debt is the number of sequential enhancement scripts that wrap global functions such as `show`, `save`, `enrichModel`, and `renderLiveStoreRows`. It works, but behavior depends on script load order and makes regressions easier to introduce.
+
+Refactor toward a small number of explicit modules:
+
+- core state + routing
+- shipment/import/research
+- pricing + photos
+- shared persistence + WooCommerce sync
+- Website Inventory
+- dashboard + history
+
+Prefer events or named hooks over reassigning global functions.
+
+### 2. Expand regression coverage
+
+Add automated coverage for:
+
+- simultaneous-device revision conflicts
+- stale `searching` recovery
+- completed-shipment immutability
+- WooCommerce payload construction
+- partial WooCommerce failures and retries
+- image upload/remove lifecycle
+- manifest import edge cases
+- browser smoke test for the full happy path
+
+### 3. Make WooCommerce batch sync more observable
+
+The current SKU upsert is idempotent enough to retry safely, but the final sync is still a sequence of individual remote mutations. Keep an immutable per-model result log and make retry behavior explicitly target failed models when possible.
+
+### 4. Move long-lived images to object storage
+
+Postgres `BYTEA` is acceptable at the current small scale, but product photos should eventually move to object storage with a retention/cleanup policy. The app should remove abandoned temporary images.
+
+### 5. Reduce external browser dependencies
+
+XLSX parsing and background removal currently depend on pinned CDN packages. Vendor critical browser dependencies or add a local fallback before treating the app as offline-tolerant.
+
+## Environment variables
+
+Required for the production application:
+
+- `PREMIER_APP_PASSWORD`
+- `DATABASE_URL` or `POSTGRES_URL`
+- `WC_BASE_URL`
+- `WC_CONSUMER_KEY`
+- `WC_CONSUMER_SECRET`
+- `WC_WRITE_ENABLED=true`
+
+Optional:
+
+- `JINA_API_KEY` for stronger product-search discovery.
+
+## Release rule
+
+Do not treat a production change as ready until:
+
+1. GitHub **Premier Intake code checks** is green.
+2. Vercel deployment checks are green.
+3. The affected workflow is smoke-tested in the deployed app.
+4. For changes touching shared state, test once with two signed-in devices/tabs.
