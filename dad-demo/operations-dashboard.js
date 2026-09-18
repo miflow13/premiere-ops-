@@ -118,7 +118,13 @@ function renderOperationsDashboard(){
 }
 
 async function loadOperationsDashboard(force=false){
-  ensureOperationsDashboard();if(opsDashboardState.loading)return;if(opsDashboardState.lastLoaded&&!force&&Date.now()-opsDashboardState.lastLoaded<60000){renderOperationsDashboard();return;}
+  ensureOperationsDashboard();
+  const loadContext={force,handled:false,value:undefined};
+  await window.premierRuntime?.emitAsync('operations-dashboard:load:before',loadContext);
+  if(loadContext.handled)return loadContext.value;
+  if(opsDashboardState.loading)return;
+  if(opsDashboardState.lastLoaded&&!force&&Date.now()-opsDashboardState.lastLoaded<60000){renderOperationsDashboard();return;}
+  opsDashboardState.source='woocommerce-api';
   opsDashboardState.loading=true;opsDashboardState.error='';document.getElementById('opsRefresh').disabled=true;document.getElementById('opsRefresh').textContent='Refreshing…';
   try{
     let page=1,all=[],configured=true,total=0,totalPages=1;
