@@ -145,6 +145,9 @@ async function premierStartApp(){
   try{
     for(const src of premierAppScripts)await premierLoadScript(src);
     premierAddLogout();
+    const initialScreen=typeof currentScreen!=='undefined'?currentScreen:'landing';
+    window.premierRuntime?.emit('app:ready',{screen:initialScreen});
+    window.premierRuntime?.emit('route:after',{from:null,to:initialScreen,requested:initialScreen,initial:true});
   }catch(error){
     premierStarted=false;
     premierShowLogin('Premier Intake could not finish loading. Refresh and try again.');
