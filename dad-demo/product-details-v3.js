@@ -65,7 +65,7 @@ enrichModel=async function(g,force=false){
     const timeout=setTimeout(()=>controller.abort(),28000);
     let response;
     try{
-      response=await fetch('/api/enrich5',{method:'POST',headers:{'Content-Type':'application/json'},signal:controller.signal,body:JSON.stringify({model:g.model,item:g.item,description:g.description,hint:[g.item,g.description].filter(Boolean).join(' ')})});
+      response=await fetch('/api/enrich5',{method:'POST',headers:{'Content-Type':'application/json'},signal:controller.signal,body:JSON.stringify({model:g.model,brand:g.brand||'',item:g.item,description:g.description,hint:[g.brand,g.item,g.description].filter(Boolean).join(' ')})});
     }finally{clearTimeout(timeout);}
     if(!response.ok)throw new Error(`Lookup failed (${response.status})`);
     state.enrichment[g.model]=await response.json();
