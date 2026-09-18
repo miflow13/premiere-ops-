@@ -57,6 +57,10 @@ function richerSpecGroups(data){
 
 // Use the richer enrichment endpoint without changing the manifest importer.
 enrichModel=async function(g,force=false){
+  if(typeof shipmentIsComplete==='function'&&shipmentIsComplete()){
+    toast('This shipment is complete. Update the live listing from Website Inventory.');
+    return state?.enrichment?.[g?.model]||null;
+  }
   const existing=state.enrichment?.[g.model];
   if(existing&&!force&&['found','review','not_found'].includes(existing.status))return existing;
   state.enrichment[g.model]={status:'searching',researchStartedAt:new Date().toISOString()};save();
