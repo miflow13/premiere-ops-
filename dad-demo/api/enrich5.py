@@ -196,13 +196,13 @@ def _known_brand_in_title(title):
 def _identity_score(item, expected_brand="", model=""):
     score = 0
     if item.get("_manufacturer"):
-        score += 120
+        score += 80
     elif item.get("_retailer"):
         score += 55
     elif item.get("_trusted_source"):
         score += 35
     if item.get("_match_strength") == "exact":
-        score += 50
+        score += 60
     source = str(item.get("title_source") or "")
     score += {
         "product-jsonld": 40,
