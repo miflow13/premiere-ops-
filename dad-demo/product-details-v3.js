@@ -1,4 +1,4 @@
-const PRODUCT_DETAILS_WORKFLOW_VERSION=19;
+const PRODUCT_DETAILS_WORKFLOW_VERSION=20;
 
 function allPremierPricesEntered(){
   if(!state?.units?.length)return false;
@@ -62,7 +62,7 @@ enrichModel=async function(g,force=false){
   state.enrichment[g.model]={status:'searching'};save();
   try{
     const controller=new AbortController();
-    const timeout=setTimeout(()=>controller.abort(),20000);
+    const timeout=setTimeout(()=>controller.abort(),28000);
     let response;
     try{
       response=await fetch('/api/enrich5',{method:'POST',headers:{'Content-Type':'application/json'},signal:controller.signal,body:JSON.stringify({model:g.model,item:g.item,description:g.description,hint:[g.item,g.description].filter(Boolean).join(' ')})});
