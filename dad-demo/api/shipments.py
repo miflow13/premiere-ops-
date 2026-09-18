@@ -12,6 +12,11 @@ from db import configured, connect, ensure_schema, jsonb
 MAX_BODY = 5 * 1024 * 1024
 
 
+def shipment_complete(snapshot):
+    workflow = dict((snapshot or {}).get("workflow") or {})
+    return bool(workflow.get("completedAt") or workflow.get("syncedAt"))
+
+
 def progress_for(snapshot):
     units = list(snapshot.get("units") or [])
     enrichment = dict(snapshot.get("enrichment") or {})
@@ -280,6 +285,18 @@ class handler(BaseHTTPRequestHandler):
                     )
                     current = cur.fetchone()
                     if current:
+                        # Completed shipments are documentation records. Never
+                        # allow a stale browser/device to reopen or mutate them.
+                        if shipment_complete(current["snapshot"]):
+                            return self._json(
+                                200,
+                                {
+                                    "configured": True,
+                                    "saved": True,
+                                    "immutable": True,
+                                    "shipment": row_view(current, True),
+                                },
+                            )
                         current_revision = (
                             current["saved_at"].isoformat()
                             if current["saved_at"]
