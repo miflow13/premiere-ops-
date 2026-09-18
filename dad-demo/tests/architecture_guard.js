@@ -38,6 +38,10 @@ const hookOwnedFunctions=[
   'refreshPersistenceControls',
   'loadLiveStorePrices',
   'loadOperationsDashboard',
+  'loadManifestHistory',
+  'renderManifestHistory',
+  'resumeManifest',
+  'deleteManifest',
 ];
 
 for(const relative of localScripts){
