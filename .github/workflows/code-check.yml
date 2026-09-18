@@ -28,3 +28,5 @@ jobs:
           done
       - name: Run frontend runtime smoke test
         run: node dad-demo/tests/runtime_smoke.js
+      - name: Enforce frontend architecture boundaries
+        run: node dad-demo/tests/architecture_guard.js
