@@ -123,9 +123,7 @@ updateLiveWebsiteProduct=async function(button){
   return waBaseUpdateProduct(button);
 };
 
-const waBaseShow=show;
-show=function(id){
-  waBaseShow(id);
+PremierHooks.on('screen:shown',({id})=>{
   if(id==='live-prices'){
     waEnsureUi();
     waRefresh().then(()=>{
@@ -133,7 +131,7 @@ show=function(id){
       waApplyRowLocks();
     });
   }
-};
+});
 
 const waCss=document.createElement('style');
 waCss.textContent=`
