@@ -193,7 +193,7 @@ def _known_brand_in_title(title):
     return found
 
 
-def _identity_score(item, expected_brand=""):
+def _identity_score(item, expected_brand="", model=""):
     score = 0
     if item.get("_manufacturer"):
         score += 120
@@ -220,7 +220,7 @@ def _identity_score(item, expected_brand=""):
     if item.get("_identity_conflict"):
         score -= 200
     title = clean_product_title(item.get("title") or "")
-    if _model_match_strength(item.get("model") or "", title=title) == "exact":
+    if model and _model_match_strength(model, title=title) == "exact":
         score += 12
     return score
 
@@ -1202,20 +1202,17 @@ def _aggregate(model, hint, retailers, manufacturer, diagnostics):
             "diagnostic": "; ".join(diagnostics)[:1000],
         }
 
-    retailer_best = max(
-        retailers,
-        key=lambda x: (
-            len(x.get("specs") or {}),
-            len(x.get("features") or []),
-            len(x.get("description") or ""),
-        ),
-        default=None,
+    expected_brand = _brand_from_hint(hint)
+    identity_items = sorted(
+        items,
+        key=lambda item: _identity_score(item, expected_brand, model),
+        reverse=True,
     )
-    best = retailer_best or manufacturer
+    best = identity_items[0]
 
     specs = {}
     features = []
-    descriptions = []
+    description_candidates = []
     sources = []
     images = []
     image_candidates = []
@@ -1227,9 +1224,28 @@ def _aggregate(model, hint, retailers, manufacturer, diagnostics):
             feature = _clean_feature(feature)
             if feature and feature not in features:
                 features.append(feature)
-        description = _clean(item.get("description") or "")
+
+        description = clean_product_description(item.get("description") or "", 1600)
         if len(description) >= 70 and not BAD_PAGE.search(description):
-            descriptions.append(description)
+            desc_score = 0
+            if item.get("_manufacturer"):
+                desc_score += 100
+            elif item.get("_retailer"):
+                desc_score += 35
+            elif item.get("_trusted_source"):
+                desc_score += 20
+            if item.get("_match_strength") == "exact":
+                desc_score += 30
+            desc_score += {
+                "product-jsonld": 35,
+                "og:description": 18,
+                "meta:description": 12,
+            }.get(str(item.get("description_source") or ""), 4)
+            # Length helps only as a tiebreaker. It must not let noisy retailer
+            # prose beat a concise manufacturer description.
+            desc_score += min(len(description), 900) / 900
+            description_candidates.append((desc_score, description, item))
+
         source = item.get("source_url") or ""
         if source and source not in sources:
             sources.append(source)
@@ -1248,16 +1264,61 @@ def _aggregate(model, hint, retailers, manufacturer, diagnostics):
             if feature not in features:
                 features.append(feature)
 
-    title = clean_product_title(_clean(best.get("title") or ""))
-    brand = _clean(best.get("brand") or "")
-    if not brand and manufacturer:
-        brand = _clean(manufacturer.get("brand") or "")
-    if not title and manufacturer:
-        title = clean_product_title(_clean(manufacturer.get("title") or ""))
+    title = clean_product_title(best.get("title") or "")
+    manufacturer_exact = next(
+        (
+            item for item in identity_items
+            if item.get("_manufacturer")
+            and item.get("_match_strength") == "exact"
+            and not item.get("_identity_conflict")
+        ),
+        None,
+    )
+    if manufacturer_exact and manufacturer_exact is not best:
+        manufacturer_title = clean_product_title(manufacturer_exact.get("title") or "")
+        if manufacturer_title:
+            title = manufacturer_title
+            best = manufacturer_exact
 
-    description = max(descriptions, key=len) if descriptions else ""
-    if not description:
+    brand = ""
+    if manufacturer_exact and manufacturer_exact.get("brand"):
+        brand = _clean(manufacturer_exact.get("brand"))
+    elif expected_brand:
+        brand = expected_brand
+    else:
+        # Without a manifest brand, use the strongest exact trusted identity
+        # source rather than whichever retailer happened to have more specs.
+        for item in identity_items:
+            candidate = _clean(item.get("brand") or "")
+            if candidate and item.get("_match_strength") == "exact" and not item.get("_identity_conflict"):
+                brand = candidate
+                break
+
+    title_brands = _known_brand_in_title(title)
+    title_brand_conflict = bool(
+        brand and title_brands
+        and not any(_brands_compatible(brand, candidate) for candidate in title_brands)
+    )
+    identity_conflict = title_brand_conflict or any(
+        item.get("_identity_conflict")
+        for item in items
+        if item.get("_match_strength") == "exact"
+    )
+
+    if description_candidates:
+        description_candidates.sort(key=lambda row: row[0], reverse=True)
+        description = description_candidates[0][1]
+        description_source_url = description_candidates[0][2].get("source_url") or ""
+    else:
         description = _premier_description(title, specs, features)
+        description_source_url = ""
+
+    description = clean_product_description(description, 1600)
+    if not description:
+        description = clean_product_description(
+            _premier_description(title, specs, features),
+            1600,
+        )
 
     height = _dimension_value(specs, "Height")
     width = _dimension_value(specs, "Width")
@@ -1286,25 +1347,46 @@ def _aggregate(model, hint, retailers, manufacturer, diagnostics):
     trusted_exact = any(
         item.get("_match_strength", "exact") == "exact"
         and item.get("_trusted_source", True)
+        and not item.get("_identity_conflict")
         for item in items
     )
+    safe_identity = bool(trusted_exact and not identity_conflict and title)
+    status = "found" if safe_identity else "review"
+
+    if identity_conflict:
+        diagnostics.append("identity:brand-conflict")
+    if expected_brand:
+        diagnostics.append(f"identity:expected-brand:{_brand_key(expected_brand)}")
 
     return {
-        # Exact matches can proceed automatically. A base/revision-only match
-        # is useful but is surfaced for human review instead of silently
-        # treating a sibling engineering revision as identical.
-        "status": "found" if trusted_exact else "review",
+        "status": status,
         "model": model,
         "confidence": (
-            "high" if trusted_exact and retailers and enough_details
-            else "medium" if trusted_exact
+            "high" if safe_identity and enough_details and manufacturer_exact
+            else "high" if safe_identity and enough_details and len(retailers) >= 2
+            else "medium" if safe_identity
             else "low"
         ),
         "match_strength": "exact" if exact_match else "revision",
         "title": title,
+        "title_source": best.get("title_source") or "",
         "description": description,
+        "description_source": (
+            "generated"
+            if not description_source_url
+            else description_candidates[0][2].get("description_source") or "page"
+        ),
+        "description_source_url": description_source_url,
         "about_product": description,
         "brand": brand,
+        "brand_source": (
+            "manufacturer"
+            if manufacturer_exact and brand
+            else "manifest"
+            if expected_brand and brand
+            else best.get("brand_source") or "source"
+        ),
+        "identity_conflict": identity_conflict,
         "features": features[:14],
         "specs": specs,
         "dimensions": {
@@ -1323,7 +1405,6 @@ def _aggregate(model, hint, retailers, manufacturer, diagnostics):
         "details_complete": not missing,
         "diagnostic": "; ".join(diagnostics)[:1000],
     }
-
 
 def _url_evidence_result(model, hint, urls, diagnostics):
     for url in urls:
