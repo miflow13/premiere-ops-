@@ -144,54 +144,39 @@ function updateStats(){
   else{pill.textContent=`${done}/${gs.length} researched`;pill.className='status-pill work';}
 }
 
+async function fileToBase64(file){
+  return await new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onload=()=>{
+      const value=String(reader.result||'');
+      const comma=value.indexOf(',');
+      if(comma<0){reject(new Error('Could not read this manifest file.'));return;}
+      resolve(value.slice(comma+1));
+    };
+    reader.onerror=()=>reject(reader.error||new Error('Could not read this manifest file.'));
+    reader.readAsDataURL(file);
+  });
+}
+
 async function readManifest(file){
   const ext=file.name.toLowerCase().split('.').pop();
   if(!['xlsx','xls','csv'].includes(ext))throw new Error('Please choose an Excel or CSV manifest.');
-  const buffer=await file.arrayBuffer();
-  const workbook=XLSX.read(buffer,{type:'array',cellDates:false});
-  if(!workbook.SheetNames.length)throw new Error('This workbook has no worksheets.');
-  const sheet=workbook.Sheets[workbook.SheetNames[0]];
-  const rows=XLSX.utils.sheet_to_json(sheet,{header:1,defval:'',raw:true});
-  if(rows.length<2)throw new Error('No inventory rows were found.');
-
-  const layout=detectManifestLayout(rows);
-  const headerRow=layout.headerRow;
-  const headers=(rows[headerRow]||[]).map(v=>String(v??'').trim());
-  const modelI=layout.modelI>=0?layout.modelI:headerIndex(headers,['Model#','Model','Model Number','Mfr Model','Manufacturer Model','Model No','Model No.','SKU']);
-  const brandI=headerIndex(headers,['Brand','Manufacturer','Mfr','MFG','Make','Manufacturer Name']);
-  const itemI=headerIndex(headers,['Item','Category','Type','Product Type','Appliance']);
-  const descI=headerIndex(headers,['Description','Desc','Product Description','Item Description']);
-  const msrpI=headerIndex(headers,['MSRP','Retail','Retail Price','List Price']);
-  const costI=headerIndex(headers,['YOUR COST','Your Cost','Cost','Unit Cost','Dealer Cost']);
-  if(modelI<0)throw new Error('I could not identify a model-number column in this manifest.');
-
-  const units=[],issues=[];
-  const startRow=layout.detectedBy==='pattern'?(layout.dataStart??headerRow+1):headerRow+1;
-  if(layout.detectedBy==='pattern')issues.push('Model-number column was detected automatically from visible model values.');
-  for(let r=startRow;r<rows.length;r++){
-    const row=rows[r]||[];
-    const model=normalizeModel(row[modelI]);
-    if(!model){
-      if(row.some(v=>String(v??'').trim()))issues.push(`Row ${r+1}: missing model number`);
-      continue;
-    }
-    const brand=brandI>=0?String(row[brandI]??'').trim():'';
-    const item=itemI>=0?String(row[itemI]??'').trim():'';
-    const description=descI>=0?String(row[descI]??'').trim():'';
-    const msrp=msrpI>=0?parseMoney(row[msrpI]):null;
-    const cost=costI>=0?parseMoney(row[costI]):null;
-    units.push({
-      unitId:`PRI-${String(units.length+1).padStart(6,'0')}`,
-      sourceRow:r+1,model,brand:brand||'',item:item||'Appliance',description:description||'',
-      msrp,cost,retail:null,premier:null,photos:{front:false,tag:false,damage:false}
-    });
-  }
-  if(!units.length)throw new Error('No rows with model numbers were found.');
-  return{
-    shipmentName:file.name.replace(/\.(xlsx|xls|csv)$/i,''),
-    sourceFilename:file.name,importedAt:new Date().toISOString(),issues,units,
-    enrichment:{},websiteDrafts:{},lookupVersion:LOOKUP_VERSION
-  };
+  if(file.size>2800000)throw new Error('This manifest is too large. Keep the Excel/CSV file under about 2.8 MB.');
+  const data_base64=await fileToBase64(file);
+  const response=await fetch('/api/manifest',{
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({filename:file.name,data_base64}),
+    cache:'no-store'
+  });
+  let result={};
+  try{result=await response.json();}catch{}
+  if(!response.ok||result.error)throw new Error(result.error||`Could not read manifest (${response.status})`);
+  if(!Array.isArray(result.units)||!result.units.length)throw new Error('No inventory rows were found.');
+  result.enrichment=result.enrichment||{};
+  result.websiteDrafts=result.websiteDrafts||{};
+  result.lookupVersion=LOOKUP_VERSION;
+  return result;
 }
 
 const manifestFile=document.getElementById('manifestFile');
