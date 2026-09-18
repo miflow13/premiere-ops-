@@ -129,7 +129,6 @@ test('two devices cannot regress newer research or reopen a completed shipment',
       reason:'device-b-tries-reopen',
       manifestId:state.manifestId
     });
-    show('home');
   });
 
   await pageB.waitForFunction(()=>state===null);
