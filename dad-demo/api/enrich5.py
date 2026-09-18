@@ -570,9 +570,9 @@ def _fetch_fast(url):
     try:
         page, ctype = _fetch_with_retry(
             url,
-            timeout=4,
+            timeout=3,
             max_bytes=1500000,
-            attempts=2,
+            attempts=1,
         )
         return page, ctype, "direct"
     except Exception as direct:
@@ -583,10 +583,10 @@ def _fetch_fast(url):
         try:
             page, ctype = _fetch_with_retry(
                 "https://r.jina.ai/" + url,
-                timeout=7,
+                timeout=5,
                 max_bytes=1500000,
                 headers=headers,
-                attempts=2,
+                attempts=1,
             )
             return page, ctype, "reader"
         except Exception as reader:
@@ -718,110 +718,153 @@ def _search_retailer_urls(model, hint):
     compact = _compact_model(primary)
     kind = _appliance_hint(hint)
     inferred_domains = list(_base.infer_domains(hint))
-
     retailer_filter = " OR ".join(f"site:{domain}" for domain in RETAILERS[:6])
-    queries = [
+
+    fast_queries = []
+    if inferred_domains:
+        fast_queries.append(
+            f'"{primary}" (' + " OR ".join(f"site:{domain}" for domain in inferred_domains[:3]) + ")"
+        )
+    fast_queries.extend([
         f'"{primary}" {kind}',
         f'"{compact}" {kind} specifications',
+    ])
+
+    deep_queries = [
         f'{compact} {kind} model',
         f'"{primary}" appliance manufacturer',
         f'"{primary}" ({retailer_filter})',
     ]
-    if inferred_domains:
-        queries.insert(
-            0,
-            f'"{primary}" (' + " OR ".join(f"site:{domain}" for domain in inferred_domains[:3]) + ")",
-        )
     if len(variants) > 2:
-        queries.append(f'"{variants[-1]}" {kind} specifications')
+        deep_queries.append(f'"{variants[-1]}" {kind} specifications')
 
-    queries = list(dict.fromkeys(q for q in queries if q))[:6]
-    tasks = []
-    for index, query in enumerate(queries, 1):
-        # Bing and DuckDuckGo complement each other. Run them concurrently
-        # instead of serially so one slow engine cannot consume the whole
-        # frontend lookup timeout.
-        tasks.append(("bing", index, query))
-        tasks.append(("ddg", index, query))
-        if key and index <= 2:
-            tasks.append(("jina", index, query))
+    fast_queries = list(dict.fromkeys(q for q in fast_queries if q))[:3]
+    deep_queries = [
+        q for q in dict.fromkeys(q for q in deep_queries if q)
+        if q not in fast_queries
+    ][:4]
 
-    found_urls = []
-    max_workers = min(6, len(tasks)) or 1
-    with ThreadPoolExecutor(max_workers=max_workers) as pool:
-        futures = {
-            pool.submit(_run_search, engine, query, key): (engine, index)
-            for engine, index, query in tasks
-        }
-        for future in as_completed(futures):
-            engine, index = futures[future]
-            try:
-                found = future.result()
-                diagnostics.append(f"search:{engine}:q{index}:{len(found)}")
-                found_urls.extend(found)
-            except Exception as exc:
-                diagnostics.append(f"search:{engine}:q{index}:{type(exc).__name__}")
+    def run_wave(queries, label):
+        if not queries:
+            return []
+        tasks = []
+        for index, query in enumerate(queries, 1):
+            # When Jina search is available, use it plus Bing for the fast
+            # wave. Without Jina, Bing + DDG give us independent discovery.
+            engines = ("jina", "bing") if key else ("bing", "ddg")
+            if label == "deep" and key:
+                engines = ("jina", "bing", "ddg")
+            for engine in engines:
+                tasks.append((engine, index, query))
 
-    links = []
-    open_discovery = 0
-    for url in found_urls:
-        url = _unwrap_search_url(url)
-        if not _is_public_web_url(url):
-            continue
-        host = urllib.parse.urlparse(url).netloc.lower()
-        path = urllib.parse.urlparse(url).path.lower()
-        if re.search(r"/questions?/|/reviews?/|/search|searchpage|/cart|/account", path):
-            continue
+        found = []
+        with ThreadPoolExecutor(max_workers=min(6, len(tasks)) or 1) as pool:
+            futures = {
+                pool.submit(_run_search, engine, query, key): (engine, index)
+                for engine, index, query in tasks
+            }
+            for future in as_completed(futures):
+                engine, index = futures[future]
+                try:
+                    urls = future.result()
+                    diagnostics.append(
+                        f"search:{engine}:{label}{index}:{len(urls)}"
+                    )
+                    found.extend(urls)
+                except Exception as exc:
+                    diagnostics.append(
+                        f"search:{engine}:{label}{index}:{type(exc).__name__}"
+                    )
+        return found
 
-        trusted = _host_matches(host, TRUSTED_PRODUCT_DOMAINS)
-        exact_in_url = _model_match_strength(model, url) == "exact"
-        product_like = bool(
-            re.search(
-                r"/p/|/pd/|product|appliance|refriger|washer|dryer|range|"
-                r"dishwasher|freezer|microwave|oven|cooktop",
-                path,
+    def select_candidates(found_urls):
+        links = []
+        open_discovery = 0
+        for url in found_urls:
+            url = _unwrap_search_url(url)
+            if not _is_public_web_url(url):
+                continue
+            host = urllib.parse.urlparse(url).netloc.lower()
+            path = urllib.parse.urlparse(url).path.lower()
+            if re.search(r"/questions?/|/reviews?/|/search|searchpage|/cart|/account", path):
+                continue
+
+            trusted = _host_matches(host, TRUSTED_PRODUCT_DOMAINS)
+            exact_in_url = _model_match_strength(model, url) == "exact"
+            product_like = bool(
+                re.search(
+                    r"/p/|/pd/|product|appliance|refriger|washer|dryer|range|"
+                    r"dishwasher|freezer|microwave|oven|cooktop",
+                    path,
+                )
             )
+            if not trusted and not (exact_in_url and product_like):
+                continue
+            if not trusted:
+                open_discovery += 1
+            if url not in links:
+                links.append(url)
+
+        def rank(url):
+            host = urllib.parse.urlparse(url).netloc.lower()
+            path = urllib.parse.urlparse(url).path.lower()
+            compact_url = _compact_model(url)
+            model_in_url = any(
+                _compact_model(v) in compact_url
+                for v in variants
+                if _compact_model(v)
+            )
+            product_like = bool(
+                re.search(
+                    r"/p/|/pd/|product|appliance|refriger|washer|dryer|range|"
+                    r"dishwasher|freezer|microwave|oven|cooktop",
+                    path,
+                )
+            )
+            manufacturer = _host_matches(host, MANUFACTURER_DOMAINS)
+            trusted = _host_matches(host, TRUSTED_PRODUCT_DOMAINS)
+            return (
+                0 if model_in_url else 1,
+                0 if manufacturer else 1,
+                0 if trusted else 1,
+                0 if product_like else 1,
+                host,
+            )
+
+        links.sort(key=rank)
+        selected = []
+        host_counts = {}
+        for url in links:
+            host = urllib.parse.urlparse(url).netloc.lower().replace("www.", "")
+            if host_counts.get(host, 0) >= 2:
+                continue
+            selected.append(url)
+            host_counts[host] = host_counts.get(host, 0) + 1
+            if len(selected) >= 8:
+                break
+        return selected, links, open_discovery
+
+    fast_found = run_wave(fast_queries, "fast")
+    selected, links, open_discovery = select_candidates(fast_found)
+
+    hosts = {
+        urllib.parse.urlparse(url).netloc.lower().replace("www.", "")
+        for url in selected
+    }
+    has_manufacturer = any(
+        _host_matches(host, MANUFACTURER_DOMAINS) for host in hosts
+    )
+
+    # Easy models stop here. Only weak/empty discovery falls through to the
+    # broader search wave.
+    if not (has_manufacturer or len(hosts) >= 2 or len(selected) >= 3):
+        deep_found = run_wave(deep_queries, "deep")
+        selected, links, open_discovery = select_candidates(
+            fast_found + deep_found
         )
-
-        # Known sources are always eligible. Unknown sites only enter the
-        # candidate pool if the exact model appears in a product-looking URL.
-        if not trusted and not (exact_in_url and product_like):
-            continue
-        if not trusted:
-            open_discovery += 1
-        if url not in links:
-            links.append(url)
-
-    def rank(url):
-        host = urllib.parse.urlparse(url).netloc.lower()
-        path = urllib.parse.urlparse(url).path.lower()
-        compact_url = _compact_model(url)
-        model_in_url = any(_compact_model(v) in compact_url for v in variants if _compact_model(v))
-        product_like = bool(re.search(r"/p/|/pd/|product|appliance|refriger|washer|dryer|range|dishwasher|freezer|microwave|oven|cooktop", path))
-        manufacturer = _host_matches(host, MANUFACTURER_DOMAINS)
-        trusted = _host_matches(host, TRUSTED_PRODUCT_DOMAINS)
-        return (
-            0 if model_in_url else 1,
-            0 if manufacturer else 1,
-            0 if trusted else 1,
-            0 if product_like else 1,
-            host,
-        )
-
-    links.sort(key=rank)
-
-    # Diversify sources. Four links from one anti-bot retailer are less useful
-    # than one link each from four different sources.
-    selected = []
-    host_counts = {}
-    for url in links:
-        host = urllib.parse.urlparse(url).netloc.lower().replace("www.", "")
-        if host_counts.get(host, 0) >= 2:
-            continue
-        selected.append(url)
-        host_counts[host] = host_counts.get(host, 0) + 1
-        if len(selected) >= 10:
-            break
+        diagnostics.append("mode:deep")
+    else:
+        diagnostics.append("mode:fast")
 
     diagnostics.append(f"candidates:{len(links)}")
     diagnostics.append(f"open:{open_discovery}")
@@ -869,41 +912,67 @@ def _manufacturer_fallback(model, hint):
             if url not in candidates:
                 candidates.append(url)
 
-    for url in candidates[:4]:
-        try:
-            page, _, via = _fetch_fast(url)
-            item = _base.evaluate(url, page, domains, via, model, hint)
-            match_strength = (
-                "exact"
-                if item.get("exact")
-                else _model_match_strength(model, url, page, item.get("title") or "")
+    selected = candidates[:4]
+    if not selected:
+        return None, diagnostics
+
+    def probe(url):
+        page, _, via = _fetch_fast(url)
+        item = _base.evaluate(url, page, domains, via, model, hint)
+        match_strength = (
+            "exact"
+            if item.get("exact")
+            else _model_match_strength(
+                model, url, page, item.get("title") or ""
             )
-            diagnostics.append(
-                f"manufacturer:{urllib.parse.urlparse(url).netloc}:"
-                f"{match_strength or 'miss'}"
-            )
-            if match_strength:
-                safe_specs = {}
-                for key, value in (item.get("specs") or {}).items():
-                    if _keep_spec(key, value):
-                        safe_specs[_clean(key)] = _clean(value)
-                item["specs"] = safe_specs
-                item["features"] = [
-                    x for x in (_clean_feature(v) for v in item.get("features") or [])
-                    if x
-                ][:10]
-                item["_retailer"] = False
-                item["_manufacturer"] = True
-                item["_trusted_source"] = True
-                item["_match_strength"] = match_strength
-                item["exact"] = match_strength == "exact"
-                return item, diagnostics
-        except Exception as exc:
-            diagnostics.append(
-                f"manufacturer:{urllib.parse.urlparse(url).netloc}:"
-                f"{type(exc).__name__}"
-            )
-    return None, diagnostics
+        )
+        if not match_strength:
+            return None, "miss"
+
+        safe_specs = {}
+        for key, value in (item.get("specs") or {}).items():
+            if _keep_spec(key, value):
+                safe_specs[_clean(key)] = _clean(value)
+        item["specs"] = safe_specs
+        item["features"] = [
+            x
+            for x in (_clean_feature(v) for v in item.get("features") or [])
+            if x
+        ][:10]
+        item["_retailer"] = False
+        item["_manufacturer"] = True
+        item["_trusted_source"] = True
+        item["_match_strength"] = match_strength
+        item["exact"] = match_strength == "exact"
+        return item, match_strength
+
+    matches = []
+    with ThreadPoolExecutor(max_workers=min(4, len(selected))) as pool:
+        futures = {pool.submit(probe, url): url for url in selected}
+        for future in as_completed(futures):
+            url = futures[future]
+            host = urllib.parse.urlparse(url).netloc
+            try:
+                item, status = future.result()
+                diagnostics.append(f"manufacturer:{host}:{status}")
+                if item:
+                    matches.append(item)
+            except Exception as exc:
+                diagnostics.append(
+                    f"manufacturer:{host}:{type(exc).__name__}"
+                )
+
+    if not matches:
+        return None, diagnostics
+
+    matches.sort(
+        key=lambda item: (
+            0 if item.get("_match_strength") == "exact" else 1,
+            -len(item.get("specs") or {}),
+            -len(item.get("features") or []),
+        )
+    )
+    return matches[0], diagnostics
 
 def _fallback_features(specs):
     out = []
