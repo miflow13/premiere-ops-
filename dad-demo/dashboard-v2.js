@@ -92,7 +92,7 @@ function dv2Chrome(){
 }
 function dv2Render(){dv2Ensure();dv2Today();dv2Actions();dv2Metrics();dv2Overview();dv2Attention();dv2Recent();dv2Chrome();}
 
-const dv2BaseRender=renderOperationsDashboard;renderOperationsDashboard=function(){dv2BaseRender();dv2Render();};
+window.premierRuntime?.on('render:operations-dashboard:after',()=>dv2Render());
 window.premierRuntime?.on('route:after',({to})=>{
   dv2Chrome();
   if(to==='dashboard')setTimeout(dv2Render,0);
