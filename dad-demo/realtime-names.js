@@ -35,17 +35,15 @@ function refreshResolvedScreens(model){
   if(currentScreen==='dashboard'&&typeof renderOperationsDashboard==='function')renderOperationsDashboard();
 }
 
-const rnBaseEnrichModel=enrichModel;
-enrichModel=async function(g,force=false){
-  const result=await rnBaseEnrichModel(g,force);
+PremierHooks.on('research:resolved',({group:g})=>{
+  if(!g)return;
   persistResolvedUnitNames(g);
   if(state?.units?.length){
     try{localStorage.setItem('premier-dynamic-demo-v1',JSON.stringify(state));}catch{}
     if(typeof upsertManifestHistory==='function')upsertManifestHistory('model-resolved');
   }
   refreshResolvedScreens(g.model);
-  return result;
-};
+});
 
 const rnBaseRenderUnit=renderUnit;
 renderUnit=function(){
