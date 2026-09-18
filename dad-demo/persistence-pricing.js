@@ -193,8 +193,15 @@ function ensurePriceTask(){
   document.getElementById('websitePriceTask')?.remove();
 }
 function refreshPersistenceControls(){
-  ensurePersistenceControls();ensurePriceTask();const complete=typeof shipmentIsComplete==='function'&&shipmentIsComplete();const saveBtn=document.getElementById('saveFinishLaterButton');if(saveBtn)saveBtn.style.display=state?.units?.length&&!complete?'inline-flex':'none';
-  const historyBtn=document.getElementById('manifestHistoryButton');if(historyBtn){const count=loadManifestHistory().length;historyBtn.textContent=count?`History (${count})`:'History';}
+  ensurePersistenceControls();
+  ensurePriceTask();
+  const complete=typeof shipmentIsComplete==='function'&&shipmentIsComplete();
+  const saveBtn=document.getElementById('saveFinishLaterButton');
+  if(saveBtn)saveBtn.style.display=state?.units?.length&&!complete?'inline-flex':'none';
+  const historyBtn=document.getElementById('manifestHistoryButton');
+  const historyCount=loadManifestHistory().length;
+  if(historyBtn)historyBtn.textContent=historyCount?`History (${historyCount})`:'History';
+  window.premierRuntime?.emit('persistence:controls:after',{complete,historyCount});
 }
 function wooProductId(model){return state?.websiteDrafts?.[model]?.id||state?.priceSync?.[model]?.id||null;}
 async function syncWebsitePrice(model,regularPrice,salePrice,button=null){
