@@ -95,7 +95,17 @@ function renderManifestHistory(){
 async function resumeManifest(id){
   const row=loadManifestHistory().find(x=>x.id===id);if(!row?.snapshot)return;
   if(state?.units?.length&&manifestIdentity(state)!==id)upsertManifestHistory('switch-manifest');
-  clearSessionPhotos();state=cloneJson(row.snapshot);manifestIdentity(state);localStorage.setItem(PREMIER_ACTIVE_KEY,JSON.stringify(state));priceIndex=0;unitIndex=0;await restorePhotosForManifest(state.manifestId);ppBaseSave();show('home');toast(`Opened ${state.shipmentName}`);if(groups().some(g=>!state.enrichment?.[g.model]))researchAllModels(false);
+  clearSessionPhotos();state=cloneJson(row.snapshot);manifestIdentity(state);
+  const published=Boolean(state?.workflow?.syncedAt);
+  const needsResearchRefresh=!published&&typeof LOOKUP_VERSION!=='undefined'&&state.lookupVersion!==LOOKUP_VERSION;
+  if(needsResearchRefresh){
+    state.enrichment={};
+    state.websiteDrafts={};
+    state.lookupVersion=LOOKUP_VERSION;
+    if(state.workflow){state.workflow.detailsReviewed=false;state.workflow.reviewed=false;}
+  }
+  localStorage.setItem(PREMIER_ACTIVE_KEY,JSON.stringify(state));priceIndex=0;unitIndex=0;await restorePhotosForManifest(state.manifestId);ppBaseSave();show('home');toast(`Opened ${state.shipmentName}`);
+  if(needsResearchRefresh||groups().some(g=>!state.enrichment?.[g.model]))researchAllModels(false);
 }
 function saveFinishLater(){if(!state?.units?.length)return;upsertManifestHistory('finish-later');localStorage.setItem(PREMIER_ACTIVE_KEY,JSON.stringify(state));show('landing');toast('Saved. You can finish this shipment later.');}
 function startNewManifest(){
