@@ -151,6 +151,11 @@ const pdCss=document.createElement('style');pdCss.textContent=`
 
 ensurePremierTotal();
 if(state?.units?.length&&state.lookupVersion!==PRODUCT_DETAILS_WORKFLOW_VERSION){
-  state.enrichment={};state.websiteDrafts={};state.lookupVersion=PRODUCT_DETAILS_WORKFLOW_VERSION;
-  const w=streamlinedWorkflow();w.detailsReviewed=false;w.reviewed=false;w.syncedAt=null;save();setTimeout(()=>researchAllModels(false),350);
+  // Workflow-version changes must never erase finder results that were already
+  // completed on another device. Preserve the shared enrichment snapshot and
+  // simply mark it as compatible with the current UI version.
+  state.enrichment=state.enrichment||{};
+  state.websiteDrafts=state.websiteDrafts||{};
+  state.lookupVersion=PRODUCT_DETAILS_WORKFLOW_VERSION;
+  save();
 }
