@@ -49,7 +49,7 @@ window.premierRuntime?.on('render:unit:after',({unit})=>{
     const name=document.getElementById('unitModel');if(name)name.textContent=title;
     const desc=document.getElementById('unitDesc');if(desc)desc.textContent=`${data?.brand?data.brand+' · ':''}Model # ${unit.model}${unit.item?' · '+unit.item:''}`;
   }
-};
+});
 
 function hydrateResolvedUnitNames(){
   if(!state?.units?.length)return;
