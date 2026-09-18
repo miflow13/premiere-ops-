@@ -24,6 +24,7 @@ test('Dad happy path: manifest to WooCommerce to closed documentation record',as
   await expect(page.locator('#dv2Dashboard')).toBeVisible();
   await expect(page.locator('#dv2Metrics')).toContainText('On sale');
   await expect(page.locator('#dv2Dashboard')).not.toContainText(/Low stock|low or out of stock/i);
+  expect(await page.locator('#dv2Actions').evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(' ').filter(Boolean).length)).toBe(4);
   await startShipmentFromDashboard(page);
 
   await expect(page.locator('#gdContinue')).toContainText('Review Product Details');
@@ -156,6 +157,61 @@ test('Dad can close a manifest without syncing and clear dashboard attention',as
   await page.locator('.mh-open').click();
   await expect(page.locator('#historyRecordBody')).toContainText('Closed manually · Website not synced by completion');
   expect(await page.evaluate(()=>state)).toBeNull();
+
+  await context.close();
+});
+
+
+test('individual item can search for a missing photo without rewriting product copy',async({browser})=>{
+  const backend=new MockPremierBackend();
+  const context=await browser.newContext({viewport:{width:1280,height:900}});
+  await installMockRoutes(context,backend);
+  const page=await context.newPage();
+
+  await waitForApp(page);
+  await page.locator('#dv2Actions [data-action="manual-item"]').click();
+  await expect(page.locator('#miModal')).toHaveClass(/open/);
+  await page.locator('#miModel').fill('WRT518SZFM');
+  await page.locator('#miBrand').fill('Whirlpool');
+  await page.locator('#miItem').fill('Refrigerator');
+  await page.locator('#miSubmit').click();
+
+  await expect(page.locator('#catalog')).toHaveClass(/active/);
+  await page.waitForFunction(()=>state?.manualEntry===true&&state?.enrichment?.WRT518SZFM?.status==='found'&&researchRunning===false);
+
+  const before=await page.evaluate(()=>{
+    const current=state.enrichment.WRT518SZFM;
+    const copy={title:current.title,description:current.description};
+    state.enrichment.WRT518SZFM={
+      ...current,
+      selected_image:'',
+      image_url:'',
+      image:'',
+      images:[],
+      image_candidates:[]
+    };
+    save({reason:'e2e-clear-manual-photo',shared:false});
+    renderCatalog();
+    return copy;
+  });
+
+  await expect(page.locator('.pi-photo-search')).toBeVisible();
+  await expect(page.locator('.pd-detail-image')).toContainText('No verified image yet');
+
+  await page.locator('.pi-photo-search').click();
+
+  await expect(page.locator('.pi-stock-choice')).toHaveCount(1);
+  await expect(page.locator('.pd-detail-image img')).toBeVisible();
+  const result=await page.evaluate(()=>({
+    title:state.enrichment.WRT518SZFM.title,
+    description:state.enrichment.WRT518SZFM.description,
+    imageUrl:state.enrichment.WRT518SZFM.image_url,
+    candidateCount:state.enrichment.WRT518SZFM.image_candidates?.length||0
+  }));
+  expect(result.title).toBe(before.title);
+  expect(result.description).toBe(before.description);
+  expect(result.imageUrl).toContain('images.test/WRT518SZFM.png');
+  expect(result.candidateCount).toBeGreaterThan(0);
 
   await context.close();
 });

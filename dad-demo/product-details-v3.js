@@ -132,6 +132,48 @@ enrichModel=async function(g,force=false){
   return result;
 };
 
+async function searchModelPhotos(g,button=null){
+  if(!g||!state?.units?.length)return;
+  const previous=state.enrichment?.[g.model]||{};
+  if(button){button.disabled=true;button.textContent='Searching Photos…';}
+  try{
+    const response=await fetch('/api/enrich5',{
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({
+        model:g.model,
+        brand:g.brand||previous.brand||'',
+        item:g.item||'',
+        description:g.description||previous.description||'',
+        hint:[g.brand||previous.brand,g.item,g.description||previous.description].filter(Boolean).join(' ')
+      })
+    });
+    if(!response.ok)throw new Error(`Photo search failed (${response.status})`);
+    const result=await response.json();
+    const candidates=Array.isArray(result.image_candidates)?result.image_candidates:[];
+    const images=Array.isArray(result.images)?result.images.filter(Boolean):[];
+    const imageUrl=String(result.image_url||result.image||'').trim();
+    state.enrichment[g.model]={
+      ...previous,
+      images,
+      image_candidates:candidates,
+      image_url:imageUrl,
+      image:imageUrl,
+      selected_image:previous.selected_image||imageUrl||'',
+      photoSearchAt:new Date().toISOString(),
+      photoSearchProviders:result.research_providers||previous.photoSearchProviders||null
+    };
+    save({reason:'photo-search'});
+    renderCatalog();
+    const count=candidates.length||images.length;
+    toast(count?`Found ${count} photo option${count===1?'':'s'}`:'No verified photo found for this model');
+  }catch(error){
+    toast(error.message||'Could not search for a photo');
+    if(button){button.disabled=false;button.textContent='🔎 Search for Photo';}
+  }
+}
+window.searchModelPhotos=searchModelPhotos;
+
 renderCatalog=function(){
   const gs=groups(),wrap=document.getElementById('catalogList');wrap.innerHTML='';
   const completed=gs.filter(g=>['found','review','not_found','error'].includes(state.enrichment?.[g.model]?.status)).length;
@@ -147,6 +189,7 @@ renderCatalog=function(){
   wrap.querySelectorAll('.retry').forEach(btn=>btn.onclick=async()=>{const g=gs.find(x=>x.model===btn.dataset.model);if(!g)return;btn.disabled=true;btn.textContent='Researching…';await enrichModel(g,true);renderCatalog();bindProductDetailsComplete();});
   wrap.querySelectorAll('.preview-one').forEach(btn=>btn.onclick=()=>{show('customer');setTimeout(()=>renderCustomerPreview(btn.dataset.model),0);});
   wrap.querySelectorAll('.pi-stock-choice').forEach(btn=>btn.onclick=()=>setStockImage(btn.dataset.model,btn.dataset.url));
+  wrap.querySelectorAll('.pi-photo-search').forEach(btn=>btn.onclick=async()=>{const g=gs.find(x=>x.model===btn.dataset.model);if(g)await searchModelPhotos(g,btn);});
   setTimeout(bindProductDetailsComplete,0);
   window.premierRuntime?.emit('render:catalog:after',{groups:gs});
 };
