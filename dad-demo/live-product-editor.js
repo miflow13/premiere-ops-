@@ -277,9 +277,12 @@ function lpeEnsureToolbar(){
   if(p)p.textContent='Find an appliance, make the change, then update the website. Prices, titles, descriptions, and photos are all in one place.';
   const toolbar=screen.querySelector('.lsp-toolbar');
   if(toolbar&&!document.getElementById('lpeFillDescriptions')){
-    const button=document.createElement('button');button.id='lpeFillDescriptions';button.className='btn secondary';button.textContent='✨ Fill Missing Descriptions';
-    button.onclick=lpeFillMissingDescriptions;
-    toolbar.appendChild(button);
+    const descriptionButton=document.createElement('button');descriptionButton.id='lpeFillDescriptions';descriptionButton.className='btn secondary';descriptionButton.textContent='✨ Fill Missing Descriptions';
+    descriptionButton.onclick=lpeFillMissingDescriptions;
+    toolbar.appendChild(descriptionButton);
+    const titleButton=document.createElement('button');titleButton.id='lpeCleanTitles';titleButton.className='btn secondary';titleButton.textContent='🧹 Clean Retailer Names';
+    titleButton.onclick=lpeCleanRetailerTitles;
+    toolbar.appendChild(titleButton);
   }
   const task=document.getElementById('liveStorePricesTask');
   if(task){
@@ -289,6 +292,60 @@ function lpeEnsureToolbar(){
   }
   const top=document.getElementById('liveStorePricesButton');if(top)top.textContent='Website Inventory';
 }
+function lpeCleanTitle(value){
+  return typeof cleanRetailTitleText==='function'
+    ?cleanRetailTitleText(value)
+    :String(value||'').replace(/\s+/g,' ').trim();
+}
+async function lpeUpdateProductName(product,name){
+  const response=await fetch('/api/product',{
+    method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({product_id:product.id,model:product.sku||'',name})
+  });
+  const result=await response.json();
+  if(!response.ok||result.error)throw new Error(result.error||`Update failed (${response.status})`);
+  return result.product;
+}
+async function lpeCleanRetailerTitles(){
+  if(lpeBulkRunning)return;
+  if(!lpeWriteReady()){toast('WooCommerce live editing must be enabled first');return;}
+  const candidates=(liveStoreState.products||[]).map(product=>({
+    product,
+    clean:lpeCleanTitle(product.name)
+  })).filter(item=>item.clean&&item.clean!==String(item.product.name||'').trim());
+  if(!candidates.length){toast('No retailer names found in the loaded website titles');return;}
+  if(!confirm(`Clean retailer/store names from ${candidates.length} website title${candidates.length===1?'':'s'}? Product model and descriptive text will be kept.`))return;
+  lpeBulkRunning=true;
+  const button=document.getElementById('lpeCleanTitles');
+  if(button){button.disabled=true;button.textContent=`Cleaning 0/${candidates.length}…`;}
+  let done=0,updated=0,errors=0,cursor=0;
+  async function worker(){
+    while(cursor<candidates.length){
+      const {product,clean}=candidates[cursor++];
+      try{
+        const next=await lpeUpdateProductName(product,clean);
+        const index=liveStoreState.products.findIndex(x=>Number(x.id)===Number(product.id));
+        if(index>=0)liveStoreState.products[index]={...liveStoreState.products[index],...next};
+        lpeDrafts.delete(Number(product.id));
+        updated++;
+      }catch(error){
+        console.warn('Could not clean title',product?.sku||product?.id,error);
+        errors++;
+      }
+      done++;
+      if(button)button.textContent=`Cleaning ${done}/${candidates.length}…`;
+    }
+  }
+  try{
+    await Promise.all(Array.from({length:Math.min(2,candidates.length)},()=>worker()));
+    renderLiveStoreRows();
+    toast(`${updated} title${updated===1?'':'s'} cleaned${errors?` · ${errors} failed`:''}`);
+  }finally{
+    lpeBulkRunning=false;
+    if(button){button.disabled=false;button.textContent='🧹 Clean Retailer Names';}
+  }
+}
+
 async function lpeUpdateOverview(product,description){
   const response=await fetch('/api/product',{
     method:'POST',headers:{'Content-Type':'application/json'},
