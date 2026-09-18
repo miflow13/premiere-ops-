@@ -2,17 +2,13 @@ from http.server import BaseHTTPRequestHandler
 import base64
 import json
 import os
+import sys
 import urllib.error
 import urllib.parse
 import urllib.request
 
-
-
-def write_capable():
-    # WooCommerce Read/Write credentials are usable by default.
-    # Setting WC_WRITE_ENABLED=false is an emergency server-side kill switch.
-    raw = os.getenv("WC_WRITE_ENABLED", "").strip().lower()
-    return raw not in {"0", "false", "no", "off"}
+sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+from auth_guard import session_valid, write_enabled
 
 
 def auth_headers(consumer_key, consumer_secret):
@@ -62,11 +58,22 @@ class handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        if not session_valid(self.headers):
+            return self._json(
+                401,
+                {
+                    "authenticated": False,
+                    "configured": False,
+                    "writable": False,
+                    "products": [],
+                    "error": "Sign in to Premier Intake to view website inventory.",
+                },
+            )
         try:
             base = os.getenv("WC_BASE_URL", "").rstrip("/")
             ck = os.getenv("WC_CONSUMER_KEY", "")
             cs = os.getenv("WC_CONSUMER_SECRET", "")
-            writable = write_capable()
+            writable = write_enabled()
 
             if not (base and ck and cs):
                 return self._json(
