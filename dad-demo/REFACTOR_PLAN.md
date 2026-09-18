@@ -23,7 +23,7 @@ The refactor must preserve these behaviors:
 
 ## Phase 1 — Runtime lifecycle
 
-Status: **in progress**
+Status: **complete**
 
 Introduce one small runtime/event layer and remove direct wrapper chains around the global `show()` router.
 
@@ -49,6 +49,8 @@ Initial migration targets:
 
 ## Phase 2 — State/save lifecycle
 
+Status: **complete**
+
 Replace chains that redefine `save()` with explicit persistence hooks.
 
 Target ownership:
@@ -62,6 +64,8 @@ A local state save should emit a stable event instead of relying on function rep
 
 ## Phase 3 — Rendering ownership
 
+Status: **in progress**
+
 Remove wrappers around render functions such as:
 
 - `renderCatalog`
@@ -69,8 +73,18 @@ Remove wrappers around render functions such as:
 - `renderUnit`
 - `renderLiveStoreRows`
 - `renderOperationsDashboard`
+- `renderPricingList`
+- manifest history transforms/render annotations
 
 Each screen should have one primary renderer plus explicit after-render hooks only where necessary.
+
+Completed so far:
+
+- route rendering no longer depends on `show()` wrapper order
+- local saves emit `state:before-save` / `state:after-save`
+- shared persistence consumes save/flush lifecycle events rather than replacing `save()`
+- manifest history dedupe uses history transform/render hooks rather than replacing history functions
+- pricing polish consumes `render:pricing:after` rather than replacing the pricing renderer
 
 ## Phase 4 — Feature modules
 
