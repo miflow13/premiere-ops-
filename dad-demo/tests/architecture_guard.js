@@ -6,41 +6,53 @@ const gate=fs.readFileSync(path.join(root,'access-gate.js'),'utf8');
 const localScripts=[...gate.matchAll(/'\.\/([^']+\.js)'/g)].map(match=>match[1]);
 const failures=[];
 
+// These functions still replace an older implementation intentionally, but
+// there must be exactly one declared owner while the refactor is incremental.
 const singleOwnerAssignments=new Map([
   ['renderCatalog','product-details-v3.js'],
-  ['renderGuidedDashboard','streamlined-v2.js'],
+  ['enrichModel','product-details-v3.js'],
 ]);
 
-const hookOwnedRenderers=[
+// These lifecycles have already been migrated to explicit runtime hooks.
+// Reintroducing a function-replacement wrapper is a regression.
+const hookOwnedFunctions=[
+  'show',
+  'save',
   'renderReview',
   'renderUnit',
   'renderPhotoStatus',
   'renderLiveStoreRows',
   'renderOperationsDashboard',
+  'renderGuidedDashboard',
+  'renderLanding',
+  'renderPrice',
+  'renderFixes',
+  'renderCustomerPreview',
+  'updateStats',
+  'savePriceInput',
+  'updateLiveWebsiteProduct',
+  'handleFrontPhoto',
+  'handleSimplePhoto',
+  'removePhoto',
+  'restorePhotosForManifest',
+  'refreshPersistenceControls',
 ];
 
 for(const relative of localScripts){
   const file=path.join(root,relative);
   const source=fs.readFileSync(file,'utf8');
 
-  if(/\bshow\s*=\s*function\b/.test(source)){
-    failures.push(`${relative}: directly replaces the global show() router`);
-  }
-  if(/\bsave\s*=\s*function\b/.test(source)){
-    failures.push(`${relative}: directly replaces the global save() lifecycle`);
-  }
-
-  for(const renderer of hookOwnedRenderers){
-    const pattern=new RegExp(`\\b${renderer}\\s*=\\s*function\\b`);
+  for(const fn of hookOwnedFunctions){
+    const pattern=new RegExp(`\\b${fn}\\s*=\\s*(?:async\\s+)?function\\b`);
     if(pattern.test(source)){
-      failures.push(`${relative}: wraps ${renderer}() instead of using a render lifecycle hook`);
+      failures.push(`${relative}: replaces ${fn}() instead of using its lifecycle hook`);
     }
   }
 
-  for(const [renderer,owner] of singleOwnerAssignments){
-    const pattern=new RegExp(`\\b${renderer}\\s*=\\s*function\\b`);
+  for(const [fn,owner] of singleOwnerAssignments){
+    const pattern=new RegExp(`\\b${fn}\\s*=\\s*(?:async\\s+)?function\\b`);
     if(pattern.test(source)&&relative!==owner){
-      failures.push(`${relative}: reassigns ${renderer}(); owner is ${owner}`);
+      failures.push(`${relative}: reassigns ${fn}(); owner is ${owner}`);
     }
   }
 }
