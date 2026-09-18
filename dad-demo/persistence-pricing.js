@@ -131,8 +131,18 @@ function renderManifestHistory({refresh=true}={}){
 }
 async function deleteManifest(id,name='Shipment'){
   const rows=loadManifestHistory(),row=rows.find(x=>x.id===id);if(!row)return;
-  if(!confirm(`Delete "${name}" from Manifest History?\n\nThis removes the saved manifest and its locally stored photos from this browser. It does NOT delete products already published to WooCommerce.`))return;
+  const context={
+    id,name,row,
+    confirmMessage:`Delete "${name}" from Manifest History?\n\nThis removes the saved manifest and its locally stored photos from this browser. It does NOT delete products already published to WooCommerce.`,
+    handled:false,
+    warning:''
+  };
+  await window.premierRuntime?.emitAsync('history:delete:before',context);
+  if(context.handled)return context.value;
+  if(!confirm(context.confirmMessage))return;
+
   const deletingActive=Boolean(state?.units?.length&&state.manifestId===id);
+  context.deletingActive=deletingActive;
   if(deletingActive){
     clearSessionPhotos();
     localStorage.removeItem(PREMIER_ACTIVE_KEY);
@@ -143,12 +153,16 @@ async function deleteManifest(id,name='Shipment'){
   }
   saveManifestHistory(loadLocalManifestHistory().filter(x=>x.id!==id));
   await deletePhotosForManifest(id);
+  await window.premierRuntime?.emitAsync('history:delete:after',context);
   refreshPersistenceControls();
   renderManifestHistory();
   if(deletingActive)show('landing');
-  toast('Manifest deleted');
+  toast(context.warning||'Manifest deleted');
 }
 async function resumeManifest(id){
+  const context={id,handled:false,value:undefined};
+  await window.premierRuntime?.emitAsync('history:resume:before',context);
+  if(context.handled)return context.value;
   const row=loadManifestHistory().find(x=>x.id===id);if(!row?.snapshot)return;
   if(state?.units?.length&&manifestIdentity(state)!==id)upsertManifestHistory('switch-manifest');
   clearSessionPhotos();state=cloneJson(row.snapshot);manifestIdentity(state);
@@ -170,6 +184,7 @@ async function resumeManifest(id){
   window.premierPersistLocalState?.();
   show('home');
   toast(`Opened ${state.shipmentName}`);
+  window.premierRuntime?.emit('history:resume:after',{id,row,state});
 
   // Opening History is a restore operation, not a new research operation.
   // Keep the exact saved finder state from the originating device. Missing or
