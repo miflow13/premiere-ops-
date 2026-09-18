@@ -930,6 +930,47 @@ def _aggregate(model, hint, retailers, manufacturer, diagnostics):
     }
 
 
+def _url_evidence_result(model, hint, urls, diagnostics):
+    for url in urls:
+        match_strength = _model_match_strength(model, url)
+        if not match_strength:
+            continue
+        host = urllib.parse.urlparse(url).netloc.lower().replace("www.", "")
+        brand = ""
+        for domain, name in getattr(_base, "DOMAIN_BRAND", {}).items():
+            if host == domain or host.endswith("." + domain):
+                brand = name
+                break
+        title = _clean(hint)
+        if len(title) > 180:
+            title = title[:180]
+        return {
+            "status": "review",
+            "model": model,
+            "confidence": "low",
+            "match_strength": match_strength,
+            "title": title or f"Appliance {model}",
+            "description": "",
+            "about_product": "",
+            "brand": brand,
+            "features": [],
+            "specs": {},
+            "dimensions": {"height": "", "width": "", "depth": ""},
+            "images": [],
+            "image_candidates": [],
+            "image_url": "",
+            "image": "",
+            "source_url": url,
+            "source_host": host,
+            "detail_sources": [url],
+            "missing_fields": ["details"],
+            "details_complete": False,
+            "lookup_reason": "Exact model URL found, but the source page could not be read reliably.",
+            "diagnostic": "; ".join(diagnostics + [f"url-evidence:{host}:{match_strength}"])[:1000],
+        }
+    return None
+
+
 def resolve(model, hint):
     # Direct manufacturer probing and general web discovery are independent,
     # so overlap them. This cuts the common lookup path from two serial network
@@ -944,13 +985,18 @@ def resolve(model, hint):
     diagnostics.extend(retailer_diag)
     diagnostics.extend(manufacturer_diag)
 
-    return _aggregate(
+    result = _aggregate(
         model,
         hint,
         retailers,
         manufacturer,
         diagnostics,
     )
+    if result.get("status") == "not_found":
+        evidence = _url_evidence_result(model, hint, retailer_urls, diagnostics)
+        if evidence:
+            return evidence
+    return result
 
 
 class handler(BaseHTTPRequestHandler):
@@ -970,7 +1016,7 @@ class handler(BaseHTTPRequestHandler):
             model = _normalize_input_model(data.get("model"))
             hint = " ".join(
                 str(data.get(k) or "")
-                for k in ("item", "description", "hint")
+                for k in ("brand", "item", "description", "hint")
             )[:700]
             if not model:
                 return self._json(400, {"error": "model is required"})
