@@ -239,6 +239,11 @@ class handler(BaseHTTPRequestHandler):
             snapshot = data.get("snapshot")
             if not isinstance(snapshot, dict):
                 return self._json(400, {"error": "Missing shipment snapshot."})
+            base_revision = str(
+                data.get("base_revision")
+                or snapshot.get("sharedRevision")
+                or ""
+            ).strip()
             summary = summary_for(snapshot)
             if not summary["id"]:
                 return self._json(400, {"error": "Shipment is missing an ID."})
@@ -260,6 +265,38 @@ class handler(BaseHTTPRequestHandler):
                                 "error": "This shipment was deleted on another device and cannot be restored by a stale browser copy.",
                             },
                         )
+
+                    # Lock the current revision before writing. A device may
+                    # only update the revision it actually loaded. This keeps
+                    # stale phones/tablets from overwriting newer work.
+                    cur.execute(
+                        """
+                        SELECT id, shipment_name, source_filename, status,
+                               imported_at, saved_at, units, models,
+                               total_msrp, progress, snapshot
+                        FROM premier_shipments
+                        WHERE id = %s
+                        FOR UPDATE
+                        """,
+                        (summary["id"],),
+                    )
+                    current = cur.fetchone()
+                    if current:
+                        current_revision = (
+                            current["saved_at"].isoformat()
+                            if current["saved_at"]
+                            else ""
+                        )
+                        if not base_revision or base_revision != current_revision:
+                            return self._json(
+                                409,
+                                {
+                                    "configured": True,
+                                    "conflict": True,
+                                    "error": "A newer version of this shipment was saved on another device.",
+                                    "shipment": row_view(current, True),
+                                },
+                            )
 
                     cur.execute(
                         """
