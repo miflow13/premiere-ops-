@@ -97,12 +97,10 @@ function npRefreshPhotoScreen(){
   npRenderUnitOverview();npRenderMainPhotoFallback();
 }
 
-const npBaseRenderUnit=renderUnit;
-renderUnit=function(){
-  npBaseRenderUnit();
+window.premierRuntime?.on('render:unit:after',()=>{
   npRenderUnitOverview();
   npRenderMainPhotoFallback();
-};
+});
 
 window.premierRuntime?.on('route:after',({to})=>{
   npEnsureHeader();
