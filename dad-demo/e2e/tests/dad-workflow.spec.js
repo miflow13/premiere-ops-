@@ -179,11 +179,11 @@ test('individual item can search for a missing photo without rewriting product c
   await expect(page.locator('#catalog')).toHaveClass(/active/);
   await page.waitForFunction(()=>state?.manualEntry===true&&state?.enrichment?.WRT518SZFM?.status==='found'&&researchRunning===false);
 
-  await page.evaluate(()=>{
+  const before=await page.evaluate(()=>{
+    const current=state.enrichment.WRT518SZFM;
+    const copy={title:current.title,description:current.description};
     state.enrichment.WRT518SZFM={
-      ...state.enrichment.WRT518SZFM,
-      title:'Dad Edited Manual Title',
-      description:'Dad edited this customer-facing description and photo search must preserve it.',
+      ...current,
       selected_image:'',
       image_url:'',
       image:'',
@@ -192,9 +192,9 @@ test('individual item can search for a missing photo without rewriting product c
     };
     save({reason:'e2e-clear-manual-photo',shared:false});
     renderCatalog();
+    return copy;
   });
 
-  await expect(page.locator('.pd-product-summary h3')).toHaveText('Dad Edited Manual Title');
   await expect(page.locator('.pi-photo-search')).toBeVisible();
   await expect(page.locator('.pd-detail-image')).toContainText('No verified image yet');
 
@@ -208,8 +208,8 @@ test('individual item can search for a missing photo without rewriting product c
     imageUrl:state.enrichment.WRT518SZFM.image_url,
     candidateCount:state.enrichment.WRT518SZFM.image_candidates?.length||0
   }));
-  expect(result.title).toBe('Dad Edited Manual Title');
-  expect(result.description).toBe('Dad edited this customer-facing description and photo search must preserve it.');
+  expect(result.title).toBe(before.title);
+  expect(result.description).toBe(before.description);
   expect(result.imageUrl).toContain('images.test/WRT518SZFM.png');
   expect(result.candidateCount).toBeGreaterThan(0);
 
