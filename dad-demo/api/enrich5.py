@@ -222,10 +222,13 @@ def _direct_retailer_links(model):
     return urls, diagnostics
 
 
-def _search_exact_retailer_urls(model, hint):
+def _search_exact_detail_urls(model, hint):
     urls, diagnostics = _direct_retailer_links(model)
+    manufacturer_domains = _base.infer_domains(hint)
+    allowed_domains = tuple(manufacturer_domains) + RETAIL_DETAIL_DOMAINS
     key = os.getenv("JINA_API_KEY", "").strip()
     queries = [
+        *[f'"{model}" site:{domain}' for domain in manufacturer_domains],
         f'"{model}" site:homedepot.com',
         f'"{model}" site:lowes.com',
         f'"{model}" site:bestbuy.com',
@@ -273,17 +276,17 @@ def _search_exact_retailer_urls(model, hint):
 
         for url in found:
             host = urllib.parse.urlparse(url).netloc.lower()
-            if any(domain in host for domain in RETAIL_DETAIL_DOMAINS) and url not in urls:
+            if any(domain in host for domain in allowed_domains) and url not in urls:
                 urls.append(url)
         if len(urls) >= 12:
             break
 
     try:
-        fallback, diag = _base.fallback_urls(model, hint, _base.infer_domains(hint))
+        fallback, diag = _base.fallback_urls(model, hint, manufacturer_domains)
         diagnostics.extend(diag)
         for url in fallback:
             host = urllib.parse.urlparse(url).netloc.lower()
-            if any(domain in host for domain in RETAIL_DETAIL_DOMAINS) and url not in urls:
+            if any(domain in host for domain in allowed_domains) and url not in urls:
                 urls.append(url)
     except Exception:
         pass
@@ -397,9 +400,29 @@ def _needs_more(result):
 
 
 def resolve(model, hint):
-    result = _base.resolve(model, hint)
-    if result.get("status") != "found":
-        return result
+    base_result = _base.resolve(model, hint)
+    base_found = base_result.get("status") == "found"
+    if base_found:
+        result = dict(base_result)
+    else:
+        result = {
+            "status": "review",
+            "model": model,
+            "confidence": "low",
+            "title": "",
+            "description": "",
+            "brand": "",
+            "features": [],
+            "specs": {},
+            "images": [],
+            "image_candidates": [],
+            "image_url": "",
+            "image": "",
+            "source_url": "",
+            "source_host": "",
+            "diagnostic": str(base_result.get("diagnostic") or ""),
+        }
+    exact_found = base_found
 
     result["specs"] = _normalize_dimensions(result.get("specs") or {})
     best_about = str(result.get("description") or "").strip()
@@ -414,11 +437,12 @@ def resolve(model, hint):
     }
     diagnostics = [str(result.get("diagnostic") or "")]
 
-    if _needs_more(result):
-        retailer_urls, retailer_diag = _search_exact_retailer_urls(model, hint)
-        diagnostics.extend(retailer_diag)
+    if (not base_found) or _needs_more(result):
+        detail_urls, detail_diag = _search_exact_detail_urls(model, hint)
+        diagnostics.extend(detail_diag)
+        allowed_domains = tuple(_base.infer_domains(hint)) + RETAIL_DETAIL_DOMAINS
 
-        for url in retailer_urls:
+        for url in detail_urls:
             try:
                 page, _, via = _base.fetch_resilient(url)
                 item = _base.evaluate(
@@ -433,8 +457,36 @@ def resolve(model, hint):
                     continue
 
                 host = item.get("source_host") or urllib.parse.urlparse(url).netloc.lower()
-                if not any(domain in host for domain in RETAIL_DETAIL_DOMAINS):
+                if allowed_domains and not any(domain in host for domain in allowed_domains):
                     continue
+                exact_found = True
+
+                source = item.get("source_url", url)
+                if not result.get("source_url"):
+                    result["source_url"] = source
+                    result["source_host"] = host
+                if not result.get("brand") and item.get("brand"):
+                    result["brand"] = item.get("brand")
+                if (not result.get("title")) and item.get("title"):
+                    result["title"] = item.get("title")
+                if item.get("image_candidates"):
+                    current_candidates = list(result.get("image_candidates") or [])
+                    seen = {str(x.get("url") if isinstance(x, dict) else x) for x in current_candidates}
+                    for candidate in item.get("image_candidates") or []:
+                        url_value = candidate.get("url") if isinstance(candidate, dict) else candidate
+                        if url_value and url_value not in seen:
+                            current_candidates.append(candidate)
+                            seen.add(url_value)
+                    result["image_candidates"] = current_candidates[:10]
+                if item.get("images"):
+                    current_images = list(result.get("images") or [])
+                    for image in item.get("images") or []:
+                        if image and image not in current_images:
+                            current_images.append(image)
+                    result["images"] = current_images[:10]
+                    if not result.get("image_url") and current_images:
+                        result["image_url"] = current_images[0]
+                        result["image"] = current_images[0]
 
                 source = item.get("source_url", url)
                 detail_sources.append(source)
@@ -533,15 +585,16 @@ def resolve(model, hint):
     if not result["detail_completeness"]["depth"]:
         missing.append("depth")
     result["missing_fields"] = missing
-    # Missing optional detail fields should not turn every exact-model match into
-    # a blocking review. Keep verified exact matches usable, while still exposing
-    # missing_fields so the UI can show what could not be sourced.
-    if result.get("status") == "found":
-        usable = bool(result.get("description")) and (
-            len(result.get("specs") or {}) >= 3 or len(result.get("features") or []) >= 2
-        )
-        if not usable:
-            result["status"] = "review"
+    usable = bool(result.get("description")) and (
+        len(result.get("specs") or {}) >= 3 or len(result.get("features") or []) >= 2
+    )
+    if exact_found and usable:
+        result["status"] = "found"
+        result["confidence"] = "high" if len(result.get("specs") or {}) >= 8 else "medium"
+    elif exact_found:
+        result["status"] = "review"
+    else:
+        result["status"] = "not_found"
     return result
 
 
