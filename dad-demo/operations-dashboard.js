@@ -132,8 +132,10 @@ async function loadOperationsDashboard(force=false){
   finally{opsDashboardState.loading=false;const btn=document.getElementById('opsRefresh');btn.disabled=false;btn.textContent='Refresh Dashboard';renderOperationsDashboard();}
 }
 
-const opsBaseShow=show;
-show=function(id){ensureOperationsDashboard();opsBaseShow(id);if(id==='dashboard')loadOperationsDashboard(false);};
+window.premierRuntime?.on('route:after',({to})=>{
+  ensureOperationsDashboard();
+  if(to==='dashboard')loadOperationsDashboard(false);
+});
 
 const opsBrand=document.getElementById('brandHome');if(opsBrand)opsBrand.onclick=()=>show('dashboard');
 const opsTopNew=document.getElementById('newManifest');if(opsTopNew)opsTopNew.onclick=()=>show('landing');
