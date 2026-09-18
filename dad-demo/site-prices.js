@@ -65,7 +65,12 @@ function renderLiveStoreRows(){
 }
 
 async function loadLiveStorePrices(reset=true){
-  ensureLiveStoreScreen();if(liveStoreState.loading)return;
+  ensureLiveStoreScreen();
+  const loadContext={reset,handled:false,value:undefined};
+  await window.premierRuntime?.emitAsync('website-inventory:load:before',loadContext);
+  if(loadContext.handled)return loadContext.value;
+  if(liveStoreState.loading)return;
+  liveStoreState.source='woocommerce-api';
   liveStoreState.loading=true;
   if(reset){liveStoreState.page=1;liveStoreState.products=[];}
   else liveStoreState.page+=1;
