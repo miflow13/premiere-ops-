@@ -86,6 +86,7 @@ function renderReview(){
   const button=document.createElement('button');button.className='btn '+(workflow.reviewed?'secondary':'primary')+' wide wf-review-complete';button.textContent=workflow.reviewed?'✓ Shipment Reviewed':'Mark Shipment Reviewed';
   button.onclick=()=>{workflow.reviewed=true;save();renderReview();toast('Shipment review marked complete');};
   list.appendChild(button);
+  window.premierRuntime?.emit('render:review:after',{groups:gs,workflow,button});
 }
 
 function renderCustomerPreview(onlyModel=null){

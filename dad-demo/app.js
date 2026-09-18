@@ -481,6 +481,7 @@ async function handleFrontPhoto(file){
     u.photos.front=true;save({reason:'photo-change'});renderPhotoStatus();renderPhotoPreviews();
     await window.premierRuntime?.emitAsync('photo:changed',{unit:u,kind:'front',file});
   }catch(err){
+    console.warn('Main photo processing failed',err);
     URL.revokeObjectURL(originalUrl);u.photos.front=false;save();renderPhotoStatus();
     toast('Background removal failed — try again while online');
   }
