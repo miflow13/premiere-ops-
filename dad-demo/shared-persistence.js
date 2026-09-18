@@ -82,6 +82,52 @@ function sharedSetUi(){
   }
 }
 
+function sharedNormalizeSnapshot(snapshot){
+  const next=cloneJson(snapshot||{});
+  next.enrichment=next.enrichment||{};
+  next.websiteDrafts=next.websiteDrafts||{};
+  if(typeof LOOKUP_VERSION!=='undefined')next.lookupVersion=LOOKUP_VERSION;
+  return next;
+}
+
+async function sharedApplyRemoteSnapshot(remote,{notify=true}={}){
+  if(!remote?.snapshot)return false;
+
+  try{clearSessionPhotos();}catch{}
+  state=sharedNormalizeSnapshot(remote.snapshot);
+  state.sharedRevision=remote.savedAt||state.sharedRevision||'';
+  state.savedAt=remote.savedAt||state.savedAt||'';
+  manifestIdentity(state);
+
+  try{localStorage.setItem(PREMIER_ACTIVE_KEY,JSON.stringify(state));}catch{}
+
+  const localRows=spBaseLoadManifestHistory().filter(row=>row.id!==state.manifestId);
+  spBaseSaveManifestHistory([
+    {
+      ...remote,
+      snapshot:cloneJson(state),
+      _sharedSynced:true,
+      _sharedSavedAt:remote.savedAt||'',
+      _remoteNewer:false,
+    },
+    ...localRows,
+  ]);
+
+  priceIndex=0;
+  unitIndex=0;
+  try{await restorePhotosForManifest(state.manifestId);}catch{}
+
+  if(currentScreen==='home')updateStats();
+  else if(currentScreen==='history')spBaseRenderManifestHistory();
+  else if(currentScreen==='catalog')renderCatalog();
+  else if(currentScreen==='review')renderReview();
+  else if(currentScreen==='prices')renderPrice();
+  else if(currentScreen==='photos')renderUnit();
+
+  if(notify)toast('Updated from another device');
+  return true;
+}
+
 function sharedWriteLocalRows(rows){
   spBaseSaveManifestHistory(
     rows
@@ -134,40 +180,23 @@ async function sharedAdoptRemoteActiveIfNewer(){
   const remoteRow=sharedRemoteRows.find(row=>row.id===state.manifestId);
   if(!remoteRow)return false;
 
-  const remoteTime=sharedDateValue(remoteRow.savedAt);
-  const localTime=sharedDateValue(state.savedAt);
-  if(!remoteTime||remoteTime<=localTime+500)return false;
+  const remoteRevision=String(remoteRow.savedAt||'');
+  const localRevision=String(state.sharedRevision||'');
+
+  // Once a device has a server revision, revision identity is authoritative.
+  // If the server moved on, adopt it instead of comparing wall-clock times.
+  if(localRevision){
+    if(!remoteRevision||remoteRevision===localRevision)return false;
+  }else{
+    const remoteTime=sharedDateValue(remoteRevision);
+    const localTime=sharedDateValue(state.savedAt);
+    if(!remoteTime||remoteTime<=localTime+500)return false;
+  }
 
   try{
     const remote=await sharedFetchShipment(state.manifestId);
     if(!remote?.snapshot)return false;
-
-    try{clearSessionPhotos();}catch{}
-    state=cloneJson(remote.snapshot);
-    state.sharedRevision=remote.savedAt||state.sharedRevision||'';
-    manifestIdentity(state);
-
-    localStorage.setItem(PREMIER_ACTIVE_KEY,JSON.stringify(state));
-    const localRows=spBaseLoadManifestHistory().filter(row=>row.id!==state.manifestId);
-    spBaseSaveManifestHistory([
-      {
-        ...remote,
-        snapshot:cloneJson(state),
-        _sharedSynced:true,
-        _sharedSavedAt:remote.savedAt||'',
-      },
-      ...localRows,
-    ]);
-
-    priceIndex=0;unitIndex=0;
-    try{await restorePhotosForManifest(state.manifestId);}catch{}
-    if(currentScreen==='home')updateStats();
-    else if(currentScreen==='history')spBaseRenderManifestHistory();
-    else if(currentScreen==='catalog')renderCatalog();
-    else if(currentScreen==='review')renderReview();
-
-    toast('Updated from another device');
-    return true;
+    return await sharedApplyRemoteSnapshot(remote,{notify:true});
   }catch(error){
     if(error?.deleted){
       sharedClearActiveDeleted(state?.manifestId||'',true);
@@ -237,13 +266,23 @@ async function sharedFlushShipment(){
     const response=await fetch('/api/shipments',{
       method:'POST',
       headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({snapshot}),
+      body:JSON.stringify({
+        snapshot,
+        base_revision:snapshot.sharedRevision||''
+      }),
       cache:'no-store'
     });
     const result=await response.json();
 
     if(response.status===410&&result.deleted){
       sharedClearActiveDeleted(result.id||snapshot.manifestId,true);
+      return false;
+    }
+    if(response.status===409&&result.shipment?.snapshot){
+      // Another device saved after this device's base revision. Do not
+      // overwrite it; load the server revision and let the user continue.
+      await sharedApplyRemoteSnapshot(result.shipment,{notify:false});
+      toast('Newer changes were saved on another device · latest version loaded');
       return false;
     }
     if(response.status===503&&!result.configured){
@@ -263,7 +302,11 @@ async function sharedFlushShipment(){
       ];
       sharedMarkLocalSynced(result.shipment.id,result.shipment.savedAt||'');
       if(state?.manifestId===result.shipment.id){
-        state.sharedRevision=result.shipment.savedAt||state.sharedRevision||'';
+        const serverRevision=result.shipment.savedAt||state.sharedRevision||'';
+        state.sharedRevision=serverRevision;
+        // Only replace savedAt when no newer local edit happened while this
+        // request was in flight.
+        if(state.savedAt===snapshot.savedAt)state.savedAt=serverRevision;
         try{localStorage.setItem(PREMIER_ACTIVE_KEY,JSON.stringify(state));}catch{}
       }
     }
@@ -305,8 +348,9 @@ resumeManifest=async function(id){
     try{
       const remote=await sharedFetchShipment(id);
       if(remote?.snapshot){
-        const snapshot=cloneJson(remote.snapshot);
+        const snapshot=sharedNormalizeSnapshot(remote.snapshot);
         snapshot.sharedRevision=remote.savedAt||snapshot.sharedRevision||'';
+        snapshot.savedAt=remote.savedAt||snapshot.savedAt||'';
         const local=spBaseLoadManifestHistory().filter(item=>item.id!==id);
         spBaseSaveManifestHistory([
           {
@@ -418,15 +462,26 @@ window.addEventListener('pagehide',()=>{
 setTimeout(async()=>{
   await sharedRefreshHistory(false);
 
-  // Only push the local active copy after checking whether the server has a
-  // newer version or a deletion tombstone.
+  // Do not write merely because this device opened the app. That used to
+  // bump savedAt on every device and create a cross-device sync ping-pong.
   if(state?.units?.length&&!sharedDeletedIds.has(state.manifestId)){
     const remote=sharedRemoteRows.find(row=>row.id===state.manifestId);
-    if(remote){
-      state.sharedRevision=remote.savedAt||state.sharedRevision||'';
+    if(!remote){
+      // Local-only work still needs its first shared save.
+      sharedScheduleSave(350);
+    }else{
       sharedMarkLocalSynced(remote.id,remote.savedAt||'');
+      const remoteRevision=String(remote.savedAt||'');
+      const localRevision=String(state.sharedRevision||'');
+      const localTime=sharedDateValue(state.savedAt);
+      const remoteTime=sharedDateValue(remoteRevision);
+
+      if(!localRevision){
+        state.sharedRevision=remoteRevision;
+        try{localStorage.setItem(PREMIER_ACTIVE_KEY,JSON.stringify(state));}catch{}
+        if(localTime>remoteTime+500)sharedScheduleSave(350);
+      }
     }
-    sharedScheduleSave(350);
   }
   sharedSetUi();
 },120);
