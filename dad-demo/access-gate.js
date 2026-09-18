@@ -11,6 +11,7 @@ const premierAppScripts=[
   './product-details-v3.js',
   './persistence-pricing.js',
   './history-dedupe.js',
+  './shared-persistence.js',
   './site-prices.js',
   './operations-dashboard.js',
   './public-site-bridge.js',
