@@ -242,11 +242,9 @@ renderUnit=function(){
   setTimeout(pfRefreshPhotoUi,0);
 };
 
-const pfBaseShow=show;
-show=function(id){
-  pfBaseShow(id);
+PremierHooks.on('screen:shown',({id})=>{
   if(id==='photos')setTimeout(pfRefreshPhotoUi,0);
-};
+});
 
 if(typeof handleFrontPhoto==='function'){
   const pfBaseHandleFrontPhoto=handleFrontPhoto;
