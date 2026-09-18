@@ -28,9 +28,16 @@ function loadState(){
   }catch{}
   return null;
 }
-function save(){
+function persistLocalState(){
   if(state)localStorage.setItem(STORE_KEY,JSON.stringify(state));
   updateStats();
+}
+window.premierPersistLocalState=persistLocalState;
+function save(meta={}){
+  const detail={state,meta:meta&&typeof meta==='object'?meta:{}};
+  window.premierRuntime?.emit('state:before-save',detail);
+  persistLocalState();
+  window.premierRuntime?.emit('state:after-save',{state,meta:detail.meta});
 }
 function toast(message){
   const t=document.getElementById('toast');
