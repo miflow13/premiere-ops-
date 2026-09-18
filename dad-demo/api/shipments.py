@@ -166,6 +166,19 @@ class handler(BaseHTTPRequestHandler):
                         )
                         row = cur.fetchone()
                         if not row:
+                            cur.execute(
+                                "SELECT id FROM premier_shipment_tombstones WHERE id = %s",
+                                (shipment_id,),
+                            )
+                            if cur.fetchone():
+                                return self._json(
+                                    410,
+                                    {
+                                        "deleted": True,
+                                        "id": shipment_id,
+                                        "error": "Shipment was deleted on another device.",
+                                    },
+                                )
                             return self._json(404, {"error": "Shipment not found."})
                         return self._json(
                             200,
@@ -183,11 +196,21 @@ class handler(BaseHTTPRequestHandler):
                         """
                     )
                     rows = cur.fetchall()
+                    cur.execute(
+                        """
+                        SELECT id
+                        FROM premier_shipment_tombstones
+                        ORDER BY deleted_at DESC
+                        LIMIT 250
+                        """
+                    )
+                    deleted_ids = [row["id"] for row in cur.fetchall()]
                     return self._json(
                         200,
                         {
                             "configured": True,
                             "shipments": [row_view(row) for row in rows],
+                            "deleted_ids": deleted_ids,
                         },
                     )
         except Exception as exc:
@@ -223,6 +246,21 @@ class handler(BaseHTTPRequestHandler):
             with connect() as conn:
                 ensure_schema(conn)
                 with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT id FROM premier_shipment_tombstones WHERE id = %s",
+                        (summary["id"],),
+                    )
+                    if cur.fetchone():
+                        return self._json(
+                            410,
+                            {
+                                "configured": True,
+                                "deleted": True,
+                                "id": summary["id"],
+                                "error": "This shipment was deleted on another device and cannot be restored by a stale browser copy.",
+                            },
+                        )
+
                     cur.execute(
                         """
                         INSERT INTO premier_shipments (
@@ -298,6 +336,14 @@ class handler(BaseHTTPRequestHandler):
             with connect() as conn:
                 ensure_schema(conn)
                 with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        INSERT INTO premier_shipment_tombstones (id, deleted_at)
+                        VALUES (%s, NOW())
+                        ON CONFLICT (id) DO UPDATE SET deleted_at = NOW()
+                        """,
+                        (shipment_id,),
+                    )
                     cur.execute(
                         "DELETE FROM premier_shipments WHERE id = %s RETURNING id",
                         (shipment_id,),
