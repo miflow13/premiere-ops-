@@ -410,7 +410,13 @@ function removePhoto(kind){
   renderPhotoStatus();renderPhotoPreviews();toast('Photo removed');
 }
 async function loadBackgroundRemoval(){
-  if(!bgRemovalModulePromise)bgRemovalModulePromise=import('https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.7.0/+esm');
+  if(!bgRemovalModulePromise){
+    const timeout=new Promise((_,reject)=>setTimeout(()=>reject(new Error('Background remover timed out')),12000));
+    bgRemovalModulePromise=Promise.race([
+      import('https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.7.0/+esm'),
+      timeout
+    ]).catch(error=>{bgRemovalModulePromise=null;throw error;});
+  }
   return bgRemovalModulePromise;
 }
 async function blobToDrawable(blob){
@@ -447,8 +453,10 @@ async function handleFrontPhoto(file){
     setPhoto(u.unitId,'front',{originalUrl,processedUrl:URL.createObjectURL(blue)});
     u.photos.front=true;save();renderPhotoStatus();renderPhotoPreviews();
   }catch(err){
-    URL.revokeObjectURL(originalUrl);u.photos.front=false;save();renderPhotoStatus();
-    toast('Background removal failed — try again while online');
+    console.warn('Background removal unavailable; keeping original listing photo',err);
+    setPhoto(u.unitId,'front',{originalUrl,processedUrl:URL.createObjectURL(file),backgroundFallback:true});
+    u.photos.front=true;save();renderPhotoStatus();renderPhotoPreviews();
+    toast('Background removal unavailable — original photo kept');
   }
 }
 function handleSimplePhoto(kind,file){
