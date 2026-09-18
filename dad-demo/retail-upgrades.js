@@ -15,16 +15,30 @@ const PREMIER_RETAILER_TITLE_SUFFIXES=[
 function cleanRetailTitleText(value){
   let title=String(value??'').replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim();
   if(!title)return '';
-  for(let pass=0;pass<3;pass++){
+  for(let pass=0;pass<4;pass++){
     const before=title;
     for(const name of PREMIER_RETAILER_TITLE_SUFFIXES){
-      if(!title.toLowerCase().endsWith(name.toLowerCase()))continue;
-      const prefix=title.slice(0,title.length-name.length);
-      if(!prefix||/\s$|[|\-–—•:]\s*$/.test(prefix)){
-        title=prefix.replace(/\s*(?:\||[-–—]|•|:)\s*$/,'').trim();
-        break;
+      const lower=title.toLowerCase(),needle=name.toLowerCase();
+      if(lower.startsWith(needle)){
+        const rest=title.slice(name.length);
+        if(/^\s*(?:\||[-–—•:])\s*/.test(rest)){
+          title=rest.replace(/^\s*(?:\||[-–—•:])\s*/,'').trim();
+        }
+      }
+      if(title.toLowerCase().endsWith(needle)){
+        let prefix=title.slice(0,title.length-name.length);
+        if(/\s$|[|\-–—•:]\s*$|\b(?:at|from)\s*$/i.test(prefix)){
+          prefix=prefix
+            .replace(/\s*(?:\||[-–—•:])\s*$/,'')
+            .replace(/\s+\b(?:at|from)\s*$/i,'');
+          title=prefix.trim();
+        }
       }
     }
+    title=title
+      .replace(/\s*(?:\||[-–—]|•|:)\s*(?:shop(?:\s+online)?|buy(?:\s+online)?|best price|sale|free shipping|free delivery|appliance deals?|product page)\s*$/i,'')
+      .replace(/\s*(?:\||[-–—]|•|:)\s*$/,'')
+      .trim();
     if(title===before)break;
   }
   return title.slice(0,240).replace(/\s*(?:\||[-–—]|•|:)\s*$/,'').trim();
@@ -38,7 +52,22 @@ function cleanListingText(value){
   return String(value??'')
     .replace(/!\[[^\]]*\]\([^\)]+\)/g,' ')
     .replace(/\[([^\]]+)\]\([^\)]+\)/g,'$1')
+    .replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi,' ')
+    .replace(/<[^>]+>/g,' ')
     .replace(/\s+/g,' ').trim();
+}
+function cleanListingDescription(value){
+  const text=cleanListingText(value);if(!text)return '';
+  const bad=/\b(?:add to cart|add to wishlist|buy now|shop now|shop all|free shipping|free delivery|financing available|monthly payments?|price match|sign in|sign up|my account|contact us|find a store|live chat|read reviews?|write a review|privacy policy|cookie policy|proceed to checkout|order status|sponsored|advertisement)\b/i;
+  const seen=new Set(),parts=[];
+  text.split(/(?<=[.!?])\s+|\s*[|•]\s*/).forEach(piece=>{
+    piece=piece.replace(/\s+/g,' ').trim();
+    if(piece.length<18||bad.test(piece)||/https?:\/\/|www\./i.test(piece))return;
+    if(PREMIER_RETAILER_TITLE_SUFFIXES.some(name=>new RegExp('\\b'+regexEscape(name)+'\\b','i').test(piece)))return;
+    const key=piece.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+    if(!key||seen.has(key))return;seen.add(key);parts.push(piece);
+  });
+  return parts.join(' ').slice(0,1600).trim();
 }
 function listingNoise(key,value){
   const k=cleanListingText(key),v=cleanListingText(value),both=(k+' '+v).toLowerCase();
@@ -47,7 +76,7 @@ function listingNoise(key,value){
 }
 function listingData(g){
   const e=getEnrichment(g),first=state.units[g.indexes[0]],brand=e.brand||manifestBrand(g)||'';
-  let description=cleanListingText(e.description||'');
+  let description=cleanListingDescription(e.description||'');
   if(!description||PRODUCT_TITLE_BAD.test(description))description=String(g.description||'').trim()||`Model ${g.model}`;
   const rawSpecs=e.specs&&typeof e.specs==='object'?e.specs:{};
   const specs=Object.fromEntries(Object.entries(rawSpecs).map(([k,v])=>[cleanListingText(k),cleanListingText(v)]).filter(([k,v])=>k&&v&&!listingNoise(k,v)));
@@ -76,15 +105,18 @@ function dimensionEntries(specs){return Object.entries(specs).filter(([k])=>/hei
 function otherSpecEntries(specs){return Object.entries(specs).filter(([k])=>!/height|width|depth|dimension/i.test(k));}
 function retailSpecGrid(entries,limit=20){return entries.length?`<div class="pi-spec-grid">${entries.slice(0,limit).map(([k,v])=>`<div><b>${escapeHtml(k)}</b><span>${escapeHtml(String(v))}</span></div>`).join('')}</div>`:'<div class="hint">No verified specs found yet.</div>';}
 function stockCandidates(data){
-  if(data.image_candidates.length)return data.image_candidates.map(x=>typeof x==='string'?{url:x}:x).filter(x=>x.url);
-  return data.images.map(url=>({url}));
+  const candidates=(Array.isArray(data?.image_candidates)?data.image_candidates:[])
+    .map(x=>typeof x==='string'?{url:x,auto_select:false}:x)
+    .filter(x=>x?.url);
+  if(candidates.length)return candidates;
+  return (Array.isArray(data?.images)?data.images:[]).map(url=>({url,auto_select:false}));
 }
 function setStockImage(model,url){
   const e=state.enrichment?.[model];if(!e)return;e.selected_image=url;save();renderCatalog();if(currentScreen==='customer')renderCustomerPreview(model);toast('Stock photo selected');
 }
 function imagePickerMarkup(g,data){
   const candidates=stockCandidates(data).slice(0,6);if(!candidates.length)return '<div class="hint">No verified stock-photo candidates found yet.</div>';
-  return `<div class="pi-stock-picker">${candidates.map((c,i)=>{const selected=data.image_url===c.url;return `<button type="button" class="pi-stock-choice${selected?' selected':''}" data-model="${escAttr(g.model)}" data-url="${escAttr(c.url)}"><img src="${escAttr(c.url)}" alt="Stock photo option ${i+1}" onerror="this.closest('button').style.display='none'"><span>${selected?'✓ Selected':'Use photo'}</span></button>`;}).join('')}</div>`;
+  return `<div class="pi-stock-picker">${candidates.map((c,i)=>{const selected=data.selected_image===c.url||data.image_url===c.url,label=selected?'✓ Selected':c.auto_select===true?'Recommended':'Review photo';return `<button type="button" class="pi-stock-choice${selected?' selected':''}" data-model="${escAttr(g.model)}" data-url="${escAttr(c.url)}"><img src="${escAttr(c.url)}" alt="Stock photo option ${i+1}" onerror="this.closest('button').style.display='none'"><span>${label}</span></button>`;}).join('')}</div>`;
 }
 
 function renderCatalog(){

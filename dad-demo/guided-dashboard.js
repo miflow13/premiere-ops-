@@ -80,7 +80,8 @@ function renderGuidedDashboard(){
   const cont=dash.querySelector('#gdContinue');
   if(cont&&!next.disabled)cont.onclick=()=>{
     if(next.finish){
-      const workflow=ensureWorkflowState();workflow.completedAt=new Date().toISOString();state.status='Ready for Listing';save();toast('Shipment processing complete');renderGuidedDashboard();
+      if(typeof syncShipmentToWoo==='function')syncShipmentToWoo();
+      else toast('Final website sync is not ready yet. Refresh and try again.');
     }else if(next.go)show(next.go);
   };
   const drafts=dash.querySelector('#gdCreateDrafts');if(drafts)drafts.onclick=()=>{show('catalog');setTimeout(()=>document.getElementById('createWebsiteDrafts')?.scrollIntoView({behavior:'smooth',block:'center'}),100);};

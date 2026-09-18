@@ -271,8 +271,17 @@ async function syncShipmentToWoo(){
   state.status='Complete';
   state.completedAt=w.completedAt;
   save({reason:'completed',immediate:true});
-  toast('Shipment complete · saved to History');
-  renderGuidedDashboard();
+  try{
+    await window.premierRuntime?.emitAsync('shipment:flush',{reason:'completed',manifestId:state.manifestId});
+  }catch(error){
+    console.warn('Completed shipment saved locally; shared completion flush needs retry',error);
+  }
+  if(typeof archiveCompletedActiveShipment==='function'){
+    archiveCompletedActiveShipment({navigate:true,message:'Shipment complete · moved to read-only History'});
+  }else{
+    toast('Shipment complete · saved to History');
+    renderGuidedDashboard();
+  }
   if(typeof loadOperationsDashboard==='function')setTimeout(()=>loadOperationsDashboard(true),0);
 }
 

@@ -6,7 +6,7 @@ ROOT = os.path.dirname(os.path.dirname(__file__))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from product_text import clean_product_title
+from product_text import clean_product_title, clean_product_description
 
 
 class ProductTitleTests(unittest.TestCase):
@@ -37,6 +37,42 @@ class ProductTitleTests(unittest.TestCase):
         self.assertEqual(
             clean_product_title("GE Appliances GNE27JYMFS French Door Refrigerator"),
             "GE Appliances GNE27JYMFS French Door Refrigerator",
+        )
+
+
+    def test_strips_retailer_prefix(self):
+        self.assertEqual(
+            clean_product_title("AJ Madison | Bosch SHPM65Z55N Dishwasher"),
+            "Bosch SHPM65Z55N Dishwasher",
+        )
+
+    def test_strips_seo_tail(self):
+        self.assertEqual(
+            clean_product_title("Whirlpool WRT518SZFM Refrigerator | Shop Online"),
+            "Whirlpool WRT518SZFM Refrigerator",
+        )
+
+    def test_description_removes_retailer_boilerplate(self):
+        raw = (
+            "This Whirlpool refrigerator offers flexible glass shelving and bright LED lighting. "
+            "Free shipping available. Add to cart today. "
+            "Humidity-controlled crispers help keep produce organized and fresh."
+        )
+        self.assertEqual(
+            clean_product_description(raw),
+            "This Whirlpool refrigerator offers flexible glass shelving and bright LED lighting. "
+            "Humidity-controlled crispers help keep produce organized and fresh.",
+        )
+
+    def test_description_deduplicates_sentences(self):
+        raw = (
+            "Adjustable shelves make storage flexible. "
+            "Adjustable shelves make storage flexible. "
+            "LED lighting keeps the interior easy to see."
+        )
+        self.assertEqual(
+            clean_product_description(raw),
+            "Adjustable shelves make storage flexible. LED lighting keeps the interior easy to see.",
         )
 
     def test_normalizes_markup_and_whitespace(self):

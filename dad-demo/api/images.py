@@ -83,7 +83,7 @@ class handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if not session_valid(self.headers):
-            return self._json(401, {"error": "Sign in to Premier Intake first."})
+            return self._json(401, {"authenticated": False, "error": "Sign in to Premier Intake first."})
         if not write_enabled():
             return self._json(403, {"error": "Live WooCommerce editing is locked."})
         if not configured():
@@ -127,7 +127,7 @@ class handler(BaseHTTPRequestHandler):
 
     def do_DELETE(self):
         if not session_valid(self.headers):
-            return self._json(401, {"error": "Sign in to Premier Intake first."})
+            return self._json(401, {"authenticated": False, "error": "Sign in to Premier Intake first."})
         if not write_enabled():
             return self._json(403, {"error": "Live WooCommerce editing is locked."})
         query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)

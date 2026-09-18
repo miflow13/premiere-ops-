@@ -21,7 +21,7 @@ _spec.loader.exec_module(_base)
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from auth_guard import session_valid
-from product_text import clean_product_title
+from product_text import clean_product_title, clean_product_description
 
 RETAILERS = (
     "homedepot.com",
@@ -109,6 +109,35 @@ _base.DOMAIN_BRAND.update(EXTRA_DOMAIN_BRAND)
 
 MANUFACTURER_DOMAINS = tuple(getattr(_base, "DOMAIN_BRAND", {}).keys())
 TRUSTED_PRODUCT_DOMAINS = tuple(dict.fromkeys(RETAILERS + MANUFACTURER_DOMAINS))
+
+BRAND_DISPLAY = {
+    "ge profile": "GE Profile",
+    "ge": "GE Appliances",
+    "ge appliances": "GE Appliances",
+    "cafe": "Café",
+    "café": "Café",
+    "jenn-air": "JennAir",
+    "jennair": "JennAir",
+    "speedqueen": "Speed Queen",
+    "speed queen": "Speed Queen",
+    "fisher paykel": "Fisher & Paykel",
+    "fisher & paykel": "Fisher & Paykel",
+    "thor": "THOR Kitchen",
+}
+BRAND_ROOT_ALIASES = {
+    "ge profile": "ge",
+    "ge appliances": "ge",
+    "ge": "ge",
+    "jenn air": "jennair",
+    "jennair": "jennair",
+    "fisher and paykel": "fisher paykel",
+    "fisher paykel": "fisher paykel",
+    "speed queen": "speed queen",
+    "speedqueen": "speed queen",
+    "thor kitchen": "thor",
+    "thor": "thor",
+}
+
 BLOCKED_DISCOVERY_HOSTS = (
     "facebook.com", "instagram.com", "pinterest.com", "youtube.com",
     "tiktok.com", "reddit.com", "ebay.com", "amazon.com", "walmart.com",
@@ -118,6 +147,82 @@ BLOCKED_DISCOVERY_HOSTS = (
 def _host_matches(host, domains):
     host = str(host or "").lower().split(":", 1)[0].rstrip(".")
     return any(host == domain or host.endswith("." + domain) for domain in domains)
+
+
+def _brand_key(value):
+    text = html.unescape(str(value or "")).lower()
+    text = text.replace("&", " and ")
+    text = re.sub(r"\bappliances?\b", " appliances ", text)
+    text = re.sub(r"[^a-z0-9]+", " ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return BRAND_ROOT_ALIASES.get(text, text)
+
+
+def _brands_compatible(left, right):
+    if not left or not right:
+        return True
+    return _brand_key(left) == _brand_key(right)
+
+
+def _brand_from_hint(hint):
+    text = html.unescape(str(hint or "")).lower()
+    # Longest brand token wins so "GE Profile" is not reduced to "GE".
+    for token in sorted(getattr(_base, "BRANDS", {}), key=len, reverse=True):
+        if re.search(r"\b" + re.escape(token) + r"\b", text, re.I):
+            if token in BRAND_DISPLAY:
+                return BRAND_DISPLAY[token]
+            domains = getattr(_base, "BRANDS", {}).get(token) or ()
+            for domain in domains:
+                display = getattr(_base, "DOMAIN_BRAND", {}).get(domain)
+                if display:
+                    return display
+            return token.title()
+    return ""
+
+
+def _known_brand_in_title(title):
+    text = html.unescape(str(title or "")).lower()
+    found = []
+    for token in sorted(getattr(_base, "BRANDS", {}), key=len, reverse=True):
+        if len(token) < 2:
+            continue
+        if re.search(r"\b" + re.escape(token) + r"\b", text, re.I):
+            display = BRAND_DISPLAY.get(token, token.title())
+            if not any(_brands_compatible(display, x) for x in found):
+                found.append(display)
+    return found
+
+
+def _identity_score(item, expected_brand="", model=""):
+    score = 0
+    if item.get("_manufacturer"):
+        score += 80
+    elif item.get("_retailer"):
+        score += 55
+    elif item.get("_trusted_source"):
+        score += 35
+    if item.get("_match_strength") == "exact":
+        score += 60
+    source = str(item.get("title_source") or "")
+    score += {
+        "product-jsonld": 40,
+        "h1": 24,
+        "og:title": 20,
+        "markdown-h1": 14,
+        "twitter:title": 10,
+        "reader-title": 4,
+        "html-title": 0,
+        "manifest": -5,
+    }.get(source, 0)
+    brand = str(item.get("brand") or "")
+    if expected_brand and brand:
+        score += 25 if _brands_compatible(expected_brand, brand) else -160
+    if item.get("_identity_conflict"):
+        score -= 200
+    title = clean_product_title(item.get("title") or "")
+    if model and _model_match_strength(model, title=title) == "exact":
+        score += 12
+    return score
 
 
 def _is_public_web_url(url):
@@ -552,16 +657,16 @@ def _marketing_description(page, fallback=""):
         for raw in match.group(1).splitlines():
             if raw.lstrip().startswith(("-", "*", "•", "#", "|")):
                 continue
-            value = _clean(raw)
+            value = clean_product_description(raw, 700)
             if len(value) >= 35 and not BAD_PAGE.search(value):
                 paragraphs.append(value)
             if sum(map(len, paragraphs)) >= 1200:
                 break
-        description = " ".join(paragraphs)[:1600]
+        description = clean_product_description(" ".join(paragraphs), 1600)
         if len(description) >= 70:
             return description
 
-    fallback = _clean(fallback)
+    fallback = clean_product_description(fallback, 1600)
     if len(fallback) >= 70 and not BAD_PAGE.search(fallback):
         return fallback
     return ""
@@ -663,12 +768,31 @@ def _evaluate_retailer(url, model, hint):
         markdown_specs,
     )
     item["features"] = _features_from_page(page, item.get("features") or [])
-    description = _marketing_description(page, item.get("description") or "")
+    structured_description = clean_product_description(item.get("description") or "", 1600)
+    description = structured_description or _marketing_description(page, "")
     if description:
         item["description"] = description
+    item["title"] = clean_product_title(item.get("title") or "")
     item["_page_source"] = via
     item["_retailer"] = _host_matches(host, RETAILERS)
     item["_manufacturer"] = _host_matches(host, MANUFACTURER_DOMAINS)
+
+    expected_brand = _brand_from_hint(hint)
+    candidate_brand = _clean(item.get("brand") or "")
+    if expected_brand and candidate_brand and not _brands_compatible(expected_brand, candidate_brand):
+        item["_identity_conflict"] = True
+        # A retailer with a conflicting brand is not safe identity evidence.
+        # Manufacturer conflicts are retained only for human review.
+        if item["_retailer"] and not item["_manufacturer"]:
+            return None
+
+    title_brands = _known_brand_in_title(item.get("title") or "")
+    if expected_brand and title_brands and not any(
+        _brands_compatible(expected_brand, brand) for brand in title_brands
+    ):
+        item["_identity_conflict"] = True
+        if item["_retailer"] and not item["_manufacturer"]:
+            return None
     return item
 
 def _extract_search_urls(page):
@@ -906,7 +1030,7 @@ def _fetch_retailers(urls, model, hint):
                 if item:
                     items.append(item)
                     diagnostics.append(
-                        f"source:{host}:match:{item.get('_match_strength', 'exact')}"
+                        f"source:{host}:match:{item.get('_match_strength', 'exact')}:via:{item.get('_page_source', 'direct')}"
                     )
                 else:
                     diagnostics.append(f"source:{host}:miss")
@@ -955,12 +1079,19 @@ def _manufacturer_fallback(model, hint):
             for x in (_clean_feature(v) for v in item.get("features") or [])
             if x
         ][:10]
+        item["title"] = clean_product_title(item.get("title") or "")
+        item["description"] = clean_product_description(item.get("description") or "", 1600)
         item["_retailer"] = False
         item["_manufacturer"] = True
         item["_trusted_source"] = True
         item["_match_strength"] = match_strength
+        item["_page_source"] = via
         item["exact"] = match_strength == "exact"
-        return item, match_strength
+        expected_brand = _brand_from_hint(hint)
+        candidate_brand = _clean(item.get("brand") or "")
+        if expected_brand and candidate_brand and not _brands_compatible(expected_brand, candidate_brand):
+            item["_identity_conflict"] = True
+        return item, f"{match_strength}:via:{via}"
 
     matches = []
     with ThreadPoolExecutor(max_workers=min(4, len(selected))) as pool:
@@ -1048,6 +1179,26 @@ def _premier_description(title, specs, features):
     return " ".join(parts)[:1500]
 
 
+def _research_provider_usage(items, diagnostics):
+    diagnostics = [str(value) for value in (diagnostics or [])]
+    jina_search = any(value.startswith("search:jina:") for value in diagnostics)
+    jina_search_success = any(
+        re.match(r"^search:jina:[^:]+:\d+$", value)
+        for value in diagnostics
+    )
+    jina_reader = any(
+        str((item or {}).get("_page_source") or (item or {}).get("via") or "") == "reader"
+        for item in (items or [])
+        if isinstance(item, dict)
+    )
+    return {
+        "jina_key_configured": bool(os.getenv("JINA_API_KEY", "").strip()),
+        "jina_search": jina_search,
+        "jina_search_success": jina_search_success,
+        "jina_reader": jina_reader,
+    }
+
+
 def _aggregate(model, hint, retailers, manufacturer, diagnostics):
     items = list(retailers)
     if manufacturer:
@@ -1069,27 +1220,23 @@ def _aggregate(model, hint, retailers, manufacturer, diagnostics):
             "image_url": "",
             "image": "",
             "detail_sources": [],
+            "research_providers": _research_provider_usage([], diagnostics),
             "diagnostic": "; ".join(diagnostics)[:1000],
         }
 
-    retailer_best = max(
-        retailers,
-        key=lambda x: (
-            len(x.get("specs") or {}),
-            len(x.get("features") or []),
-            len(x.get("description") or ""),
-        ),
-        default=None,
+    expected_brand = _brand_from_hint(hint)
+    identity_items = sorted(
+        items,
+        key=lambda item: _identity_score(item, expected_brand, model),
+        reverse=True,
     )
-    best = retailer_best or manufacturer
+    best = identity_items[0]
 
     specs = {}
     features = []
-    descriptions = []
+    description_candidates = []
     sources = []
-    images = []
-    image_candidates = []
-    seen_images = set()
+    image_map = {}
 
     for item in items:
         specs = _merge_specs(specs, item.get("specs") or {})
@@ -1097,48 +1244,153 @@ def _aggregate(model, hint, retailers, manufacturer, diagnostics):
             feature = _clean_feature(feature)
             if feature and feature not in features:
                 features.append(feature)
-        description = _clean(item.get("description") or "")
+
+        description = clean_product_description(item.get("description") or "", 1600)
         if len(description) >= 70 and not BAD_PAGE.search(description):
-            descriptions.append(description)
+            desc_score = 0
+            if item.get("_manufacturer"):
+                desc_score += 100
+            elif item.get("_retailer"):
+                desc_score += 35
+            elif item.get("_trusted_source"):
+                desc_score += 20
+            if item.get("_match_strength") == "exact":
+                desc_score += 30
+            desc_score += {
+                "product-jsonld": 35,
+                "og:description": 18,
+                "meta:description": 12,
+            }.get(str(item.get("description_source") or ""), 4)
+            # Length helps only as a tiebreaker. It must not let noisy retailer
+            # prose beat a concise manufacturer description.
+            desc_score += min(len(description), 900) / 900
+            description_candidates.append((desc_score, description, item))
+
         source = item.get("source_url") or ""
         if source and source not in sources:
             sources.append(source)
 
-        for candidate in item.get("image_candidates") or []:
-            url = candidate.get("url") if isinstance(candidate, dict) else candidate
-            if url and url not in seen_images:
-                image_candidates.append(candidate)
-                seen_images.add(url)
-        for url in item.get("images") or []:
-            if url and url not in images:
-                images.append(url)
+        for raw_candidate in item.get("image_candidates") or []:
+            candidate = dict(raw_candidate) if isinstance(raw_candidate, dict) else {"url": raw_candidate}
+            url = str(candidate.get("url") or "").strip()
+            if not url:
+                continue
+            try:
+                base_score = float(candidate.get("score") or 0)
+            except (TypeError, ValueError):
+                base_score = 0
+            reason = str(candidate.get("reason") or "")
+            source_bonus = 50 if item.get("_manufacturer") else 15 if item.get("_retailer") else 8 if item.get("_trusted_source") else 0
+            if item.get("_match_strength") == "exact":
+                source_bonus += 30
+            if item.get("_identity_conflict"):
+                source_bonus -= 220
+            source_bonus += {"product-jsonld": 25, "model-img-tag": 20, "model-url": 15, "og-image": -25, "twitter-image": -30}.get(reason, 0)
+            combined = base_score + source_bonus
+            auto_select = bool(
+                candidate.get("auto_select") is True
+                and item.get("_match_strength") == "exact"
+                and item.get("_trusted_source", True)
+                and not item.get("_identity_conflict")
+            )
+            row = {
+                **candidate,
+                "url": url,
+                "score": combined,
+                "reason": reason,
+                "source_url": item.get("source_url") or "",
+                "source_host": item.get("source_host") or "",
+                "source_kind": "manufacturer" if item.get("_manufacturer") else "retailer" if item.get("_retailer") else "trusted" if item.get("_trusted_source") else "other",
+                "auto_select": auto_select,
+            }
+            existing = image_map.get(url)
+            if existing is None or combined > float(existing.get("score") or 0):
+                image_map[url] = row
+
+    image_candidates = sorted(
+        image_map.values(),
+        key=lambda candidate: float(candidate.get("score") or 0),
+        reverse=True,
+    )[:10]
+    images = [candidate["url"] for candidate in image_candidates]
 
     if len(features) < 4:
         for feature in _fallback_features(specs):
             if feature not in features:
                 features.append(feature)
 
-    title = clean_product_title(_clean(best.get("title") or ""))
-    brand = _clean(best.get("brand") or "")
-    if not brand and manufacturer:
-        brand = _clean(manufacturer.get("brand") or "")
-    if not title and manufacturer:
-        title = clean_product_title(_clean(manufacturer.get("title") or ""))
+    title = clean_product_title(best.get("title") or "")
+    manufacturer_exact = next(
+        (
+            item for item in identity_items
+            if item.get("_manufacturer")
+            and item.get("_match_strength") == "exact"
+            and not item.get("_identity_conflict")
+        ),
+        None,
+    )
+    if manufacturer_exact and manufacturer_exact is not best:
+        manufacturer_title = clean_product_title(manufacturer_exact.get("title") or "")
+        if manufacturer_title:
+            title = manufacturer_title
+            best = manufacturer_exact
 
-    description = max(descriptions, key=len) if descriptions else ""
-    if not description:
+    brand = ""
+    if manufacturer_exact and manufacturer_exact.get("brand"):
+        brand = _clean(manufacturer_exact.get("brand"))
+    elif expected_brand:
+        brand = expected_brand
+    else:
+        # Without a manifest brand, use the strongest exact trusted identity
+        # source rather than whichever retailer happened to have more specs.
+        for item in identity_items:
+            candidate = _clean(item.get("brand") or "")
+            if candidate and item.get("_match_strength") == "exact" and not item.get("_identity_conflict"):
+                brand = candidate
+                break
+
+    title_brands = _known_brand_in_title(title)
+    title_brand_conflict = bool(
+        brand and title_brands
+        and not any(_brands_compatible(brand, candidate) for candidate in title_brands)
+    )
+    identity_conflict = title_brand_conflict or bool(
+        manufacturer_exact.get("_identity_conflict")
+        if manufacturer_exact
+        else any(
+            item.get("_identity_conflict")
+            for item in items
+            if item.get("_match_strength") == "exact"
+        )
+    )
+
+    if description_candidates:
+        description_candidates.sort(key=lambda row: row[0], reverse=True)
+        description = description_candidates[0][1]
+        description_source_url = description_candidates[0][2].get("source_url") or ""
+    else:
         description = _premier_description(title, specs, features)
+        description_source_url = ""
+
+    description = clean_product_description(description, 1600)
+    if not description:
+        description = clean_product_description(
+            _premier_description(title, specs, features),
+            1600,
+        )
 
     height = _dimension_value(specs, "Height")
     width = _dimension_value(specs, "Width")
     depth = _dimension_value(specs, "Depth")
 
-    image_url = ""
-    if image_candidates:
-        first = image_candidates[0]
-        image_url = first.get("url") if isinstance(first, dict) else str(first)
-    if not image_url and images:
-        image_url = images[0]
+    image_url = next(
+        (
+            candidate.get("url") or ""
+            for candidate in image_candidates
+            if candidate.get("auto_select") is True
+        ),
+        "",
+    )
 
     enough_details = bool(description and (len(specs) >= 4 or len(features) >= 3))
     missing = []
@@ -1156,25 +1408,46 @@ def _aggregate(model, hint, retailers, manufacturer, diagnostics):
     trusted_exact = any(
         item.get("_match_strength", "exact") == "exact"
         and item.get("_trusted_source", True)
+        and not item.get("_identity_conflict")
         for item in items
     )
+    safe_identity = bool(trusted_exact and not identity_conflict and title)
+    status = "found" if safe_identity else "review"
+
+    if identity_conflict:
+        diagnostics.append("identity:brand-conflict")
+    if expected_brand:
+        diagnostics.append(f"identity:expected-brand:{_brand_key(expected_brand)}")
 
     return {
-        # Exact matches can proceed automatically. A base/revision-only match
-        # is useful but is surfaced for human review instead of silently
-        # treating a sibling engineering revision as identical.
-        "status": "found" if trusted_exact else "review",
+        "status": status,
         "model": model,
         "confidence": (
-            "high" if trusted_exact and retailers and enough_details
-            else "medium" if trusted_exact
+            "high" if safe_identity and enough_details and manufacturer_exact
+            else "high" if safe_identity and enough_details and len(retailers) >= 2
+            else "medium" if safe_identity
             else "low"
         ),
         "match_strength": "exact" if exact_match else "revision",
         "title": title,
+        "title_source": best.get("title_source") or "",
         "description": description,
+        "description_source": (
+            "generated"
+            if not description_source_url
+            else description_candidates[0][2].get("description_source") or "page"
+        ),
+        "description_source_url": description_source_url,
         "about_product": description,
         "brand": brand,
+        "brand_source": (
+            "manufacturer"
+            if manufacturer_exact and brand
+            else "manifest"
+            if expected_brand and brand
+            else best.get("brand_source") or "source"
+        ),
+        "identity_conflict": identity_conflict,
         "features": features[:14],
         "specs": specs,
         "dimensions": {
@@ -1189,11 +1462,11 @@ def _aggregate(model, hint, retailers, manufacturer, diagnostics):
         "source_url": best.get("source_url") or "",
         "source_host": best.get("source_host") or "",
         "detail_sources": sources[:6],
+        "research_providers": _research_provider_usage(items, diagnostics),
         "missing_fields": missing,
         "details_complete": not missing,
         "diagnostic": "; ".join(diagnostics)[:1000],
     }
-
 
 def _url_evidence_result(model, hint, urls, diagnostics):
     for url in urls:
@@ -1228,6 +1501,7 @@ def _url_evidence_result(model, hint, urls, diagnostics):
             "source_url": url,
             "source_host": host,
             "detail_sources": [url],
+            "research_providers": _research_provider_usage([], diagnostics),
             "missing_fields": ["details"],
             "details_complete": False,
             "lookup_reason": "Exact model URL found, but the source page could not be read reliably.",

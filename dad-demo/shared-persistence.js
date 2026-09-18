@@ -195,6 +195,12 @@ async function sharedApplyRemoteSnapshot(remote,{notify=true,preservePhotos=fals
   if(!preservePhotos){try{await restorePhotosForManifest(state.manifestId);}catch{}}
   sharedDirty=false;
 
+  if((state?.workflow?.completedAt||state?.workflow?.syncedAt)&&typeof archiveCompletedActiveShipment==='function'){
+    const name=state.shipmentName||'Shipment';
+    archiveCompletedActiveShipment({navigate:true,message:notify?`${name} was completed on another device · moved to History`:''});
+    return true;
+  }
+
   if(currentScreen==='home')updateStats();
   else if(currentScreen==='history')renderManifestHistory({refresh:false});
   else if(currentScreen==='catalog')renderCatalog();

@@ -87,6 +87,11 @@ test('two devices cannot regress newer research or reopen a completed shipment',
   expect(afterConflict.title).toBe('Whirlpool WRT518SZFM Refrigerator');
   expect(afterConflict.revision).toBe(aNewer.revision);
 
+  // Capture Device B's now-current snapshot before Device A completes. The
+  // client may automatically observe completion before we get to the stale
+  // write attempt, so keep this explicit stale copy for the regression check.
+  const staleSnapshot=await pageB.evaluate(()=>cloneJson(state));
+
   // Device A closes the shipment. This makes the server record immutable.
   await pageA.evaluate(()=>{
     state.workflow=state.workflow||{};
@@ -105,7 +110,9 @@ test('two devices cannot regress newer research or reopen a completed shipment',
   // Device B is now stale again and tries to reopen the workflow. The mock
   // server returns the immutable completed snapshot, which the client must
   // adopt instead of overwriting.
-  await pageB.evaluate(()=>{
+  await pageB.evaluate(stale=>{
+    state=stale;
+    state.workflow=state.workflow||{};
     state.workflow.syncedAt=null;
     state.workflow.completedAt=null;
     state.status='In progress';
@@ -114,19 +121,24 @@ test('two devices cannot regress newer research or reopen a completed shipment',
       status:'searching',
       researchStartedAt:new Date().toISOString()
     };
+    localStorage.setItem(PREMIER_ACTIVE_KEY,JSON.stringify(state));
     save({reason:'device-b-tries-reopen',shared:false});
-  });
+  },staleSnapshot);
   await pageB.evaluate(async()=>{
     await window.premierRuntime.emitAsync('shipment:flush',{
       reason:'device-b-tries-reopen',
       manifestId:state.manifestId
     });
-    show('home');
   });
 
-  await pageB.waitForFunction(()=>state?.status==='Complete'&&state?.workflow?.completedAt&&state?.enrichment?.WRT518SZFM?.status==='found');
-  await expect(pageB.locator('#guidedDashboard')).toContainText('Complete & saved');
-  await expect(pageB.locator('#guidedDashboard .gd-step')).toHaveCount(0);
+  await pageB.waitForFunction(()=>state===null);
+  await expect(pageB.locator('#history')).toHaveClass(/active/);
+  await expect(pageB.locator('#manifestHistoryList .mh-card')).toContainText('Complete');
+  await expect(pageB.locator('.mh-open')).toHaveText('View Record');
+  await pageB.locator('.mh-open').click();
+  await expect(pageB.locator('#history-record')).toHaveClass(/active/);
+  await expect(pageB.locator('#historyRecordBody')).toContainText('Shipment record locked');
+  expect(await pageB.evaluate(()=>state)).toBeNull();
 
   const server=backend.shipments.get(aInitial.manifestId).snapshot;
   expect(server.status).toBe('Complete');

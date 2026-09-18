@@ -59,6 +59,11 @@ async function vfMeasureImage(url){
 function vfQualityScore(candidate,metrics){
   const w=metrics.width||0,h=metrics.height||0,minSide=Math.min(w,h),area=w*h;
   let score=Number(candidate?.score)||0;
+  const url=String(candidate?.url||'').toLowerCase();
+  if(candidate?.auto_select!==true)score-=85;
+  if(/lifestyle|room[-_.]?scene|kitchen[-_.]?scene|promo|advert|campaign|banner|blog|article|recipe|inspiration/.test(url))score-=140;
+  const aspect=minSide?Math.max(w,h)/minSide:0;
+  if(aspect>3)score-=90;
   if(minSide>=1200)score+=42;
   else if(minSide>=800)score+=32;
   else if(minSide>=500)score+=20;
@@ -112,7 +117,12 @@ async function vfRankStockPhotos(){
       const label=vfQualityLabel(metrics,score);badge.textContent=index===0&&label.className!=='bad'?label.text.replace(/^Good/,'Best quality'):label.text;
       badge.dataset.quality=label.className;
     });
-    const best=ranked.find(row=>row.metrics.loadable&&Math.min(row.metrics.width||0,row.metrics.height||0)>=350)||ranked.find(row=>row.metrics.loadable);
+    const best=ranked.find(row=>{
+      const minSide=Math.min(row.metrics.width||0,row.metrics.height||0);
+      const maxSide=Math.max(row.metrics.width||0,row.metrics.height||0);
+      const aspect=minSide?maxSide/minSide:Infinity;
+      return row.candidate?.auto_select===true&&row.metrics.loadable&&minSide>=350&&aspect<=3&&row.score>=90;
+    });
     if(best&&!enrichment.selected_image&&enrichment.image_url!==best.url){
       enrichment.selected_image=best.url;
       enrichment.image_quality_auto=true;
@@ -135,7 +145,10 @@ function vfUniqueUrls(values){
 function vfImageUrlsForGroup(group){
   if(!group)return [];
   const data=listingData(group),enrichment=state.enrichment?.[group.model]||{},first=state.units?.[group.indexes?.[0]],uploaded=first&&typeof getPhoto==='function'?getPhoto(first.unitId,'front'):null;
-  const candidates=Array.isArray(enrichment.image_candidates)?enrichment.image_candidates.map(candidate=>typeof candidate==='string'?candidate:candidate?.url):[];
+  const candidates=(Array.isArray(enrichment.image_candidates)?enrichment.image_candidates:[])
+    .map(candidate=>typeof candidate==='string'?{url:candidate,auto_select:false}:candidate)
+    .filter(candidate=>candidate?.url&&candidate.auto_select===true)
+    .map(candidate=>candidate.url);
   return vfUniqueUrls([
     uploaded?.processedUrl,
     uploaded?.originalUrl,
@@ -144,9 +157,7 @@ function vfImageUrlsForGroup(group){
     enrichment.selected_image,
     enrichment.image_url,
     enrichment.image,
-    candidates,
-    Array.isArray(data?.images)?data.images:[],
-    Array.isArray(enrichment.images)?enrichment.images:[]
+    candidates
   ]);
 }
 

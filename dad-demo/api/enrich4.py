@@ -4,6 +4,7 @@ from html.parser import HTMLParser
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from auth_guard import session_valid
+from product_text import clean_product_title, clean_product_description
 
 UA="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/153 Safari/537.36"
 BRANDS={
@@ -17,7 +18,13 @@ RETAILERS=("homedepot.com","lowes.com","bestbuy.com","ajmadison.com","appliances
 BAD_HOSTS=("facebook.","instagram.","pinterest.","youtube.","tiktok.")
 BAD_TITLE=re.compile(r"customer care|owners? center|service\s*&\s*support|welcome to|support center|product help|owner support|search results?|manuals?",re.I)
 APPLIANCE_WORDS=re.compile(r"refrigerator|fridge|freezer|range|oven|cooktop|dishwasher|washer|dryer|microwave|ice maker|hood|compactor|cu\.?\s*ft",re.I)
-BAD_IMAGE=re.compile(r"logo|favicon|icon|sprite|badge|placeholder|energy.?star|tracking|pixel|loader|spinner|banner|header|footer|social|avatar",re.I)
+BAD_IMAGE=re.compile(
+ r"logo|favicon|icon|sprite|badge|placeholder|energy.?star|tracking|pixel|loader|spinner|"
+ r"banner|header|footer|social|avatar|lifestyle|room.?scene|kitchen.?scene|"
+ r"promo(?:tion)?|advert(?:isement|ising)?|campaign|blog|article|recipe|"
+ r"inspiration|(?:^|[/_.-])person(?:[/_.-]|$)|(?:^|[/_.-])people(?:[/_.-]|$)",
+ re.I,
+)
 
 
 def fetch(url,timeout=7,max_bytes=1800000,headers=None):
@@ -126,28 +133,47 @@ def manifest_title(hint,brand,model):
  return text.strip(" -–—|")[:220] or f"{brand+' ' if brand else ''}Appliance {model}"
 
 
-def candidate_titles(page,product):
+def candidate_title_records(page,product):
  vals=[]
- if product and product.get("name"):vals.append(clean(str(product.get("name"))))
- for k in ("og:title","twitter:title"):
+ if product and product.get("name"):
+  vals.append(("product-jsonld",clean(str(product.get("name"))),30))
+ for k,weight in (("og:title",20),("twitter:title",16)):
   v=meta(page,k)
-  if v:vals.append(clean(v))
- vals += [clean(x) for x in re.findall(r"<h1[^>]*>([\s\S]*?)</h1>",page,re.I)[:3]]
+  if v:vals.append((k,clean(v),weight))
+ vals += [("h1",clean(x),18) for x in re.findall(r"<h1[^>]*>([\s\S]*?)</h1>",page,re.I)[:3]]
  m=re.search(r"<title[^>]*>([\s\S]*?)</title>",page,re.I)
- if m:vals.append(clean(m.group(1)))
+ if m:vals.append(("html-title",clean(m.group(1)),4))
  m=re.search(r"(?mi)^Title:\s*(.+)$",page)
- if m:vals.append(clean(m.group(1)))
- vals += [clean(x) for x in re.findall(r"(?m)^#\s+(.+)$",page)[:3]]
- return [x for x in dict.fromkeys(vals) if x]
+ if m:vals.append(("reader-title",clean(m.group(1)),6))
+ vals += [("markdown-h1",clean(x),14) for x in re.findall(r"(?m)^#\s+(.+)$",page)[:3]]
+ out=[];seen=set()
+ for source,value,weight in vals:
+  value=clean_product_title(value)
+  key=value.lower()
+  if value and key not in seen:
+   seen.add(key);out.append((source,value,weight))
+ return out
+
+
+def candidate_titles(page,product):
+ return [value for _,value,_ in candidate_title_records(page,product)]
+
+
+def choose_title_with_source(page,product,model,brand,hint):
+ best="";best_source="manifest";score=-999
+ compact_model=re.sub(r"[^A-Z0-9]","",str(model or "").upper())
+ for source,t,source_weight in candidate_title_records(page,product):
+  low=t.lower();compact_title=re.sub(r"[^A-Z0-9]","",t.upper())
+  has_exact=bool(compact_model and compact_model in compact_title)
+  s=source_weight+(22 if has_exact else 0)+(8 if APPLIANCE_WORDS.search(t) else 0)+(3 if brand and brand.lower() in low else 0)-(35 if BAD_TITLE.search(t) else 0)-(6 if len(t)>180 else 0)
+  if s>score:best,best_source,score=t,source,s
+ if best and score>=10 and not BAD_TITLE.search(best):
+  return clean_product_title(best[:240]),best_source
+ return clean_product_title(manifest_title(hint,brand,model)),"manifest"
 
 
 def choose_title(page,product,model,brand,hint):
- best="";score=-999
- for t in candidate_titles(page,product):
-  low=t.lower();s=(14 if model.lower() in low else 0)+(8 if APPLIANCE_WORDS.search(t) else 0)+(2 if brand and brand.lower() in low else 0)-(30 if BAD_TITLE.search(t) else 0)-(3 if len(t)>180 else 0)
-  if s>score:best,score=t,s
- if best and score>=5 and not BAD_TITLE.search(best):return best[:220]
- return manifest_title(hint,brand,model)
+ return choose_title_with_source(page,product,model,brand,hint)[0]
 
 
 def extract_specs(page,product):
@@ -217,22 +243,51 @@ def image_candidates(page,product,model,source_url,exact_page,title):
  for s,u,r in scored:
   if u not in best or s>best[u][0]:best[u]=(s,r)
  ordered=sorted(((s,u,r) for u,(s,r) in best.items()),reverse=True)
- return [{"url":u,"score":s,"reason":r} for s,u,r in ordered[:10]]
+ return [
+  {
+   "url":u,
+   "score":s,
+   "reason":r,
+   "auto_select":bool(
+    exact_page
+    and r in {"product-jsonld","model-img-tag","model-url"}
+    and s>=85
+   ),
+  }
+  for s,u,r in ordered[:10]
+ ]
 
 
 def evaluate(url,page,domains,via,model,hint):
  product=product_jsonld(page) if "<script" in page.lower() else None;host=urllib.parse.urlparse(url).netloc.lower().replace("www.","")
  brand=brand_value((product or {}).get("brand"))
+ brand_source="product-jsonld" if brand else ""
  if not brand:
   for d,b in DOMAIN_BRAND.items():
-   if d in host:brand=b;break
- brand=clean(str(brand))[:80];title=choose_title(page,product,model,brand,hint);text=clean(page);low=text.lower();p=product or {}
- exact=model.lower() in low or model.lower() in url.lower() or model.lower() in title.lower() or any(model.lower() in str(p.get(k,"")).lower() for k in ("model","sku","mpn"))
- desc=clean(str(p.get("description") or meta(page,"og:description") or meta(page,"description") or ""))[:1800]
- if BAD_TITLE.search(desc or ""):desc=""
+   if d in host:brand=b;brand_source="manufacturer-domain";break
+ brand=clean(str(brand))[:80]
+ title,title_source=choose_title_with_source(page,product,model,brand,hint)
+ text=clean(page);low=text.lower();p=product or {}
+ compact_model=re.sub(r"[^A-Z0-9]","",str(model or "").upper())
+ exact=bool(
+  compact_model and compact_model in re.sub(r"[^A-Z0-9]","",low.upper())
+  or compact_model and compact_model in re.sub(r"[^A-Z0-9]","",url.upper())
+  or compact_model and compact_model in re.sub(r"[^A-Z0-9]","",title.upper())
+  or any(compact_model and compact_model in re.sub(r"[^A-Z0-9]","",str(p.get(k,"")).upper()) for k in ("model","sku","mpn"))
+ )
+ desc_source=""
+ raw_desc=""
+ if p.get("description"):
+  raw_desc=str(p.get("description"));desc_source="product-jsonld"
+ elif meta(page,"og:description"):
+  raw_desc=meta(page,"og:description");desc_source="og:description"
+ elif meta(page,"description"):
+  raw_desc=meta(page,"description");desc_source="meta:description"
+ desc=clean_product_description(raw_desc,1800)
+ if BAD_TITLE.search(desc or ""):desc="";desc_source=""
  specs=extract_specs(page,product);features=extract_features(page,specs);images=image_candidates(page,product,model,url,exact,title)
- score=(18 if exact else 0)+(6 if product else 0)+(4 if desc else 0)+min(len(specs),12)*.5+min(len(features),10)*.2+(8 if any(d in host for d in domains) else 0)+(4 if images and images[0]["score"]>=85 else 0)
- return {"title":title,"description":desc,"brand":brand,"features":features,"specs":specs,"image_candidates":images,"images":[x["url"] for x in images],"image_url":images[0]["url"] if images else "","source_url":url,"source_host":host,"via":via,"exact":exact,"score":score}
+ score=(18 if exact else 0)+(7 if product else 0)+(6 if desc_source=="product-jsonld" else 3 if desc else 0)+(5 if title_source=="product-jsonld" else 2 if title_source in ("h1","og:title") else 0)+min(len(specs),12)*.5+min(len(features),10)*.2+(8 if any(d in host for d in domains) else 0)+(4 if images and images[0]["score"]>=85 else 0)
+ return {"title":clean_product_title(title),"title_source":title_source,"description":desc,"description_source":desc_source,"brand":brand,"brand_source":brand_source,"features":features,"specs":specs,"image_candidates":images,"images":[x["url"] for x in images],"image_url":next((x["url"] for x in images if x.get("auto_select")), ""),"source_url":url,"source_host":host,"via":via,"exact":exact,"score":score}
 
 
 class LinkParser(HTMLParser):
@@ -301,12 +356,16 @@ def resolve(model,hint):
  image_map={}
  for item in candidates:
   for img in item["image_candidates"]:
-   u=img["url"];combined=img["score"]+(12 if any(d in item["source_host"] for d in domains) else 0)+(4 if any(r in item["source_host"] for r in RETAILERS) else 0)
-   if u not in image_map or combined>image_map[u]["score"]:image_map[u]={"url":u,"score":combined,"reason":img["reason"],"source_url":item["source_url"],"source_host":item["source_host"]}
+   u=img["url"]
+   manufacturer_source=any(d in item["source_host"] for d in domains)
+   retailer_source=any(r in item["source_host"] for r in RETAILERS)
+   combined=img["score"]+(18 if manufacturer_source else 0)+(3 if retailer_source else 0)
+   row={"url":u,"score":combined,"reason":img["reason"],"source_url":item["source_url"],"source_host":item["source_host"],"auto_select":bool(img.get("auto_select") and item.get("exact"))}
+   if u not in image_map or combined>image_map[u]["score"]:image_map[u]=row
  imgs=sorted(image_map.values(),key=lambda x:x["score"],reverse=True)[:8]
  # Prefer the strongest exact-model page for detail copy, but borrow richer verified specs/features if another exact page has more.
  richest_specs=max(candidates,key=lambda x:len(x["specs"]));richest_features=max(candidates,key=lambda x:len(x["features"]));richest_desc=max(candidates,key=lambda x:len(x["description"]))
- return {"status":"found","model":model,"confidence":"high" if best["score"]>=24 else "medium","title":best["title"],"description":richest_desc["description"] or best["description"],"brand":best["brand"],"features":richest_features["features"],"specs":richest_specs["specs"],"images":[x["url"] for x in imgs],"image_candidates":imgs,"image_url":imgs[0]["url"] if imgs else "","image":imgs[0]["url"] if imgs else "","source_url":best["source_url"],"source_host":best["source_host"],"lookup_via":best["via"],"diagnostic":"; ".join(diag)[:1000]}
+ return {"status":"found","model":model,"confidence":"high" if best["score"]>=24 else "medium","title":best["title"],"description":richest_desc["description"] or best["description"],"brand":best["brand"],"features":richest_features["features"],"specs":richest_specs["specs"],"images":[x["url"] for x in imgs],"image_candidates":imgs,"image_url":next((x["url"] for x in imgs if x.get("auto_select")), ""),"image":next((x["url"] for x in imgs if x.get("auto_select")), ""),"source_url":best["source_url"],"source_host":best["source_host"],"lookup_via":best["via"],"diagnostic":"; ".join(diag)[:1000]}
 
 
 class handler(BaseHTTPRequestHandler):

@@ -2,7 +2,7 @@ name: Premier Intake code checks
 
 on:
   push:
-    branches: [main, "refactor/**", "test/**"]
+    branches: [main, "refactor/**", "test/**", "fix/**"]
     paths:
       - "dad-demo/**/*.py"
       - "dad-demo/**/*.js"
