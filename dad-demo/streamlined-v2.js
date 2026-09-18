@@ -162,7 +162,7 @@ function nextPhotoUnit(){
 
 async function syncOneProduct(g){
   const data=listingData(g),first=state.units[g.indexes[0]];
-  const response=await fetch('/api/woo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:g.model,title:data.title,description:data.description,features:data.features,specs:data.specs,quantity:g.qty,regular_price:data.retail,sale_price:data.premier,image_url:data.image_url,images:data.images,status:'publish'})});
+  const response=await fetch('/api/woo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:g.model,brand:data.brand||g.brand||'',item:g.item||'',title:data.title,description:data.description,features:data.features,specs:data.specs,source_url:data.source_url||'',confidence:data.confidence||'',quantity:g.qty,regular_price:data.retail,sale_price:data.premier,image_url:data.image_url,images:data.images,status:'publish'})});
   const result=await response.json();if(!response.ok||result.error)throw new Error(result.error||`WooCommerce error ${response.status}`);return result;
 }
 async function syncShipmentToWoo(){
