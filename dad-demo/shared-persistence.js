@@ -140,6 +140,8 @@ function sharedMergeSnapshots(localSnapshot,remoteSnapshot,remoteSavedAt=''){
   }
   merged.workflow.syncedAt=rw.syncedAt||lw.syncedAt||null;
   merged.workflow.completedAt=rw.completedAt||lw.completedAt||merged.workflow.syncedAt||null;
+  merged.workflow.completionMode=rw.completionMode||lw.completionMode||(merged.workflow.syncedAt?'woocommerce-sync':merged.workflow.completedAt?'manual-close':null);
+  merged.workflow.closedWithoutSync=Boolean(rw.closedWithoutSync||lw.closedWithoutSync);
   merged.workflow.syncResults=rw.syncResults||lw.syncResults||null;
 
   const remoteUnits=Array.isArray(remote.units)?remote.units:[];

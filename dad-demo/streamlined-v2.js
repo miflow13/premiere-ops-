@@ -227,6 +227,42 @@ async function syncOneProduct(g){
   }
   throw lastError||new Error('WooCommerce sync failed');
 }
+async function closeManifestComplete(){
+  if(!state?.units?.length||shipmentIsComplete())return;
+  if(researchRunning){
+    toast('Product research is still running. Close the manifest once the current lookup finishes.');
+    return;
+  }
+  const c=guidedCounts(),remaining=[];
+  if(c?.unresolved)remaining.push(c.unresolved+' product match'+(c.unresolved===1?'':'es')+' unresolved');
+  if(c&&!c.workflow.detailsReviewed)remaining.push('product details not reviewed');
+  if(c&&!c.workflow.reviewed)remaining.push('shipment review not approved');
+  if(c&&c.priced<c.gs.length)remaining.push((c.gs.length-c.priced)+' model'+(c.gs.length-c.priced===1?'':'s')+' without Premier price');
+  if(c&&!c.workflow.photosSkipped&&c.photoReady<state.units.length)remaining.push((state.units.length-c.photoReady)+' unit'+(state.units.length-c.photoReady===1?'':'s')+' without listing image');
+  const detail=remaining.length?'\n\nRemaining work that will be dismissed:\n• '+remaining.join('\n• '):'';
+  if(!confirm('Close and complete this manifest?\n\nThis will NOT sync or publish anything to WooCommerce. The shipment will be saved as a read-only completed record, and its remaining steps and dashboard attention reminders will be cleared.'+detail))return;
+
+  const w=streamlinedWorkflow(),completedAt=new Date().toISOString();
+  w.completedAt=completedAt;
+  w.completionMode='manual-close';
+  w.closedWithoutSync=true;
+  state.status='Complete';
+  state.completedAt=completedAt;
+  save({reason:'manual-complete',immediate:true});
+  try{
+    await window.premierRuntime?.emitAsync('shipment:flush',{reason:'manual-complete',manifestId:state.manifestId});
+  }catch(error){
+    console.warn('Manually completed shipment saved locally; shared completion flush needs retry',error);
+  }
+  if(typeof archiveCompletedActiveShipment==='function'){
+    archiveCompletedActiveShipment({navigate:false});
+  }
+  show('dashboard');
+  toast('Manifest closed · remaining reminders cleared');
+  if(typeof loadOperationsDashboard==='function')setTimeout(()=>loadOperationsDashboard(true),0);
+}
+window.closeManifestComplete=closeManifestComplete;
+
 async function syncShipmentToWoo(){
   const w=streamlinedWorkflow(),gs=groups();
   const descriptionReady=gs.filter(g=>{
@@ -268,6 +304,8 @@ async function syncShipmentToWoo(){
   }
   w.syncedAt=new Date().toISOString();
   w.completedAt=w.syncedAt;
+  w.completionMode='woocommerce-sync';
+  w.closedWithoutSync=false;
   state.status='Complete';
   state.completedAt=w.completedAt;
   save({reason:'completed',immediate:true});
@@ -313,6 +351,22 @@ window.premierRuntime?.on('render:guided-dashboard:guard',({dash})=>{
 });
 window.premierRuntime?.on('render:guided-dashboard:after',({next})=>{
   const w=streamlinedWorkflow();
+  const hero=document.querySelector('#guidedDashboard .gd-hero');
+  const primary=hero?.querySelector('#gdContinue');
+  if(primary&&!shipmentIsComplete()){
+    const actions=document.createElement('div');
+    actions.className='sf-active-actions';
+    primary.insertAdjacentElement('beforebegin',actions);
+    actions.appendChild(primary);
+    const close=document.createElement('button');
+    close.type='button';
+    close.id='sfCloseManifest';
+    close.className='btn secondary';
+    close.textContent=researchRunning?'Wait for Research':'Close & Complete';
+    close.disabled=Boolean(researchRunning);
+    close.onclick=closeManifestComplete;
+    actions.appendChild(close);
+  }
   if(next?.key==='sync'){
     const btn=document.getElementById('gdContinue');if(btn){btn.textContent='Finish & Sync Website';btn.onclick=syncShipmentToWoo;}
   }
@@ -347,6 +401,6 @@ ensureFixesScreen();
 if(state?.units?.length){streamlinedWorkflow();renderGuidedDashboard();}
 
 const sfCompleteCss=document.createElement('style');sfCompleteCss.textContent=`
-.sf-complete-record{align-items:center}.sf-complete-actions{display:flex;gap:8px;flex-wrap:wrap}.sf-complete-actions .btn{min-width:160px}.sf-complete-note{padding:16px 18px}.sf-complete-note strong{display:block;font-size:15px;margin-top:3px}.sf-complete-note p{margin:5px 0 0;color:var(--muted);font-size:11px;line-height:1.5}
+.sf-complete-record{align-items:center}.sf-active-actions{display:grid;gap:7px;min-width:245px}.sf-active-actions .btn{width:100%;min-width:0}.sf-complete-actions{display:flex;gap:8px;flex-wrap:wrap}.sf-complete-actions .btn{min-width:160px}.sf-complete-note{padding:16px 18px}.sf-complete-note strong{display:block;font-size:15px;margin-top:3px}.sf-complete-note p{margin:5px 0 0;color:var(--muted);font-size:11px;line-height:1.5}
 @media(max-width:760px){.sf-complete-actions{display:grid;grid-template-columns:1fr}.sf-complete-actions .btn{width:100%;min-width:0}}
 `;document.head.appendChild(sfCompleteCss);

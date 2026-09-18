@@ -114,3 +114,45 @@ test('Dad happy path: manifest to WooCommerce to closed documentation record',as
   expect(pageErrors).toEqual([]);
   await context.close();
 });
+
+
+test('Dad can close a manifest without syncing and clear dashboard attention',async({browser})=>{
+  const backend=new MockPremierBackend();
+  const context=await browser.newContext();
+  await installMockRoutes(context,backend);
+  const page=await context.newPage();
+
+  await waitForApp(page);
+  await startShipmentFromDashboard(page);
+
+  await expect(page.locator('#sfCloseManifest')).toBeVisible();
+  expect(backend.wooCalls).toHaveLength(0);
+
+  page.once('dialog',dialog=>{
+    expect(dialog.message()).toContain('will NOT sync or publish anything to WooCommerce');
+    dialog.accept();
+  });
+  await page.locator('#sfCloseManifest').click();
+
+  await expect(page.locator('#dashboard')).toHaveClass(/active/);
+  await page.waitForFunction(()=>state===null);
+  await expect(page.locator('#opsContinueShipment')).toBeHidden();
+  await expect(page.locator('#diToday')).toContainText('No active shipment is blocking you right now.');
+  await expect(page.locator('#diToday')).not.toContainText('saved shipment still in progress');
+
+  const completed=[...backend.shipments.values()][0]?.snapshot;
+  expect(completed?.status).toBe('Complete');
+  expect(completed?.workflow?.completedAt).toBeTruthy();
+  expect(completed?.workflow?.syncedAt).toBeFalsy();
+  expect(completed?.workflow?.completionMode).toBe('manual-close');
+  expect(completed?.workflow?.closedWithoutSync).toBe(true);
+  expect(backend.wooCalls).toHaveLength(0);
+
+  await page.evaluate(()=>show('history'));
+  await expect(page.locator('.mh-open')).toHaveText('View Record');
+  await page.locator('.mh-open').click();
+  await expect(page.locator('#historyRecordBody')).toContainText('Closed manually · Website not synced by completion');
+  expect(await page.evaluate(()=>state)).toBeNull();
+
+  await context.close();
+});
