@@ -22,17 +22,18 @@ guidedCounts=function(){
   const gs=groups(),workflow=streamlinedWorkflow();
   const researched=gs.filter(g=>['found','review','not_found','error'].includes(state.enrichment?.[g.model]?.status)).length;
   const unresolved=gs.filter(modelNeedsFix).length;
+  const active=gs.filter(g=>state.enrichment?.[g.model]?.status==='searching').length;
   const searching=gs.length-researched;
   const matched=gs.length-unresolved-searching;
   const priced=gs.filter(g=>{const value=state.units[g.indexes[0]]?.premier;return value!==null&&value!==undefined&&value!=='';}).length;
   const photoReady=workflow.photosSkipped?state.units.length:state.units.filter(u=>photoCount(u,'front')>0||Boolean(researchImageForUnit(u))).length;
-  return {gs,workflow,researched,matched,unresolved,searching,priced,photoReady};
+  return {gs,workflow,researched,matched,unresolved,searching,active,priced,photoReady};
 };
 
 guidedNextStep=function(){
   const c=guidedCounts();
   if(!c)return {key:'upload',label:'Add Manifest',sub:'Start by uploading a shipment manifest.',go:'upload'};
-  if(c.searching>0)return {key:'researching',label:`Researching ${c.researched} of ${c.gs.length} models…`,sub:'Premier Intake is finding titles, specifications, and stock photos automatically.',disabled:true};
+  if(c.searching>0)return {key:'researching',label:`Researching ${c.researched} of ${c.gs.length} models${c.active?` · ${c.active} active`:''}…`,sub:'Premier Intake is finding titles, specifications, and stock photos automatically.',disabled:true};
   if(c.unresolved>0)return {key:'fixes',label:`Fix ${c.unresolved} product${c.unresolved===1?'':'s'}`,sub:'Only products that need attention are shown.',go:'fixes'};
   if(!c.workflow.detailsReviewed)return {key:'catalog',label:'Review Product Details',sub:'Check the researched information once, then complete this step.',go:'catalog'};
   if(!c.workflow.reviewed)return {key:'review',label:'Review Shipment',sub:'Confirm the shipment quantities, titles, MSRP, cost, and key specs.',go:'review'};
@@ -46,7 +47,7 @@ guidedStepRows=function(){
   const c=guidedCounts();if(!c)return[];
   const researchReady=c.searching===0&&c.unresolved===0;
   return [
-    {key:'details',title:'Product details',desc:c.searching?`${c.researched}/${c.gs.length} researched`:c.unresolved?`${c.unresolved} need attention`:c.workflow.detailsReviewed?'Reviewed':'Ready to review',done:researchReady&&Boolean(c.workflow.detailsReviewed),go:c.unresolved?'fixes':'catalog',auto:true},
+    {key:'details',title:'Product details',desc:c.searching?`${c.researched}/${c.gs.length} researched${c.active?` · ${c.active} active`:''}`:c.unresolved?`${c.unresolved} need attention`:c.workflow.detailsReviewed?'Reviewed':'Ready to review',done:researchReady&&Boolean(c.workflow.detailsReviewed),go:c.unresolved?'fixes':'catalog',auto:true},
     {key:'review',title:'Review shipment',desc:c.workflow.reviewed?'Approved':'Check the final shipment information',done:Boolean(c.workflow.reviewed),go:'review'},
     {key:'prices',title:'Premier prices',desc:`${c.priced}/${c.gs.length} models priced`,done:c.priced===c.gs.length,go:'prices'},
     {key:'photos',title:'Photos',desc:c.workflow.photosSkipped?'Skipped':`${c.photoReady}/${state.units.length} units have a listing image`,done:c.workflow.photosSkipped||c.photoReady===state.units.length,go:'photos'}
