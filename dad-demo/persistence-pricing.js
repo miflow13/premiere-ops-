@@ -147,8 +147,9 @@ async function resumeManifest(id){
   show('home');
   toast(`Opened ${state.shipmentName}`);
 
-  const missingResearch=groups().some(g=>!state.enrichment?.[g.model]);
-  if(missingResearch)researchAllModels(false);
+  // Opening History is a restore operation, not a new research operation.
+  // Keep the exact saved finder state from the originating device. Missing or
+  // failed models can be retried explicitly from Product Details.
 }
 function saveFinishLater(){if(!state?.units?.length)return;upsertManifestHistory('finish-later');localStorage.setItem(PREMIER_ACTIVE_KEY,JSON.stringify(state));show('landing');toast('Saved. You can finish this shipment later.');}
 function startNewManifest(){
