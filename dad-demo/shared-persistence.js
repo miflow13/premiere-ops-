@@ -404,6 +404,13 @@ async function sharedFlushShipment(){
     });
     const result=await response.json();
 
+    if(response.ok&&result.immutable&&result.shipment?.snapshot){
+      await sharedApplyRemoteSnapshot(result.shipment,{notify:false,preservePhotos:true});
+      sharedDirty=false;
+      sharedSetUi();
+      return true;
+    }
+
     if(response.status===410&&result.deleted){
       const rejectedId=result.id||snapshot.manifestId;
       if(!snapshot.sharedEverSynced&&!snapshot.sharedRevision&&state?.manifestId===rejectedId){
