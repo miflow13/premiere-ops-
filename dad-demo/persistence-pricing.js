@@ -90,19 +90,22 @@ async function restorePhotosForManifest(manifestId){
     rows.forEach(r=>{const key=`${r.unitId}:${r.kind}`;if(!grouped.has(key))grouped.set(key,[]);grouped.get(key).push({name:r.name||'',originalUrl:r.originalBlob?URL.createObjectURL(r.originalBlob):'',processedUrl:r.processedBlob?URL.createObjectURL(r.processedBlob):''});});
     for(const [key,records] of grouped){const [unitId,kind]=key.split(':');writeRecords(unitId,kind,records);const unit=state?.units?.find(u=>u.unitId===unitId);if(unit){unit.photos=unit.photos||{};unit.photos[kind]=records.length;}}
     if(rows.length){window.premierPersistLocalState?.();refreshPersistenceControls();}
+    window.premierRuntime?.emit('photos:restored',{manifestId,count:rows.length});
   }catch(error){console.warn('Could not restore saved photos',error);}
 }
-const ppBaseFrontPhoto=handleFrontPhoto;
-handleFrontPhoto=async function(file){const unit=state?.units?.[unitIndex],manifestId=manifestIdentity(state);await ppBaseFrontPhoto(file);if(unit)await persistCurrentPhotoKind(manifestId,unit.unitId,'front');};
-const ppBaseSimplePhoto=handleSimplePhoto;
-handleSimplePhoto=function(kind,file){const unit=state?.units?.[unitIndex],manifestId=manifestIdentity(state);ppBaseSimplePhoto(kind,file);if(unit)setTimeout(()=>persistCurrentPhotoKind(manifestId,unit.unitId,kind),0);};
+window.premierRuntime?.on('photo:changed',async({unit,kind})=>{
+  if(!unit||!kind)return;
+  await persistCurrentPhotoKind(manifestIdentity(state),unit.unitId,kind);
+});
 function wrapMultiPhotoInput(id,kind){
   const input=document.getElementById(id);if(!input||input.dataset.persistenceWrapped)return;input.dataset.persistenceWrapped='1';const base=input.onchange;
   input.onchange=e=>{const files=[...(e.target.files||[])],unit=state?.units?.[unitIndex],manifestId=manifestIdentity(state);if(base)base.call(input,e);if(unit&&files.length)setTimeout(()=>persistCurrentPhotoKind(manifestId,unit.unitId,kind),30);};
 }
 wrapMultiPhotoInput('galleryPhoto','gallery');wrapMultiPhotoInput('damagePhoto','damage');
-const ppBaseRemovePhoto=removePhoto;
-removePhoto=function(kind,index=0){const unit=state?.units?.[unitIndex],manifestId=manifestIdentity(state);ppBaseRemovePhoto(kind,index);if(unit)setTimeout(()=>persistCurrentPhotoKind(manifestId,unit.unitId,kind),10);};
+window.premierRuntime?.on('photo:removed',async({unit,kind})=>{
+  if(!unit||!kind)return;
+  await persistCurrentPhotoKind(manifestIdentity(state),unit.unitId,kind);
+});
 
 function ensurePersistenceScreens(){
   const main=document.querySelector('main');if(!main)return;
