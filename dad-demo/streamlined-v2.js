@@ -322,23 +322,13 @@ renderLanding=function(){
     if(card)card.style.display='none';
   }
 };
-const sfBaseShow=show;
-show=function(id){
-  ensureFixesScreen();sfBaseShow(id);
+PremierHooks.on('screen:shown',({id})=>{
+  ensureFixesScreen();
   if(id==='fixes')renderFixes();
   if(id==='catalog')setTimeout(bindProductDetailsComplete,0);
   if(id==='prices')setTimeout(renderPricingList,0);
   if(id==='photos'){setTimeout(()=>{ensurePhotoSkip();const next=document.getElementById('nextUnit');if(next)next.onclick=nextPhotoUnit;renderPhotoStatus();},0);}
-};
-
-// Any forced re-research should send Product Details back through review.
-const sfBaseEnrichModel=enrichModel;
-enrichModel=async function(g,force=false){
-  if(shipmentIsComplete()){toast('This shipment is complete. Update the live listing from Website Inventory.');return state?.enrichment?.[g?.model]||null;}
-  const result=await sfBaseEnrichModel(g,force);
-  if(force&&state){streamlinedWorkflow().detailsReviewed=false;save();}
-  return result;
-};
+});
 
 const sfCss=document.createElement('style');sfCss.textContent=`
 .sf-fix-summary{margin-bottom:12px}.sf-fix-summary strong{display:block;font-size:20px;margin-top:3px}.sf-fix-summary p{margin:5px 0 0;color:var(--muted);font-size:12px}.sf-fix-actions{display:flex;gap:8px;margin-top:12px}.sf-fix-actions .btn{flex:1}.sf-price-toolbar{margin-bottom:10px}.sf-price-toolbar strong{display:block;font-size:20px;margin-top:3px}.sf-price-toolbar p{margin:4px 0 0;color:var(--muted);font-size:12px}.sf-price-list{display:grid;gap:8px}.sf-price-row{display:grid;grid-template-columns:1fr minmax(190px,260px);gap:18px;align-items:center;background:#fff;border:1px solid var(--line);border-radius:15px;padding:13px 14px}.sf-price-row.done{border-color:#b8ddc6;background:#fcfffd}.sf-price-product strong{display:block;font-size:14px;line-height:1.3}.sf-price-product span,.sf-price-product small{display:block;color:var(--muted);font-size:10px;margin-top:3px}.sf-price-row label>span{display:block;font-size:10px;font-weight:900;color:#53606d;margin-bottom:5px}.sf-price-row .money input{height:48px;font-size:18px}.sf-price-footer{position:sticky;bottom:0;display:flex;gap:9px;margin-top:14px;padding:12px 0 4px;background:rgba(244,246,248,.96);backdrop-filter:blur(8px)}.sf-price-footer .btn{flex:1}.sf-photo-skip{display:flex;align-items:center;justify-content:space-between;gap:15px;margin-bottom:13px}.sf-photo-skip strong{display:block;font-size:16px;margin-top:3px}.sf-photo-skip p{margin:4px 0 0;color:var(--muted);font-size:11px}.sf-photo-skip .btn{min-width:180px}@media(max-width:760px){.sf-price-row{grid-template-columns:1fr;gap:10px}.sf-price-footer,.sf-fix-actions,.sf-photo-skip{flex-direction:column;align-items:stretch}.sf-photo-skip .btn{min-width:0}}
