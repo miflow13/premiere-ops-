@@ -197,16 +197,64 @@ async function syncOneProduct(g){
   }
   const enrichment=state.enrichment?.[g.model]||{};
   const syncDescription=String(enrichment.about_product||enrichment.description||data.description||g.description||'').replace(/\s+/g,' ').trim();
-  const response=await fetch('/api/woo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:g.model,brand:data.brand||g.brand||'',item:g.item||'',title:data.title,description:syncDescription,features:data.features,specs:data.specs,source_url:data.source_url||'',confidence:data.confidence||'',quantity:g.qty,regular_price:data.retail,sale_price:data.premier,image_url:imageUrls[0]||'',images:imageUrls,status:'publish'})});
-  const result=await response.json();if(!response.ok||result.error)throw new Error(result.error||`WooCommerce error ${response.status}`);return result;
+  const payload={model:g.model,brand:data.brand||g.brand||'',item:g.item||'',title:data.title,description:syncDescription,features:data.features,specs:data.specs,source_url:data.source_url||'',confidence:data.confidence||'',quantity:g.qty,regular_price:data.retail,sale_price:data.premier,image_url:imageUrls[0]||'',images:imageUrls,status:'publish'};
+  let lastError=null;
+  for(let attempt=0;attempt<2;attempt++){
+    try{
+      const response=await fetch('/api/woo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+      let result={};
+      try{result=await response.json();}catch{}
+      if(response.ok&&!result.error)return result;
+      const error=new Error(result.error||`WooCommerce error ${response.status}`);
+      error.status=response.status;
+      if(attempt===0&&(response.status===429||response.status>=500)){
+        await new Promise(resolve=>setTimeout(resolve,650));
+        lastError=error;
+        continue;
+      }
+      throw error;
+    }catch(error){
+      lastError=error;
+      if(attempt===0&&!error?.status){
+        await new Promise(resolve=>setTimeout(resolve,650));
+        continue;
+      }
+      throw error;
+    }
+  }
+  throw lastError||new Error('WooCommerce sync failed');
 }
 async function syncShipmentToWoo(){
   const w=streamlinedWorkflow(),gs=groups();
-  if(!confirm(`Finish this shipment and sync ${gs.length} products to WooCommerce?`))return;
-  const btn=document.getElementById('gdContinue');if(btn){btn.disabled=true;btn.textContent='Syncing Website…';}
-  const results=[],errors=[];let cursor=0;
-  async function worker(){while(cursor<gs.length){const g=gs[cursor++];try{const result=await syncOneProduct(g);results.push({model:g.model,...result});state.websiteDrafts[g.model]=result;}catch(error){errors.push({model:g.model,error:error.message});}save();}}
-  await Promise.all(Array.from({length:Math.min(4,gs.length)},()=>worker()));
+  const descriptionReady=gs.filter(g=>{
+    const data=listingData(g),e=state.enrichment?.[g.model]||{};
+    return String(e.about_product||e.description||data.description||g.description||'').replace(/\s+/g,' ').trim().length>=40;
+  }).length;
+  const imageReady=gs.filter(g=>{
+    const data=listingData(g),first=state.units[g.indexes[0]];
+    return Boolean((typeof getPhoto==='function'&&getPhoto(first.unitId,'front')?.processedUrl)||data.image_url);
+  }).length;
+  const preflight=[
+    `${gs.length} product${gs.length===1?'':'s'}`,
+    `${descriptionReady}/${gs.length} descriptions ready`,
+    `${imageReady}/${gs.length} main images ready`
+  ].join(' · ');
+  if(!confirm(`Finish and publish this shipment to WooCommerce?\n\n${preflight}\n\nAfter a successful sync, this shipment is closed and saved as documentation. Future listing edits happen in Website Inventory.`))return;
+  const btn=document.getElementById('gdContinue');if(btn){btn.disabled=true;btn.textContent='Syncing 0/'+gs.length+'…';}
+  const results=[],errors=[];let cursor=0,finished=0;
+  async function worker(){
+    while(cursor<gs.length){
+      const g=gs[cursor++];
+      try{const result=await syncOneProduct(g);results.push({model:g.model,...result});state.websiteDrafts[g.model]=result;}
+      catch(error){errors.push({model:g.model,error:error.message});}
+      finished++;
+      if(btn)btn.textContent=`Syncing ${finished}/${gs.length}…`;
+      save();
+    }
+  }
+  // Two concurrent Woo requests is fast enough for a shipment while reducing
+  // rate-limit spikes and transient failures on shared hosting.
+  await Promise.all(Array.from({length:Math.min(2,gs.length)},()=>worker()));
   w.syncResults={results,errors,at:new Date().toISOString()};
   if(errors.length){
     save();
