@@ -70,7 +70,7 @@ function polishWorkflowState(){
   const c=guidedCounts?.();
   if(!c)return {details:false,review:false,prices:false,photos:false};
   return {
-    details:c.searching===0&&c.unresolved===0&&Boolean(c.workflow.detailsReviewed),
+    details:Boolean(c.workflow.detailsReviewed),
     review:Boolean(c.workflow.reviewed),
     prices:c.priced===c.gs.length,
     photos:Boolean(c.workflow.photosSkipped)||c.photoReady===state.units.length
@@ -99,8 +99,9 @@ function streamlineShipmentHome(){
 }
 function simplifyCatalogControls(){
   const button=document.getElementById('researchAll'),progress=document.getElementById('catalogProgress');if(!button||!progress||!state?.units?.length)return;
-  const gs=groups(),searching=gs.filter(g=>state.enrichment?.[g.model]?.status==='searching'||!state.enrichment?.[g.model]).length,needs=gs.filter(g=>['not_found','error'].includes(state.enrichment?.[g.model]?.status)).length;
-  if(searching){button.style.display='none';progress.textContent=`Researching automatically · ${gs.length-searching} of ${gs.length}`;}
+  const gs=groups(),counts=guidedCounts?.(),searching=counts?.searching||0,needs=counts?.unresolved||0;
+  if(counts?.workflow?.detailsReviewed){button.style.display='none';progress.textContent='✓ Product details reviewed';}
+  else if(searching){button.style.display='none';progress.textContent=`Researching automatically · ${Math.max(0,gs.length-searching)} of ${gs.length}`;}
   else if(needs){button.style.display='inline-flex';button.textContent='Retry Problem Items';}
   else{button.style.display='none';progress.textContent=`✓ ${gs.length} of ${gs.length} product details ready`;}
 }
