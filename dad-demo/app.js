@@ -150,6 +150,7 @@ function updateStats(){
   if(researchRunning){pill.textContent=`Researching ${done}/${gs.length}${active?` · ${active} active`:''}`;pill.className='status-pill work';}
   else if(done===gs.length){pill.textContent=`${found}/${gs.length} details found`;pill.className=found?'status-pill good':'status-pill bad';}
   else{pill.textContent=`${done}/${gs.length} researched`;pill.className='status-pill work';}
+  window.premierRuntime?.emit('stats:after',{groups:gs,found,done,active,drafts});
 }
 
 async function readManifest(file){
