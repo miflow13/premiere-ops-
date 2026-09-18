@@ -102,13 +102,11 @@ function waApplyRowLocks(){
   });
 }
 
-const waBaseRenderRows=renderLiveStoreRows;
-renderLiveStoreRows=function(){
-  waBaseRenderRows();
+PremierHooks.on('live-store:rendered',()=>{
   waEnsureUi();
   waRender();
   waApplyRowLocks();
-};
+});
 
 const waBaseUpdateProduct=updateLiveWebsiteProduct;
 updateLiveWebsiteProduct=async function(button){
