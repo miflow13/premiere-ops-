@@ -16,6 +16,24 @@ MAX_IMAGE = 3 * 1024 * 1024
 ALLOWED_TYPES = {"image/jpeg", "image/png", "image/webp"}
 
 
+def retention_days():
+    try:
+        value = int(os.getenv("PREMIER_IMAGE_RETENTION_DAYS", "30"))
+    except ValueError:
+        value = 30
+    return max(1, min(value, 365))
+
+
+def cleanup_expired(cur):
+    cur.execute(
+        """
+        DELETE FROM premier_product_images
+        WHERE created_at < NOW() - make_interval(days => %s)
+        """,
+        (retention_days(),),
+    )
+
+
 def public_url(headers, image_id):
     proto = str(headers.get("X-Forwarded-Proto") or "https").split(",")[0].strip()
     host = str(headers.get("X-Forwarded-Host") or headers.get("Host") or "").split(",")[0].strip()
@@ -108,6 +126,7 @@ class handler(BaseHTTPRequestHandler):
             with connect() as conn:
                 ensure_schema(conn)
                 with conn.cursor() as cur:
+                    cleanup_expired(cur)
                     cur.execute(
                         """
                         INSERT INTO premier_product_images (id, filename, content_type, image_data)
@@ -121,6 +140,7 @@ class handler(BaseHTTPRequestHandler):
                 "url": public_url(self.headers, image_id),
                 "content_type": content_type,
                 "bytes": len(raw),
+                "retention_days": retention_days(),
             })
         except Exception as exc:
             return self._json(500, {"error": f"Could not save image: {exc}"})
