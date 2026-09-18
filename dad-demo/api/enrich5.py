@@ -44,6 +44,13 @@ PREFERRED_FEATURE = re.compile(
     r"flex|storage|filter",
     re.I,
 )
+NAV_NOISE = re.compile(
+    r"^(title(?::.*)?|url source|visit |order status|find a store|contact us|"
+    r"help$|live chat|content & manuals|hi,? my account|my account|my orders|"
+    r"my subscriptions|wishlist|registered appliances|image\s*\d+|"
+    r"privacy|terms|cookie|sign in|sign out|cart|menu|navigation|footer|header)",
+    re.I,
+)
 
 
 def _clean(value):
@@ -52,6 +59,36 @@ def _clean(value):
     value = re.sub(r"\[([^\]]+)\]\([^\)]+\)", r"\1", value)
     value = re.sub(r"[*_>#\`]", " ", value)
     return re.sub(r"\s+", " ", value).strip(" |-:\t")
+
+
+def _is_noise(key, value):
+    key = _clean(key)
+    value = _clean(value)
+    raw = f"{key} {value}".lower()
+    if NAV_NOISE.search(key):
+        return True
+    if "javascript:" in raw or "javascript void" in raw:
+        return True
+    if re.search(r"https?://|\]\(|www\.", raw):
+        return True
+    if key.startswith("[") or key.startswith("!["):
+        return True
+    if len(key) < 2 or len(value) < 1:
+        return True
+    return False
+
+
+def _valid_feature(value):
+    text = _clean(value)
+    if not (8 <= len(text) <= 220):
+        return ""
+    if NAV_NOISE.search(text):
+        return ""
+    if re.search(r"https?://|www\.|javascript", text, re.I):
+        return ""
+    if re.search(r"\b(owner'?s? center|find a store|contact us|live chat|my account)\b", text, re.I):
+        return ""
+    return text
 
 
 def _dimension_value(specs, kind):
@@ -68,6 +105,8 @@ def _normalize_specs(specs):
         key = _clean(key)
         value = _clean(value)
         if not key or not value or len(key) > 100 or len(value) > 260:
+            continue
+        if _is_noise(key, value):
             continue
         out.setdefault(key, value)
     for kind in ("Height", "Width", "Depth"):
@@ -165,8 +204,8 @@ def _markdown_specs(page):
 def _features_from_page(page, current=None):
     out = []
     for value in current or []:
-        text = _clean(value)
-        if 8 <= len(text) <= 220 and text not in out:
+        text = _valid_feature(value)
+        if text and text not in out:
             out.append(text)
 
     for heading in ("Highlights", "Key Features", "Features", "Product Features"):
@@ -177,8 +216,8 @@ def _features_from_page(page, current=None):
         if not match:
             continue
         for raw in match.group(1).splitlines():
-            text = _clean(re.sub(r"^\s*[-*•]+\s*", "", raw))
-            if 8 <= len(text) <= 220 and text not in out:
+            text = _valid_feature(re.sub(r"^\s*[-*•]+\s*", "", raw))
+            if text and text not in out:
                 out.append(text)
             if len(out) >= 14:
                 return out
@@ -241,6 +280,13 @@ def _evaluate_url(url, domains, model, hint):
     ):
         item["description"] = section_description
 
+    source_url = str(item.get("source_url") or url)
+    source_path = urllib.parse.urlparse(source_url).path.lower()
+    source_title = _clean(item.get("title") or "")
+    item["_support_page"] = bool(
+        re.search(r"owners?-center|support|manual|literature|service|producthelp", source_path)
+        or BAD_MARKETING.search(source_title)
+    )
     item["_page_source"] = via
     return item
 
@@ -282,7 +328,7 @@ def _search_detail_urls(model, hint, manufacturer_domains):
     diagnostics = []
     key = os.getenv("JINA_API_KEY", "").strip()
     brand_hint = " ".join(str(hint or "").split()[:4])
-    query = f'"{model}" {brand_hint} appliance specifications dimensions'
+    query = f'"{model}" {brand_hint} appliance specifications dimensions features -support -"owners center" -manual'
     links = []
 
     if key:
@@ -464,7 +510,9 @@ def _aggregate(model, hint, items, diagnostics):
     def item_rank(item):
         host = item.get("source_host") or ""
         manufacturer = any(domain in host for domain in manufacturer_domains)
+        support_page = bool(item.get("_support_page"))
         return (
+            0 if support_page else 1,
             1 if manufacturer else 0,
             float(item.get("score") or 0),
             len(item.get("specs") or {}),
@@ -485,8 +533,8 @@ def _aggregate(model, hint, items, diagnostics):
     for item in ordered:
         specs = _merge_specs(specs, item.get("specs") or {})
         for feature in item.get("features") or []:
-            feature = _clean(feature)
-            if 8 <= len(feature) <= 220 and feature not in features:
+            feature = _valid_feature(feature)
+            if feature and feature not in features:
                 features.append(feature)
         description = _clean(item.get("description") or "")
         if _good_description(description):

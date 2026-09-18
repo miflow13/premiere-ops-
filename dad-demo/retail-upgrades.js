@@ -6,12 +6,24 @@ function retailTitle(g,e){
   const brand=e.brand||manifestBrand(g)||'';
   return productTitle(e.title,g,brand);
 }
+function cleanListingText(value){
+  return String(value??'')
+    .replace(/!\[[^\]]*\]\([^\)]+\)/g,' ')
+    .replace(/\[([^\]]+)\]\([^\)]+\)/g,'$1')
+    .replace(/\s+/g,' ').trim();
+}
+function listingNoise(key,value){
+  const k=cleanListingText(key),v=cleanListingText(value),both=(k+' '+v).toLowerCase();
+  return /^(title(?::.*)?|url source|visit |order status|find a store|contact us|help$|live chat|content & manuals|hi,? my account|my account|my orders|my subscriptions|wishlist|registered appliances|image\s*\d+|privacy|terms|cookie|sign in|cart|menu|navigation)/i.test(k)
+    || /https?:\/\/|www\.|javascript:?/i.test(both);
+}
 function listingData(g){
   const e=getEnrichment(g),first=state.units[g.indexes[0]],brand=e.brand||manifestBrand(g)||'';
-  let description=String(e.description||'').replace(/\s+/g,' ').trim();
+  let description=cleanListingText(e.description||'');
   if(!description||PRODUCT_TITLE_BAD.test(description))description=String(g.description||'').trim()||`Model ${g.model}`;
-  const specs=e.specs&&typeof e.specs==='object'?e.specs:{};
-  const features=Array.isArray(e.features)?e.features.filter(Boolean):[];
+  const rawSpecs=e.specs&&typeof e.specs==='object'?e.specs:{};
+  const specs=Object.fromEntries(Object.entries(rawSpecs).map(([k,v])=>[cleanListingText(k),cleanListingText(v)]).filter(([k,v])=>k&&v&&!listingNoise(k,v)));
+  const features=Array.isArray(e.features)?e.features.map(cleanListingText).filter(x=>x&&x.length>=4&&!listingNoise(x,'')):[];
   const images=Array.isArray(e.images)?e.images.filter(Boolean):[];
   const selected=e.selected_image||'';
   const image_url=selected||e.image_url||e.image||images[0]||'';
