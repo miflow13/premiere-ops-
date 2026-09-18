@@ -345,4 +345,13 @@ const ppCss=document.createElement('style');ppCss.textContent=`
 document.head.appendChild(ppCss);
 
 ensurePersistenceScreens();refreshPersistenceControls();
-if(state?.units?.length){manifestIdentity(state);upsertManifestHistory('loaded');restorePhotosForManifest(state.manifestId);}
+if(state?.units?.length){
+  manifestIdentity(state);
+  upsertManifestHistory('loaded');
+  if(manifestRowComplete({snapshot:state})){
+    archiveCompletedActiveShipment({navigate:false});
+    show('landing');
+  }else{
+    restorePhotosForManifest(state.manifestId);
+  }
+}

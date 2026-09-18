@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - "test/e2e-*"
+      - "fix/**"
     paths:
       - "dad-demo/**"
       - ".github/workflows/e2e-smoke.yml"
