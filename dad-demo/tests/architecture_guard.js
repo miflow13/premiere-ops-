@@ -22,6 +22,7 @@ const hookOwnedFunctions=[
   'renderUnit',
   'renderPhotoStatus',
   'renderLiveStoreRows',
+  'renderPricingList',
   'renderOperationsDashboard',
   'renderGuidedDashboard',
   'renderLanding',
