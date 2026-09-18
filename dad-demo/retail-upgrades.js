@@ -112,6 +112,46 @@ function renderCustomerPreview(onlyModel=null){
   });
 }
 
+async function drawableFromBlob(blob){
+  if(typeof blobToDrawable==='function')return await blobToDrawable(blob);
+  if('createImageBitmap' in window)return await createImageBitmap(blob);
+  const url=URL.createObjectURL(blob);
+  try{
+    return await new Promise((resolve,reject)=>{
+      const img=new Image();
+      img.onload=()=>resolve(img);
+      img.onerror=()=>reject(new Error('Could not decode appliance image'));
+      img.src=url;
+    });
+  }finally{
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }
+}
+async function alphaBounds(drawable){
+  const width=Math.max(1,drawable.width||drawable.naturalWidth||0);
+  const height=Math.max(1,drawable.height||drawable.naturalHeight||0);
+  const canvas=document.createElement('canvas');
+  canvas.width=width;canvas.height=height;
+  const ctx=canvas.getContext('2d',{willReadFrequently:true});
+  if(!ctx)return {sx:0,sy:0,sw:width,sh:height};
+  ctx.clearRect(0,0,width,height);
+  ctx.drawImage(drawable,0,0,width,height);
+  let pixels;
+  try{pixels=ctx.getImageData(0,0,width,height).data;}
+  catch{return {sx:0,sy:0,sw:width,sh:height};}
+  let minX=width,minY=height,maxX=-1,maxY=-1;
+  for(let y=0;y<height;y++){
+    for(let x=0;x<width;x++){
+      const alpha=pixels[(y*width+x)*4+3];
+      if(alpha<8)continue;
+      if(x<minX)minX=x;if(x>maxX)maxX=x;
+      if(y<minY)minY=y;if(y>maxY)maxY=y;
+    }
+  }
+  if(maxX<minX||maxY<minY)return {sx:0,sy:0,sw:width,sh:height};
+  return {sx:minX,sy:minY,sw:Math.max(1,maxX-minX+1),sh:Math.max(1,maxY-minY+1)};
+}
+
 function loadShowroomBackground(){
   if(!showroomImagePromise)showroomImagePromise=new Promise((resolve,reject)=>{
     const img=new Image();
