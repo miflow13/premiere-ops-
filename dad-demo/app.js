@@ -205,6 +205,13 @@ processManifest.onclick=async()=>{
   try{
     clearSessionPhotos();
     state=await readManifest(selectedManifest);
+    // A newly imported file must never reuse sync identity from any prior
+    // shipment/browser state.
+    delete state.manifestId;
+    delete state.sharedRevision;
+    delete state.sharedEverSynced;
+    delete state.savedAt;
+    state.createdAt=new Date().toISOString();
     save();priceIndex=0;unitIndex=0;
     show('home');toast(`${state.units.length} appliances imported`);
     researchAllModels(false);
