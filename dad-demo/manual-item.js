@@ -148,12 +148,9 @@ async function miSubmit(event){
 
   try{
     if(state?.units?.length){
-      save();
+      save({reason:'manual-item-switch',immediate:true});
       if(typeof sharedFlushShipment==='function'){
         try{await sharedFlushShipment();}catch{}
-      }
-      if(typeof upsertManifestHistory==='function'){
-        upsertManifestHistory('manual-item');
       }
     }
 
@@ -191,7 +188,7 @@ async function miSubmit(event){
     selectedManifest=null;
     priceIndex=0;
     unitIndex=0;
-    save();
+    save({reason:'manual-item'});
     closeIndividualItem();
     show('catalog');
     toast(`${qty} item${qty===1?'':'s'} added · researching ${model}`);
