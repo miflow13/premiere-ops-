@@ -49,9 +49,9 @@ function liveStockText(product){
 }
 function renderLiveStoreRows(){
   const list=document.getElementById('livePriceList');if(!list)return;
-  if(liveStoreState.loading&&!liveStoreState.products.length){list.innerHTML='<div class="card lsp-empty"><strong>Loading website inventory…</strong><p>Reading current WooCommerce products and prices.</p></div>';return;}
-  if(!liveStoreState.configured){list.innerHTML='';return;}
-  if(!liveStoreState.products.length){list.innerHTML='<div class="card lsp-empty"><strong>No matching website items</strong><p>Try a different search or website status.</p></div>';return;}
+  if(liveStoreState.loading&&!liveStoreState.products.length){list.innerHTML='<div class="card lsp-empty"><strong>Loading website inventory…</strong><p>Reading current WooCommerce products and prices.</p></div>';window.premierRuntime?.emit('render:live-store:after',{products:[]});return;}
+  if(!liveStoreState.configured){list.innerHTML='';window.premierRuntime?.emit('render:live-store:after',{products:[]});return;}
+  if(!liveStoreState.products.length){list.innerHTML='<div class="card lsp-empty"><strong>No matching website items</strong><p>Try a different search or website status.</p></div>';window.premierRuntime?.emit('render:live-store:after',{products:[]});return;}
   list.innerHTML=liveStoreState.products.map(product=>`<article class="card lsp-row" data-product-id="${Number(product.id)||0}">
     <div class="lsp-image">${product.image?`<img src="${escAttr(product.image)}" alt="${escAttr(product.name)}" onerror="this.remove()">`:'<span>No image</span>'}</div>
     <div class="lsp-product"><div class="eyebrow">${escapeHtml((product.status||'').toUpperCase())}</div><strong>${escapeHtml(product.name)}</strong><span>Model / SKU: ${escapeHtml(product.sku||'No SKU')}</span><small>${escapeHtml(liveStockText(product))}</small>${product.permalink?`<a href="${escAttr(product.permalink)}" target="_blank" rel="noopener">View on website ↗</a>`:''}</div>
@@ -61,6 +61,7 @@ function renderLiveStoreRows(){
     <button class="btn primary lsp-update">Update Website</button>
   </article>`).join('');
   list.querySelectorAll('.lsp-update').forEach(button=>button.onclick=()=>updateLiveWebsiteProduct(button));
+  window.premierRuntime?.emit('render:live-store:after',{products:liveStoreState.products});
 }
 
 async function loadLiveStorePrices(reset=true){
