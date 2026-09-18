@@ -28,15 +28,27 @@ function manifestProgress(snapshot){
   const done=[details,review,prices,photos].filter(Boolean).length;
   return {done,total:4,label:(w.completedAt||w.syncedAt)?'Complete':`${done}/4 steps`};
 }
-function upsertManifestHistory(reason='autosave'){
+function prepareManifestSave(reason='autosave'){
+  if(!state?.units?.length)return null;
+  manifestIdentity(state);
+  state.savedAt=new Date().toISOString();
+  state.saveReason=reason;
+  return state.savedAt;
+}
+function upsertManifestHistory(reason='autosave',{touch=true}={}){
   if(!state?.units?.length)return;
-  const id=manifestIdentity(state);state.savedAt=new Date().toISOString();state.saveReason=reason;
-  const snapshot=cloneJson(state),rows=loadManifestHistory().filter(row=>row.id!==id);
+  if(touch||!state.savedAt)prepareManifestSave(reason);
+  const id=manifestIdentity(state),snapshot=cloneJson(state),rows=loadManifestHistory().filter(row=>row.id!==id);
   rows.unshift({id,shipmentName:state.shipmentName||state.sourceFilename||'Shipment',sourceFilename:state.sourceFilename||'',importedAt:state.importedAt||state.savedAt,savedAt:state.savedAt,status:(state.workflow?.completedAt||state.workflow?.syncedAt)?'Complete':state.status||'In progress',units:state.units.length,models:new Set(state.units.map(u=>u.model)).size,totalMsrp:state.units.reduce((sum,u)=>sum+(Number(u.msrp)||0),0),progress:manifestProgress(state),snapshot});
   saveManifestHistory(rows);
 }
-const ppBaseSave=save;
-save=function(){if(state?.units?.length)manifestIdentity(state);ppBaseSave();if(state?.units?.length)upsertManifestHistory('autosave');refreshPersistenceControls();};
+window.premierRuntime?.on('state:before-save',({meta})=>{
+  if(state?.units?.length)prepareManifestSave(meta?.reason||'autosave');
+});
+window.premierRuntime?.on('state:after-save',({meta})=>{
+  if(state?.units?.length)upsertManifestHistory(meta?.reason||'autosave',{touch:false});
+  refreshPersistenceControls();
+});
 
 function openPhotoDb(){
   return new Promise((resolve,reject)=>{
@@ -77,7 +89,7 @@ async function restorePhotosForManifest(manifestId){
     const rows=(await allPhotoRows()).filter(r=>r.manifestId===manifestId).sort((a,b)=>a.index-b.index),grouped=new Map();
     rows.forEach(r=>{const key=`${r.unitId}:${r.kind}`;if(!grouped.has(key))grouped.set(key,[]);grouped.get(key).push({name:r.name||'',originalUrl:r.originalBlob?URL.createObjectURL(r.originalBlob):'',processedUrl:r.processedBlob?URL.createObjectURL(r.processedBlob):''});});
     for(const [key,records] of grouped){const [unitId,kind]=key.split(':');writeRecords(unitId,kind,records);const unit=state?.units?.find(u=>u.unitId===unitId);if(unit){unit.photos=unit.photos||{};unit.photos[kind]=records.length;}}
-    if(rows.length){ppBaseSave();refreshPersistenceControls();}
+    if(rows.length){window.premierPersistLocalState?.();refreshPersistenceControls();}
   }catch(error){console.warn('Could not restore saved photos',error);}
 }
 const ppBaseFrontPhoto=handleFrontPhoto;
@@ -143,7 +155,7 @@ async function resumeManifest(id){
   localStorage.setItem(PREMIER_ACTIVE_KEY,JSON.stringify(state));
   priceIndex=0;unitIndex=0;
   await restorePhotosForManifest(state.manifestId);
-  ppBaseSave();
+  window.premierPersistLocalState?.();
   show('home');
   toast(`Opened ${state.shipmentName}`);
 
