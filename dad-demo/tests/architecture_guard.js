@@ -11,6 +11,7 @@ const failures=[];
 const singleOwnerAssignments=new Map([
   ['renderCatalog','product-details-v3.js'],
   ['enrichModel','product-details-v3.js'],
+  ['renderPricingList','pricing-tools.js'],
 ]);
 
 // These lifecycles have already been migrated to explicit runtime hooks.
@@ -22,7 +23,6 @@ const hookOwnedFunctions=[
   'renderUnit',
   'renderPhotoStatus',
   'renderLiveStoreRows',
-  'renderPricingList',
   'renderOperationsDashboard',
   'renderGuidedDashboard',
   'renderLanding',
