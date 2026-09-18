@@ -14,7 +14,11 @@ test('Dad happy path: manifest to WooCommerce to closed documentation record',as
   const page=await context.newPage();
 
   const pageErrors=[];
+  const browserWarnings=[];
   page.on('pageerror',error=>pageErrors.push(error.message));
+  page.on('console',message=>{
+    if(['warning','error'].includes(message.type()))browserWarnings.push(message.text());
+  });
 
   await waitForApp(page);
   await startShipmentFromDashboard(page);
@@ -49,7 +53,17 @@ test('Dad happy path: manifest to WooCommerce to closed documentation record',as
     mimeType:'image/png',
     buffer:PIXEL_PNG
   });
-  await page.waitForFunction(()=>Boolean(state?.units?.[0]?.photos?.front),null,{timeout:8000});
+  await page.waitForTimeout(1200);
+  const photoResult=await page.evaluate(()=>({
+    ready:Boolean(state?.units?.[0]?.photos?.front),
+    status:document.getElementById('frontStatus')?.textContent||'',
+    toast:document.getElementById('toast')?.textContent||'',
+    sessionPhoto:Boolean(getPhoto(state?.units?.[0]?.unitId,'front')),
+    fileCount:document.getElementById('frontPhoto')?.files?.length||0
+  }));
+  if(!photoResult.ready){
+    throw new Error('Main photo did not become ready: '+JSON.stringify({photoResult,browserWarnings,pageErrors}));
+  }
   await page.locator('#nextUnit').click();
 
   await expect(page.locator('#home')).toHaveClass(/active/);
