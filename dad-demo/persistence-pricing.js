@@ -13,8 +13,12 @@ function manifestIdentity(snapshot=state){
   return snapshot.manifestId;
 }
 function cloneJson(value){return JSON.parse(JSON.stringify(value));}
-function loadManifestHistory(){
+function loadLocalManifestHistory(){
   try{const rows=JSON.parse(localStorage.getItem(PREMIER_HISTORY_KEY)||'[]');return Array.isArray(rows)?rows:[];}catch{return [];}
+}
+function loadManifestHistory(){
+  const local=loadLocalManifestHistory();
+  return window.premierRuntime?.pipe('history:load',local,{limit:PREMIER_HISTORY_LIMIT})||local;
 }
 function saveManifestHistory(rows){localStorage.setItem(PREMIER_HISTORY_KEY,JSON.stringify(rows.slice(0,PREMIER_HISTORY_LIMIT)));}
 function manifestProgress(snapshot){
@@ -38,7 +42,7 @@ function prepareManifestSave(reason='autosave'){
 function upsertManifestHistory(reason='autosave',{touch=true}={}){
   if(!state?.units?.length)return;
   if(touch||!state.savedAt)prepareManifestSave(reason);
-  const id=manifestIdentity(state),snapshot=cloneJson(state),rows=loadManifestHistory().filter(row=>row.id!==id);
+  const id=manifestIdentity(state),snapshot=cloneJson(state),rows=loadLocalManifestHistory().filter(row=>row.id!==id);
   rows.unshift({id,shipmentName:state.shipmentName||state.sourceFilename||'Shipment',sourceFilename:state.sourceFilename||'',importedAt:state.importedAt||state.savedAt,savedAt:state.savedAt,status:(state.workflow?.completedAt||state.workflow?.syncedAt)?'Complete':state.status||'In progress',units:state.units.length,models:new Set(state.units.map(u=>u.model)).size,totalMsrp:state.units.reduce((sum,u)=>sum+(Number(u.msrp)||0),0),progress:manifestProgress(state),snapshot});
   saveManifestHistory(rows);
 }
@@ -112,13 +116,18 @@ function ensurePersistenceScreens(){
   if(!document.getElementById('history')){const section=document.createElement('section');section.id='history';section.className='screen';section.innerHTML=`<div class="head"><button class="back" id="historyBack">‹</button><div><h2>Manifest History</h2><p>Open earlier shipments, including completed website syncs and work saved for later.</p></div></div><div id="manifestHistoryList" class="mh-list"></div>`;main.appendChild(section);section.querySelector('#historyBack').onclick=()=>show('landing');}
 }
 function historyStatus(row){if(row.snapshot?.workflow?.completedAt||row.snapshot?.workflow?.syncedAt)return 'Complete';if(row.snapshot?.saveReason==='finish-later')return 'Saved for later';return row.status||'In progress';}
-function renderManifestHistory(){
+function renderManifestHistory({refresh=true}={}){
   ensurePersistenceScreens();const list=document.getElementById('manifestHistoryList'),rows=loadManifestHistory();
-  if(!rows.length){list.innerHTML='<div class="card mh-empty"><strong>No saved manifests yet</strong><p>Your current and completed shipments will appear here automatically.</p></div>';return;}
+  if(!rows.length){
+    list.innerHTML='<div class="card mh-empty"><strong>No saved manifests yet</strong><p>Your current and completed shipments will appear here automatically.</p></div>';
+    window.premierRuntime?.emit('render:history:after',{rows,refresh});
+    return;
+  }
   list.innerHTML=rows.map(row=>{const complete=Boolean(row.snapshot?.workflow?.completedAt||row.snapshot?.workflow?.syncedAt);return `<article class="card mh-card ${complete?'mh-complete':''}" data-manifest-id="${escAttr(row.id)}"><div><div class="eyebrow">${escapeHtml(historyStatus(row))}</div><strong>${escapeHtml(row.shipmentName||'Shipment')}</strong><span>${row.units||0} appliances · ${row.models||0} models · ${money(row.totalMsrp||0)} MSRP</span><small>${complete?'Completed':'Last saved'} ${new Date((row.snapshot?.workflow?.completedAt||row.snapshot?.workflow?.syncedAt||row.savedAt)).toLocaleString()} · ${escapeHtml(row.progress?.label||'')}</small></div><div class="mh-actions">${complete?'<button class="btn secondary mh-site">Website Inventory</button>':''}<button class="btn secondary mh-open" data-id="${escAttr(row.id)}">${complete?'View Record':'Open'}</button><button class="btn danger mh-delete" data-id="${escAttr(row.id)}" data-name="${escAttr(row.shipmentName||'Shipment')}">Delete</button></div></article>`;}).join('');
   list.querySelectorAll('.mh-site').forEach(btn=>btn.onclick=()=>show('live-prices'));
   list.querySelectorAll('.mh-open').forEach(btn=>btn.onclick=()=>resumeManifest(btn.dataset.id));
   list.querySelectorAll('.mh-delete').forEach(btn=>btn.onclick=()=>deleteManifest(btn.dataset.id,btn.dataset.name));
+  window.premierRuntime?.emit('render:history:after',{rows,refresh});
 }
 async function deleteManifest(id,name='Shipment'){
   const rows=loadManifestHistory(),row=rows.find(x=>x.id===id);if(!row)return;
@@ -132,7 +141,7 @@ async function deleteManifest(id,name='Shipment'){
     const fileName=document.getElementById('fileName');if(fileName)fileName.textContent='';
     if(typeof processManifest!=='undefined'&&processManifest)processManifest.style.display='none';
   }
-  saveManifestHistory(rows.filter(x=>x.id!==id));
+  saveManifestHistory(loadLocalManifestHistory().filter(x=>x.id!==id));
   await deletePhotosForManifest(id);
   refreshPersistenceControls();
   renderManifestHistory();
