@@ -111,6 +111,7 @@ function renderFixes(){
   button.disabled=needs.length>0;button.textContent=needs.length?`Fix ${needs.length} product${needs.length===1?'':'s'} first`:'Complete Fixes — Review Product Details';
   hint.textContent=needs.length?'Only these products are blocking the next step.':'No other products need attention.';
   button.onclick=()=>{if(modelsNeedingFix().length)return;show('catalog');};
+  window.premierRuntime?.emit('render:fixes:after',{needs});
 }
 
 function bindProductDetailsComplete(){
@@ -275,54 +276,49 @@ async function syncShipmentToWoo(){
   if(typeof loadOperationsDashboard==='function')setTimeout(()=>loadOperationsDashboard(true),0);
 }
 
-const sfBaseRenderDashboard=renderGuidedDashboard;
-renderGuidedDashboard=function(){
-  if(shipmentIsComplete()){
-    const dash=ensureGuidedDashboard(),w=streamlinedWorkflow();
-    if(!dash)return;
-    const completedAt=w?.completedAt||w?.syncedAt||state?.completedAt;
-    dash.innerHTML=`
-      <div class="gd-hero card gd-done sf-complete-record">
-        <div class="gd-hero-copy">
-          <div class="eyebrow">Shipment complete</div>
-          <strong>✓ Complete & saved</strong>
-          <p>${completedAt?`Completed ${new Date(completedAt).toLocaleString()}. `:''}This shipment is now a documentation record. There are no remaining shipment steps or warnings.</p>
-        </div>
-        <div class="sf-complete-actions">
-          <button class="btn primary" id="sfManageWebsite">Website Inventory</button>
-          <button class="btn secondary" id="sfViewHistory">Shipment History</button>
-        </div>
+window.premierRuntime?.on('render:guided-dashboard:guard',({dash})=>{
+  if(!shipmentIsComplete())return true;
+  const w=streamlinedWorkflow(),completedAt=w?.completedAt||w?.syncedAt||state?.completedAt;
+  dash.innerHTML=`
+    <div class="gd-hero card gd-done sf-complete-record">
+      <div class="gd-hero-copy">
+        <div class="eyebrow">Shipment complete</div>
+        <strong>✓ Complete & saved</strong>
+        <p>${completedAt?`Completed ${new Date(completedAt).toLocaleString()}. `:''}This shipment is now a documentation record. There are no remaining shipment steps or warnings.</p>
       </div>
-      <div class="card sf-complete-note">
-        <div class="eyebrow">After completion</div>
-        <strong>Need to change something customers see?</strong>
-        <p>Edit the live WooCommerce title, description, price, or photos from Website Inventory. The completed shipment record stays closed.</p>
-      </div>`;
-    dash.querySelector('#sfManageWebsite').onclick=()=>show('live-prices');
-    dash.querySelector('#sfViewHistory').onclick=()=>show('history');
-    const oldTasks=document.querySelector('#home .tasks');if(oldTasks)oldTasks.classList.add('gd-old-tasks');
-    const oldStats=document.querySelector('#home .stats');if(oldStats)oldStats.classList.add('gd-old-stats');
-    return;
-  }
-  sfBaseRenderDashboard();
-  const next=guidedNextStep(),w=streamlinedWorkflow();
-  if(next.key==='sync'){
+      <div class="sf-complete-actions">
+        <button class="btn primary" id="sfManageWebsite">Website Inventory</button>
+        <button class="btn secondary" id="sfViewHistory">Shipment History</button>
+      </div>
+    </div>
+    <div class="card sf-complete-note">
+      <div class="eyebrow">After completion</div>
+      <strong>Need to change something customers see?</strong>
+      <p>Edit the live WooCommerce title, description, price, or photos from Website Inventory. The completed shipment record stays closed.</p>
+    </div>`;
+  dash.querySelector('#sfManageWebsite').onclick=()=>show('live-prices');
+  dash.querySelector('#sfViewHistory').onclick=()=>show('history');
+  const oldTasks=document.querySelector('#home .tasks');if(oldTasks)oldTasks.classList.add('gd-old-tasks');
+  const oldStats=document.querySelector('#home .stats');if(oldStats)oldStats.classList.add('gd-old-stats');
+  return false;
+});
+window.premierRuntime?.on('render:guided-dashboard:after',({next})=>{
+  const w=streamlinedWorkflow();
+  if(next?.key==='sync'){
     const btn=document.getElementById('gdContinue');if(btn){btn.textContent='Finish & Sync Website';btn.onclick=syncShipmentToWoo;}
   }
-  if(next.key==='done'){
+  if(next?.key==='done'){
     const draft=document.getElementById('gdCreateDrafts');if(draft)draft.remove();
-    const hero=document.querySelector('#guidedDashboard .gd-hero-copy');if(hero)hero.innerHTML=`<div class="eyebrow">Shipment complete</div><strong>✓ Inventory synced to WooCommerce</strong><p>${w.syncedAt?`Completed ${new Date(w.syncedAt).toLocaleString()}.`:''} Matching SKUs were updated and new models were created.</p>`;
+    const hero=document.querySelector('#guidedDashboard .gd-hero-copy');
+    if(hero)hero.innerHTML=`<div class="eyebrow">Shipment complete</div><strong>✓ Inventory synced to WooCommerce</strong><p>${w.syncedAt?`Completed ${new Date(w.syncedAt).toLocaleString()}.`:''} Matching SKUs were updated and new models were created.</p>`;
   }
-};
-
-const sfBaseRenderLanding=renderLanding;
-renderLanding=function(){
-  sfBaseRenderLanding();
+});
+window.premierRuntime?.on('render:landing:after',()=>{
   if(shipmentIsComplete()){
     const card=document.getElementById('continueCard');
     if(card)card.style.display='none';
   }
-};
+});
 window.premierRuntime?.on('route:after',({to})=>{
   ensureFixesScreen();
   if(to==='fixes')renderFixes();
