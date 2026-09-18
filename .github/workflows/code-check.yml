@@ -18,7 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - name: Check Python API syntax
-        run: python -m py_compile dad-demo/auth_guard.py dad-demo/api/*.py
+        run: python -m py_compile dad-demo/auth_guard.py dad-demo/db.py dad-demo/api/*.py
       - name: Check JavaScript syntax
         run: |
           for file in dad-demo/*.js; do
