@@ -1299,10 +1299,14 @@ def _aggregate(model, hint, retailers, manufacturer, diagnostics):
         brand and title_brands
         and not any(_brands_compatible(brand, candidate) for candidate in title_brands)
     )
-    identity_conflict = title_brand_conflict or any(
-        item.get("_identity_conflict")
-        for item in items
-        if item.get("_match_strength") == "exact"
+    identity_conflict = title_brand_conflict or bool(
+        manufacturer_exact.get("_identity_conflict")
+        if manufacturer_exact
+        else any(
+            item.get("_identity_conflict")
+            for item in items
+            if item.get("_match_strength") == "exact"
+        )
     )
 
     if description_candidates:
