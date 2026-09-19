@@ -86,10 +86,13 @@ test('Dad happy path: manifest to WooCommerce to closed documentation record',as
   await page.evaluate(()=>show('dashboard'));
   await expect(page.locator('#dashboard')).toHaveClass(/active/);
   await expect(page.locator('#dv2Actions [data-go="history"] .dv2-action-check')).toHaveText('✓');
-  await expect(page.locator('#dv2Actions [data-go="history"] small')).toContainText('1 completed shipment');
+  await expect(page.locator('#dv2Actions [data-go="history"] small')).toContainText('1 completed manifest');
+  await expect(page.locator('#dv2Recent [data-manifest] .dv2-activity-check')).toHaveText('✓');
 
   await page.evaluate(()=>show('history'));
   await expect(page.locator('#history')).toHaveClass(/active/);
+  await expect(page.locator('.mh-group[data-kind="manifest"]')).toHaveCount(1);
+  await expect(page.locator('.mh-group[data-kind="item"]')).toHaveCount(0);
 
   const completed=[...backend.shipments.values()][0]?.snapshot;
   expect(completed?.status).toBe('Complete');
@@ -168,6 +171,36 @@ test('Dad can close a manifest without syncing and clear dashboard attention',as
   await page.locator('.mh-open').click();
   await expect(page.locator('#historyRecordBody')).toContainText('Closed manually · Website not synced by completion');
   expect(await page.evaluate(()=>state)).toBeNull();
+
+  await context.close();
+});
+
+
+test('History separates individual items from shipment manifests',async({browser})=>{
+  const backend=new MockPremierBackend();
+  const context=await browser.newContext({viewport:{width:1280,height:900}});
+  await installMockRoutes(context,backend);
+  const page=await context.newPage();
+
+  await waitForApp(page);
+  await page.locator('#dv2Actions [data-action="manual-item"]').click();
+  await page.locator('#miModel').fill('WRT518SZFM');
+  await page.locator('#miBrand').fill('Whirlpool');
+  await page.locator('#miItem').fill('Refrigerator');
+  await page.locator('#miSubmit').click();
+
+  await page.waitForFunction(()=>state?.manualEntry===true&&state?.enrichment?.WRT518SZFM?.status==='found'&&researchRunning===false);
+  await page.evaluate(async()=>{await saveFinishLater();});
+  await page.evaluate(()=>show('history'));
+
+  await expect(page.locator('.mh-group[data-kind="item"]')).toHaveCount(1);
+  await expect(page.locator('.mh-group[data-kind="manifest"]')).toHaveCount(0);
+  await expect(page.locator('.mh-group[data-kind="item"] .mh-type-pill')).toHaveText('Individual Item');
+  await expect(page.locator('.mh-card[data-entry-kind="item"]')).toContainText('Individual · Whirlpool WRT518SZFM');
+
+  await page.evaluate(()=>show('dashboard'));
+  await expect(page.locator('#dv2Actions [data-go="history"] small')).toContainText('1 individual item');
+  await expect(page.locator('#dv2Recent [data-manifest] .dv2-activity-check')).toHaveCount(0);
 
   await context.close();
 });
