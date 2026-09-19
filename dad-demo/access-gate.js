@@ -28,7 +28,8 @@ const premierAppScripts=[
   './manual-item.js',
   './write-auth.js',
   './inventory-browser.js',
-  './dashboard-v2.js'
+  './dashboard-v2.js',
+  './startup-splash.js'
 ];
 
 const premierNativeFetch=window.fetch.bind(window);

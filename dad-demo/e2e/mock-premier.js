@@ -295,10 +295,16 @@ async function installMockRoutes(context,backend){
   await context.route('**/api/**',route=>backend.handle(route));
 }
 
-async function waitForApp(page){
+async function waitForApp(page,{skipStartupSplash=true}={}){
+  if(skipStartupSplash){
+    await page.addInitScript(key=>{
+      try{sessionStorage.setItem(key,'1');}catch{}
+    },'premier-ops-startup-seen-v1');
+  }
   await page.goto('/');
   await page.waitForFunction(()=>document.body.classList.contains('auth-locked')===false);
   await page.waitForFunction(()=>typeof window.premierRuntime==='object'&&document.getElementById('dashboard'));
+  if(skipStartupSplash)await page.waitForFunction(()=>!document.getElementById('premierStartupSplash'));
 }
 
 async function startShipmentFromDashboard(page){

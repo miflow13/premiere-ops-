@@ -17,6 +17,7 @@ Premier Intake intentionally loads a small core plus enhancement scripts. New wo
 | Visible inventory dashboard | `dashboard-v2.js` | Dashboard markup/interactions only |
 | Inventory browser | `inventory-browser.js` + `inventory-browser.css` | Reusable All/New/Used/Scratch & Dent/Added This Week browsing views |
 | Dashboard appearance | `dashboard-v2.css` | Dashboard V2 styling only |
+| Authenticated startup splash | `startup-splash.js` + `startup-splash.css` | Once-per-session Premier Ops intro overlay; visual only, never owns routing/state |
 | Public website fallback | `public-site-bridge.js` | Read-only fallback when WooCommerce API is unavailable |
 
 ## Rules for future changes
@@ -25,6 +26,7 @@ Premier Intake intentionally loads a small core plus enhancement scripts. New wo
 - Keep dashboard business calculations in `operations-dashboard.js` / `dashboard-insights.js`; keep Dashboard V2 focused on presentation.
 - Add inventory browse filters to `inventory-browser.js`; do not create separate page implementations for each inventory condition.
 - Keep Dashboard V2 CSS out of JavaScript.
+- Keep the startup splash visual-only: it may listen to `app:ready`, but it must not own persistence, API loading, or browser-history state.
 - Reuse `premierResearchExactModelImages()` for photo-only research instead of adding another `/api/enrich5` image lookup implementation.
 - Low-stock warnings are intentionally not part of Premier Intake. Premier commonly receives only one or two units of a model, so a generic “2 or fewer” alert creates noise rather than useful action.
 - Completed manifests are immutable history records. Customer-facing changes happen through Website Inventory.

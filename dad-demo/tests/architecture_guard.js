@@ -5,6 +5,21 @@ const root=path.resolve(__dirname,'..');
 const gate=fs.readFileSync(path.join(root,'access-gate.js'),'utf8');
 const localScripts=[...gate.matchAll(/'\.\/([^']+\.js)'/g)].map(match=>match[1]);
 const failures=[];
+const indexHtml=fs.readFileSync(path.join(root,'index.html'),'utf8');
+const startupSplashIndex=localScripts.indexOf('startup-splash.js');
+const runtimeIndex=localScripts.indexOf('runtime.js');
+if(startupSplashIndex<0){
+  failures.push('access-gate.js: startup-splash.js must be loaded with the authenticated app');
+}
+if(startupSplashIndex>=0&&runtimeIndex>=0&&startupSplashIndex<runtimeIndex){
+  failures.push('access-gate.js: startup-splash.js must load after runtime.js');
+}
+if(!indexHtml.includes('href="./startup-splash.css"')){
+  failures.push('index.html: startup-splash.css must be loaded');
+}
+if(!fs.existsSync(path.join(root,'startup-splash.js'))||!fs.existsSync(path.join(root,'startup-splash.css'))){
+  failures.push('startup splash: JS and CSS must remain separate owned files');
+}
 const vercel=JSON.parse(fs.readFileSync(path.join(root,'vercel.json'),'utf8'));
 const mediaRewrite=(vercel.rewrites||[]).find(rule=>rule.source==='/media/:image');
 if(!mediaRewrite||mediaRewrite.destination!=='/api/images?id=:image'){
