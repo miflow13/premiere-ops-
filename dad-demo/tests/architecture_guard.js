@@ -20,6 +20,9 @@ if(!indexHtml.includes('href="./startup-splash.css"')){
 if(!fs.existsSync(path.join(root,'startup-splash.js'))||!fs.existsSync(path.join(root,'startup-splash.css'))){
   failures.push('startup splash: JS and CSS must remain separate owned files');
 }
+if(!gate.includes('premierArmStartupSplash()')||!gate.includes("classList.add('ps-splash-pending')")){
+  failures.push('access-gate.js: authenticated startup must pre-arm the splash veil before unlocking the app');
+}
 const vercel=JSON.parse(fs.readFileSync(path.join(root,'vercel.json'),'utf8'));
 const mediaRewrite=(vercel.rewrites||[]).find(rule=>rule.source==='/media/:image');
 if(!mediaRewrite||mediaRewrite.destination!=='/api/images?id=:image'){
