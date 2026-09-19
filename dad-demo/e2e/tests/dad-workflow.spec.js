@@ -277,3 +277,84 @@ test('Website Inventory can search and publish a photo without changing listing 
 
   await context.close();
 });
+
+
+test('Inventory Browser reuses one page for all condition and recent inventory views',async({browser})=>{
+  const backend=new MockPremierBackend();
+  const recent=new Date(Date.now()-2*24*60*60*1000).toISOString();
+  const old=new Date(Date.now()-14*24*60*60*1000).toISOString();
+
+  backend.products.set('NEW100',{
+    id:2101,sku:'NEW100',name:'New Refrigerator 100',description:'New refrigerator',
+    regular_price:'899',sale_price:'749',status:'publish',images:['https://images.test/new100.png'],
+    stock_quantity:1,categories:[{id:1,name:'New Appliances'}],date_created:recent
+  });
+  backend.products.set('NEWOLD',{
+    id:2102,sku:'NEWOLD',name:'New Range Older',description:'Older new range',
+    regular_price:'699',sale_price:'',status:'publish',images:[],
+    stock_quantity:1,categories:[{id:1,name:'New Appliances'}],date_created:old
+  });
+  backend.products.set('USED100',{
+    id:2103,sku:'USED100',name:'Used Washer 100',description:'Used washer',
+    regular_price:'399',sale_price:'329',status:'publish',images:['https://images.test/used100.png'],
+    stock_quantity:1,categories:[{id:2,name:'Used Appliances'}],date_created:recent
+  });
+  backend.products.set('SCR100',{
+    id:2104,sku:'SCR100',name:'Scratch Dent Dryer 100',description:'Scratch and dent dryer',
+    regular_price:'549',sale_price:'449',status:'publish',images:[],
+    stock_quantity:1,categories:[{id:3,name:'Scratch & Dent'}],date_created:old
+  });
+
+  const context=await browser.newContext({viewport:{width:1280,height:900}});
+  await installMockRoutes(context,backend);
+  const page=await context.newPage();
+
+  await waitForApp(page);
+  await page.waitForFunction(()=>opsDashboardState?.products?.length===4);
+
+  await expect(page.locator('#dv2Overview [data-inventory-view="new"]')).toContainText('2');
+  await expect(page.locator('#dv2Overview [data-inventory-view="used"]')).toContainText('1');
+  await expect(page.locator('#dv2Overview [data-inventory-view="scratch"]')).toContainText('1');
+
+  await page.locator('#dv2Metrics [data-inventory-view="all"]').click();
+  await expect(page.locator('#inventory-browser')).toHaveClass(/active/);
+  await expect(page.locator('#inventoryBrowserTitle')).toHaveText('Inventory');
+  await expect(page.locator('.ib-card')).toHaveCount(4);
+
+  await page.locator('#inventoryBrowserBack').click();
+  await expect(page.locator('#dashboard')).toHaveClass(/active/);
+  await page.locator('#dv2Overview [data-inventory-view="scratch"]').click();
+  await expect(page.locator('#inventoryBrowserTitle')).toHaveText('Scratch & Dent');
+  await expect(page.locator('.ib-card')).toHaveCount(1);
+  await expect(page.locator('.ib-card')).toContainText('Scratch Dent Dryer 100');
+
+  await page.locator('#inventoryBrowserTabs [data-view="new"]').click();
+  await expect(page.locator('#inventoryBrowserTitle')).toHaveText('New Inventory');
+  await expect(page.locator('.ib-card')).toHaveCount(2);
+  await expect(page.locator('#inventoryBrowserGrid')).toContainText('New Refrigerator 100');
+  await expect(page.locator('#inventoryBrowserGrid')).toContainText('New Range Older');
+
+  await page.locator('#inventoryBrowserTabs [data-view="used"]').click();
+  await expect(page.locator('#inventoryBrowserTitle')).toHaveText('Used Inventory');
+  await expect(page.locator('.ib-card')).toHaveCount(1);
+  await expect(page.locator('.ib-card')).toContainText('Used Washer 100');
+
+  await page.locator('#inventoryBrowserTabs [data-view="week"]').click();
+  await expect(page.locator('#inventoryBrowserTitle')).toHaveText('Added This Week');
+  await expect(page.locator('.ib-card')).toHaveCount(2);
+  await expect(page.locator('#inventoryBrowserGrid')).toContainText('New Refrigerator 100');
+  await expect(page.locator('#inventoryBrowserGrid')).toContainText('Used Washer 100');
+  await expect(page.locator('#inventoryBrowserGrid')).not.toContainText('New Range Older');
+
+  await page.locator('#inventoryBrowserSearch').fill('USED100');
+  await expect(page.locator('.ib-card')).toHaveCount(1);
+  await expect(page.locator('.ib-card')).toContainText('Used Washer 100');
+
+  await page.locator('.ib-edit').click();
+  await expect(page.locator('#live-prices')).toHaveClass(/active/);
+  await expect(page.locator('#livePriceSearch')).toHaveValue('USED100');
+  await expect(page.locator('#livePriceList .lsp-row')).toHaveCount(1);
+  await expect(page.locator('#livePriceList')).toContainText('Used Washer 100');
+
+  await context.close();
+});
