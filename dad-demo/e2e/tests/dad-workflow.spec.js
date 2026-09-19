@@ -25,7 +25,7 @@ test('Dad happy path: manifest to WooCommerce to closed documentation record',as
   await expect(page.locator('#dv2Refresh')).toHaveCount(0);
   await expect(page.locator('#dv2Metrics')).toContainText('On sale');
   await expect(page.locator('#dv2Dashboard')).not.toContainText(/Low stock|low or out of stock/i);
-  expect(await page.locator('#dv2Actions').evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(' ').filter(Boolean).length)).toBe(4);
+  expect(await page.locator('#dv2Actions').evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(' ').filter(Boolean).length)).toBe(3);
   await startShipmentFromDashboard(page);
 
   await expect(page.locator('#gdContinue')).toContainText('Review Product Details');
