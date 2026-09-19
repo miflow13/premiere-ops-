@@ -141,7 +141,7 @@ test('two devices cannot regress newer research or reopen a completed shipment',
   await expect(pageB.locator('.mh-open')).toHaveText('View Record');
   await pageB.locator('.mh-open').click();
   await expect(pageB.locator('#history-record')).toHaveClass(/active/);
-  await expect(pageB.locator('#historyRecordBody')).toContainText('Shipment record locked');
+  await expect(pageB.locator('#historyRecordBody')).toContainText('Manifest record locked');
   expect(await pageB.evaluate(()=>state)).toBeNull();
 
   const server=backend.shipments.get(aInitial.manifestId).snapshot;

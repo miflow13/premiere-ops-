@@ -1,6 +1,7 @@
 function stableManifestSource(snapshot){
   if(!snapshot?.units?.length)return '';
-  return snapshot.units.map(u=>[
+  const entryKind=snapshot.manualEntry===true?'item':'manifest';
+  return entryKind+'\n'+snapshot.units.map(u=>[
     Number(u.sourceRow)||0,
     String(u.model||'').trim().toUpperCase(),
     String(u.item||'').trim().toLowerCase(),
@@ -58,15 +59,17 @@ window.premierRuntime?.on('manifest:identity',(currentId,{snapshot})=>{
 });
 
 window.premierRuntime?.on('render:history:after',({rows})=>{
-  document.querySelectorAll('#manifestHistoryList .mh-card').forEach((card,index)=>{
-    const row=rows?.[index];
-    if(!row||Number(row.uploadCount)<=1)return;
+  for(const row of (rows||[])){
+    if(!row||Number(row.uploadCount)<=1)continue;
+    const card=[...document.querySelectorAll('#manifestHistoryList .mh-card')].find(node=>node.dataset.manifestId===String(row.id||''));
+    if(!card)continue;
     const small=card.querySelector('small');
     if(small&&!small.dataset.dedupeNote){
       small.dataset.dedupeNote='1';
-      small.textContent+=` · same manifest combined ${row.uploadCount} times`;
+      const noun=typeof historyEntryKind==='function'&&historyEntryKind(row)==='item'?'item':'manifest';
+      small.textContent+=` · same ${noun} combined ${row.uploadCount} times`;
     }
-  });
+  }
 });
 
 // One-time local cleanup. This uses the persistence owner's save path, so the

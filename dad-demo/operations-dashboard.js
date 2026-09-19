@@ -35,7 +35,7 @@ function ensureOperationsDashboard(){
       <button class="ops-primary-card ops-new" id="opsNewShipment"><span>📦</span><div><strong>New Shipment</strong><small>Start the same intake workflow you use now.</small></div><b>›</b></button>
       <button class="ops-primary-card" id="opsContinueShipment" style="display:none"><span>▶</span><div><strong>Continue Shipment</strong><small id="opsContinueMeta"></small></div><b>›</b></button>
       <button class="ops-primary-card" id="opsStorePrices"><span>🏷️</span><div><strong>Store Prices</strong><small>Check and change prices currently on WooCommerce.</small></div><b>›</b></button>
-      <button class="ops-primary-card" id="opsHistory"><span>🗂️</span><div><strong>Manifest History</strong><small>Open saved and completed shipments.</small></div><b>›</b></button>
+      <button class="ops-primary-card" id="opsHistory"><span>🗂️</span><div><strong>History</strong><small>Open saved manifests and individual items.</small></div><b>›</b></button>
     </div>
     <div id="opsConnectionNotice"></div>
     <div class="ops-metrics" id="opsMetrics"></div>
@@ -44,7 +44,7 @@ function ensureOperationsDashboard(){
     </div>
     <div class="ops-grid ops-bottom-grid">
       <section class="card ops-panel"><div class="ops-panel-head"><div><div class="eyebrow">This week</div><strong>Recent inventory activity</strong></div></div><div id="opsWeeklyActivity"></div></section>
-      <section class="card ops-panel"><div class="ops-panel-head"><div><div class="eyebrow">Recent work</div><strong>Manifest history</strong></div><button class="ops-link" id="opsAllHistory">View all →</button></div><div id="opsRecentManifests"></div></section>
+      <section class="card ops-panel"><div class="ops-panel-head"><div><div class="eyebrow">Recent work</div><strong>History</strong></div><button class="ops-link" id="opsAllHistory">View all →</button></div><div id="opsRecentManifests"></div></section>
     </div>`;
   main.prepend(screen);
   screen.querySelector('#opsRefresh').onclick=()=>loadOperationsDashboard(true);
@@ -88,8 +88,8 @@ function renderOperationsDashboard(){
   weekly.innerHTML=`<div class="ops-weekly"><div><strong>${metrics.receivedThisWeek}</strong><span>physical units imported</span></div><div><strong>${inventoryStoreState.configured?metrics.publishedThisWeek.length:'—'}</strong><span>website products added</span></div><div><strong>${inventoryStoreState.configured?metrics.onSale.length:'—'}</strong><span>items with a sale price</span></div></div>`;
 
   const recent=document.getElementById('opsRecentManifests'),history=opsHistoryRows().slice(0,5);
-  if(!history.length)recent.innerHTML='<div class="ops-empty">No manifest history yet.</div>';
-  else recent.innerHTML=`<div class="ops-list">${history.map(row=>`<button class="ops-list-row ops-manifest-row" data-manifest-id="${escAttr(row.id)}"><span>📄</span><div><strong>${escapeHtml(row.shipmentName||'Shipment')}</strong><small>${row.units||0} units · ${escapeHtml(row.progress?.label||'Saved')}</small></div><b>›</b></button>`).join('')}</div>`;
+  if(!history.length)recent.innerHTML='<div class="ops-empty">No history yet.</div>';
+  else recent.innerHTML=`<div class="ops-list">${history.map(row=>{const kind=typeof historyEntryKind==='function'?historyEntryKind(row):'manifest',isItem=kind==='item',complete=typeof manifestRowComplete==='function'&&manifestRowComplete(row);return `<button class="ops-list-row ops-manifest-row" data-manifest-id="${escAttr(row.id)}"><span>${isItem?'＋':complete?'✓':'📄'}</span><div><strong>${escapeHtml(row.shipmentName||(isItem?'Individual Item':'Shipment'))}</strong><small>${isItem?'Individual item':`${row.units||0} units`} · ${escapeHtml(row.progress?.label||'Saved')}</small></div><b>›</b></button>`;}).join('')}</div>`;
   recent.querySelectorAll('[data-manifest-id]').forEach(btn=>btn.onclick=()=>typeof resumeManifest==='function'?resumeManifest(btn.dataset.manifestId):show('history'));
   window.premierRuntime?.emit('render:operations-dashboard:after',{metrics});
 }

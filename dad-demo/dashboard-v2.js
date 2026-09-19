@@ -13,7 +13,21 @@ function dv2Counts(){
 function dv2Activity(){
   const rows=[];
   inventoryProducts({status:'publish'}).forEach(p=>{const d=typeof opsDate==='function'?opsDate(p.date_created):null;if(!d)return;rows.push({at:d.getTime(),icon:'📦',title:p.name||'Website product',meta:(p.sku||'No SKU')+' · Added to website',image:p.image||'',go:'inventory:all'});});
-  if(typeof opsHistoryRows==='function')opsHistoryRows().forEach(r=>{const d=typeof opsDate==='function'?opsDate(r.savedAt||r.importedAt):null;if(!d)return;rows.push({at:d.getTime(),icon:'📄',title:r.shipmentName||'Shipment',meta:(r.units||0)+' units · '+(r.progress?.label||'Saved'),manifestId:r.id});});
+  if(typeof opsHistoryRows==='function')opsHistoryRows().forEach(r=>{
+    const completed=typeof manifestRowComplete==='function'?manifestRowComplete(r):String(r?.status||'').toLowerCase()==='complete';
+    const kind=typeof historyEntryKind==='function'?historyEntryKind(r):(r?.snapshot?.manualEntry||/^manual item$/i.test(String(r?.sourceFilename||''))?'item':'manifest');
+    const completedAt=r?.snapshot?.workflow?.completedAt||r?.snapshot?.workflow?.syncedAt||r.savedAt||r.importedAt;
+    const d=typeof opsDate==='function'?opsDate(completed?completedAt:(r.savedAt||r.importedAt)):null;if(!d)return;
+    const isItem=kind==='item',count=Number(r.units)||0;
+    rows.push({
+      at:d.getTime(),
+      icon:isItem?'＋':'📄',
+      title:r.shipmentName||(isItem?'Individual Item':'Shipment'),
+      meta:isItem?`Individual item · ${r.progress?.label||'Saved'}`:`${count} unit${count===1?'':'s'} · ${completed?'Completed manifest':(r.progress?.label||'Saved')}`,
+      completedManifest:kind==='manifest'&&completed,
+      manifestId:r.id
+    });
+  });
   if(typeof diReadPriceAudit==='function')diReadPriceAudit().forEach(r=>{const d=typeof opsDate==='function'?opsDate(r.at):null;if(!d)return;const before=r.beforeSale||r.beforeRegular,after=r.afterSale||r.afterRegular;rows.push({at:d.getTime(),icon:'🏷️',title:r.name||r.model||'Price changed',meta:(r.model?r.model+' · ':'')+(before?money(before):'—')+' → '+(after?money(after):'—'),go:'inventory:all'});});
   return rows.sort((a,b)=>b.at-a.at).slice(0,6);
 }
@@ -40,12 +54,16 @@ function dv2Today(){
 function dv2Actions(){
   const w=document.getElementById('dv2Actions');if(!w)return;const complete=typeof shipmentIsComplete==='function'&&shipmentIsComplete(),active=Boolean(state?.units?.length)&&!complete;
   const historyRows=typeof loadManifestHistory==='function'?loadManifestHistory():[];
-  const completedHistory=historyRows.filter(row=>typeof manifestRowComplete==='function'?manifestRowComplete(row):String(row?.status||'').toLowerCase()==='complete').length;
+  const rowKind=row=>typeof historyEntryKind==='function'?historyEntryKind(row):(row?.snapshot?.manualEntry||/^manual item$/i.test(String(row?.sourceFilename||''))?'item':'manifest');
+  const isComplete=row=>typeof manifestRowComplete==='function'?manifestRowComplete(row):String(row?.status||'').toLowerCase()==='complete';
+  const completedManifests=historyRows.filter(row=>rowKind(row)==='manifest'&&isComplete(row)).length;
+  const individualItems=historyRows.filter(row=>rowKind(row)==='item').length;
+  const historyMeta=completedManifests||individualItems?[completedManifests?`${completedManifests} completed manifest${completedManifests===1?'':'s'}`:null,individualItems?`${individualItems} individual item${individualItems===1?'':'s'}`:null].filter(Boolean).join(' · '):'Saved manifests & individual items';
   const items=[
     active?['▶','Continue Shipment','Return to current work','home',1,'go',0]:['📦','New Shipment','Import a manifest','landing',1,'go',0],
     ['＋','Add Individual Item','One appliance · no manifest needed','manual-item',0,'action',0],
     ['🏷️','Website Inventory','Edit listings, stock, prices & photos','inventory:all',0,'inventory',0],
-    ['🗂️','History',completedHistory?`${completedHistory} completed shipment${completedHistory===1?'':'s'}`:'Saved & completed shipments','history',0,'go',completedHistory]
+    ['🗂️','History',historyMeta,'history',0,'go',completedManifests]
   ];
   w.innerHTML=items.map(x=>{
     const attr=x[5]==='action'?'data-action="'+x[3]+'"':x[5]==='inventory'?'data-inventory-view="all"':'data-go="'+x[3]+'"';
@@ -83,7 +101,7 @@ function dv2Attention(){
 }
 function dv2Recent(){
   const w=document.getElementById('dv2Recent');if(!w)return;const rows=dv2Activity();
-  const body=rows.length?rows.map(r=>'<button '+(r.manifestId?'data-manifest="'+escAttr(r.manifestId)+'"':r.go?.startsWith('inventory:')?'data-inventory-view="'+r.go.split(':')[1]+'"':'data-go="'+r.go+'"')+'><span class="dv2-activity-icon">'+(r.image?'<img src="'+escAttr(r.image)+'" alt="">':r.icon)+'</span><div><strong>'+escapeHtml(r.title)+'</strong><small>'+escapeHtml(r.meta)+'</small></div><time>'+dv2Time(r.at)+'</time></button>').join(''):'<div class="dv2-empty">Activity will appear here as inventory and shipments change.</div>';
+  const body=rows.length?rows.map(r=>'<button '+(r.manifestId?'data-manifest="'+escAttr(r.manifestId)+'"':r.go?.startsWith('inventory:')?'data-inventory-view="'+r.go.split(':')[1]+'"':'data-go="'+r.go+'"')+'><span class="dv2-activity-icon">'+(r.image?'<img src="'+escAttr(r.image)+'" alt="">':r.icon)+(r.completedManifest?'<i class="dv2-activity-check" aria-label="Completed manifest">✓</i>':'')+'</span><div><strong>'+escapeHtml(r.title)+'</strong><small>'+escapeHtml(r.meta)+'</small></div><time>'+dv2Time(r.at)+'</time></button>').join(''):'<div class="dv2-empty">Activity will appear here as inventory and history change.</div>';
   w.innerHTML='<div class="dv2-section-head"><div><div class="eyebrow">Recent activity</div><strong>Latest changes</strong></div></div><div class="dv2-activity">'+body+'</div>';
   w.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>show(b.dataset.go));w.querySelectorAll('[data-inventory-view]').forEach(b=>b.onclick=()=>openInventoryBrowser(b.dataset.inventoryView));w.querySelectorAll('[data-manifest]').forEach(b=>b.onclick=()=>typeof resumeManifest==='function'?resumeManifest(b.dataset.manifest):show('history'));
 }
