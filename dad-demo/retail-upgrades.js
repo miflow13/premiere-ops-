@@ -204,7 +204,7 @@ function loadShowroomBackground(){
       fallback.onerror=reject;
       fallback.src='./showroom-bg.svg';
     };
-    img.src='./showroom-bg.jpg?v=1';
+    img.src='./showroom-bg.jpg?v=2';
   });
   return showroomImagePromise;
 }
