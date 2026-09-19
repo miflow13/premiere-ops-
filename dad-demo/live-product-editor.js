@@ -404,8 +404,14 @@ function lpeWireEditor(row,product){
       const prepared=await lpeProcessPhotoForUpload(file,mode);
       status.textContent=prepared.aiShowcase?'Uploading AI showcase…':prepared.processed?'Uploading showroom image…':'Uploading photo…';
       const uploaded=await premierUploadImageBlob(prepared.blob,prepared.filename||`${product.sku||product.id}-photo.jpg`);
-      draft.images.push({id:null,src:uploaded.url,name:prepared.filename||file.name||'',alt:''});draft.dirty=true;
-      draft.status=prepared.aiShowcase?'AI showcase ready. Click Update Listing to publish it.':prepared.processed?'Showroom photo ready. Click Update Listing to publish it.':'Photo added. Click Update Listing to publish it.';
+      const additions=[{id:null,src:uploaded.url,name:prepared.filename||file.name||'',alt:''}];
+      if(prepared.aiShowcase){
+        status.textContent='Uploading real appliance photo for the gallery…';
+        const original=await premierUploadImageBlob(file,`${product.sku||product.id}-real-appliance.jpg`);
+        additions.push({id:null,src:original.url,name:file.name||'real-appliance.jpg',alt:'Real appliance photo'});
+      }
+      draft.images.push(...additions);draft.dirty=true;
+      draft.status=prepared.aiShowcase?'AI showcase + real photo ready. Click Update Listing to publish them.':prepared.processed?'Showroom photo ready. Click Update Listing to publish it.':'Photo added. Click Update Listing to publish it.';
       status.textContent=draft.status;
       lpeOpenEditors.add(productId);
       renderInventoryBrowser();
