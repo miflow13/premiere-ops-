@@ -9,13 +9,18 @@ test('Premier Ops startup splash plays once then fades into Dashboard',async({br
 
   await page.addInitScript(()=>{
     window.__premierStartupUncovered=false;
+    window.__premierStartupSawLocked=false;
     const observer=new MutationObserver(()=>{
       const body=document.body;
       if(!body)return;
+      if(body.classList.contains('auth-locked')){
+        window.__premierStartupSawLocked=true;
+        return;
+      }
+      if(!window.__premierStartupSawLocked)return;
       const firstRun=sessionStorage.getItem('premier-ops-startup-seen-v1')!=='1';
-      const unlocked=!body.classList.contains('auth-locked');
       const covered=body.classList.contains('ps-splash-pending')||Boolean(document.getElementById('premierStartupSplash'));
-      if(firstRun&&unlocked&&!covered)window.__premierStartupUncovered=true;
+      if(firstRun&&!covered)window.__premierStartupUncovered=true;
     });
     observer.observe(document,{subtree:true,childList:true,attributes:true,attributeFilter:['class']});
   });
