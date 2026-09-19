@@ -17,7 +17,7 @@ test('Premier Ops startup splash plays once then fades into Dashboard',async({br
         splash:Boolean(document.getElementById('premierStartupSplash'))
       };
     });
-    observer.observe(document.documentElement,{subtree:true,childList:true,attributes:true,attributeFilter:['class']});
+    observer.observe(document,{subtree:true,childList:true,attributes:true,attributeFilter:['class']});
   });
 
   await page.goto('/');
