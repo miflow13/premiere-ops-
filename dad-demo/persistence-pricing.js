@@ -349,8 +349,17 @@ document.head.appendChild(ppCss);
 ensurePersistenceScreens();refreshPersistenceControls();
 if(state?.units?.length){
   manifestIdentity(state);
-  upsertManifestHistory('loaded');
-  if(manifestRowComplete({snapshot:state})){
+  // Loading is not an edit. Keeping savedAt aligned with sharedRevision lets
+  // shared persistence distinguish a clean cache from offline work that still
+  // needs to reach the server.
+  upsertManifestHistory('loaded',{touch:false});
+  const complete=manifestRowComplete({snapshot:state});
+  const sharedCompletionConfirmed=Boolean(
+    state.sharedEverSynced&&
+    state.sharedRevision&&
+    String(state.savedAt||'')===String(state.sharedRevision)
+  );
+  if(complete&&sharedCompletionConfirmed){
     archiveCompletedActiveShipment({navigate:false});
     show('landing');
   }else{

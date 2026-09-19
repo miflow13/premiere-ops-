@@ -51,6 +51,7 @@ class MockPremierBackend{
     this.productId=1000;
     this.wooCalls=[];
     this.imageImports=[];
+    this.shipmentFailuresRemaining=0;
   }
 
   nextRevision(){
@@ -148,6 +149,10 @@ class MockPremierBackend{
         return json(route,200,{configured:true,deleted:true,id});
       }
       if(method==='POST'){
+        if(this.shipmentFailuresRemaining>0){
+          this.shipmentFailuresRemaining-=1;
+          return json(route,503,{configured:true,error:'Temporary shared storage failure'});
+        }
         const body=JSON.parse(request.postData()||'{}');
         const snapshot=structuredClone(body.snapshot||{});
         const manifestId=String(snapshot.manifestId||'');

@@ -8,7 +8,13 @@ let sharedDeletedIds=new Set();
 let sharedSaveTimer=null;
 let sharedSaving=false;
 let sharedSaveQueued=false;
-let sharedDirty=false;
+// A local save advances savedAt while sharedRevision remains the last server
+// revision. Preserve that distinction across reloads so offline work is sent
+// instead of being mistaken for a clean cache.
+let sharedDirty=Boolean(
+  state?.units?.length&&
+  (!state.sharedRevision||String(state.savedAt||'')!==String(state.sharedRevision||''))
+);
 
 function sharedDateValue(value){
   const t=Date.parse(value||'');
@@ -115,6 +121,31 @@ function sharedNormalizeSnapshot(snapshot){
   }
   if(typeof LOOKUP_VERSION!=='undefined')next.lookupVersion=LOOKUP_VERSION;
   return next;
+}
+function sharedComparableSnapshot(snapshot){
+  const next=sharedNormalizeSnapshot(snapshot||{});
+  delete next.sharedRevision;
+  delete next.sharedEverSynced;
+  delete next.savedAt;
+  const workflow=next.workflow||{};
+  for(const key of ['syncedAt','completedAt','completionMode','syncResults']){
+    if(workflow[key]===null||workflow[key]===undefined||workflow[key]==='')delete workflow[key];
+  }
+  if(!workflow.closedWithoutSync)delete workflow.closedWithoutSync;
+  for(const key of ['marketPrices','titleOverrides','websiteDrafts']){
+    if(next[key]&&Object.keys(next[key]).length===0)delete next[key];
+  }
+  for(const unit of next.units||[]){
+    if(unit?.photos&&Object.keys(unit.photos).length===0)delete unit.photos;
+  }
+  return next;
+}
+function sharedStableJson(value){
+  if(Array.isArray(value))return `[${value.map(sharedStableJson).join(',')}]`;
+  if(value&&typeof value==='object'){
+    return `{${Object.keys(value).sort().map(key=>`${JSON.stringify(key)}:${sharedStableJson(value[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value);
 }
 function sharedMergeSnapshots(localSnapshot,remoteSnapshot,remoteSavedAt=''){
   const local=sharedNormalizeSnapshot(localSnapshot||{});
@@ -384,6 +415,36 @@ function sharedScheduleSave(delay=800){
   sharedSaveTimer=setTimeout(()=>sharedFlushShipment(),delay);
 }
 
+async function sharedPostSnapshot(snapshot,baseRevision=snapshot?.sharedRevision||''){
+  const response=await fetch('/api/shipments',{
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({snapshot,base_revision:baseRevision}),
+    cache:'no-store'
+  });
+  const result=await response.json();
+  return {response,result};
+}
+
+function sharedCompletionShouldArchive(snapshot){
+  if(!(snapshot?.workflow?.completedAt||snapshot?.workflow?.syncedAt))return false;
+  return ['completed','manual-complete'].includes(String(snapshot.saveReason||''));
+}
+
+async function sharedRetryConflictSnapshot(localSnapshot,remoteShipment,maxAttempts=3){
+  let merged=sharedMergeSnapshots(localSnapshot,remoteShipment.snapshot,remoteShipment.savedAt||'');
+  let last=null;
+  for(let attempt=0;attempt<maxAttempts;attempt++){
+    last=await sharedPostSnapshot(merged,merged.sharedRevision||remoteShipment.savedAt||'');
+    if(last.response.status!==409||!last.result.shipment?.snapshot){
+      return {...last,snapshot:merged};
+    }
+    remoteShipment=last.result.shipment;
+    merged=sharedMergeSnapshots(merged,remoteShipment.snapshot,remoteShipment.savedAt||'');
+  }
+  return {...last,snapshot:merged};
+}
+
 async function sharedFlushShipment(){
   clearTimeout(sharedSaveTimer);
   sharedSaveTimer=null;
@@ -393,16 +454,7 @@ async function sharedFlushShipment(){
   sharedSaving=true;
   const snapshot=cloneJson(state);
   try{
-    const response=await fetch('/api/shipments',{
-      method:'POST',
-      headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({
-        snapshot,
-        base_revision:snapshot.sharedRevision||''
-      }),
-      cache:'no-store'
-    });
-    const result=await response.json();
+    let {response,result}=await sharedPostSnapshot(snapshot);
 
     if(response.ok&&result.immutable&&result.shipment?.snapshot){
       await sharedApplyRemoteSnapshot(result.shipment,{notify:false,preservePhotos:true});
@@ -434,22 +486,62 @@ async function sharedFlushShipment(){
       // stale "searching" snapshot from another open device.
       const merged=sharedMergeSnapshots(snapshot,result.shipment.snapshot,result.shipment.savedAt||'');
       const remoteNormalized=sharedNormalizeSnapshot(result.shipment.snapshot);
-      const needsResave=JSON.stringify(merged)!==JSON.stringify({
-        ...remoteNormalized,
-        sharedRevision:merged.sharedRevision,
+      const needsResave=
+        sharedStableJson(sharedComparableSnapshot(merged))!==
+        sharedStableJson(sharedComparableSnapshot(remoteNormalized));
+      if(!needsResave){
+        await sharedApplyRemoteSnapshot(result.shipment,{notify:false,preservePhotos:true});
+        toast('Newer changes from the other device loaded');
+        return false;
+      }
+
+      // Persist monotonic work (especially terminal completion) against the
+      // newest revision before applying it locally. Applying a completed
+      // merge first archives the active state, leaving nothing for the
+      // scheduled retry to save.
+      const retry=await sharedRetryConflictSnapshot(snapshot,result.shipment);
+      response=retry.response;
+      result=retry.result;
+      if(response.status===409){
+        throw new Error('Shared shipment changed repeatedly while combining device updates. Please retry.');
+      }
+      if(response.status===410&&result.deleted){
+        sharedClearActiveDeleted(result.id||snapshot.manifestId,true);
+        return false;
+      }
+      if(!response.ok)throw new Error(result.error||`Shared save failed (${response.status})`);
+      if(result.immutable&&result.shipment?.snapshot){
+        await sharedApplyRemoteSnapshot(result.shipment,{notify:false,preservePhotos:true});
+        sharedDirty=false;
+        sharedSetUi();
+        return true;
+      }
+
+      const savedAt=result.shipment?.savedAt||retry.snapshot.sharedRevision||'';
+      const savedSnapshot={
+        ...retry.snapshot,
+        sharedRevision:savedAt,
         sharedEverSynced:true,
-        savedAt:merged.savedAt
-      });
-      await sharedApplyRemoteSnapshot({...result.shipment,snapshot:merged},{notify:false,preservePhotos:true});
-      if(needsResave){sharedDirty=true;sharedScheduleSave(120);}
-      toast(needsResave?'Combined newer changes from both devices':'Newer changes from the other device loaded');
-      return false;
+        savedAt:savedAt||retry.snapshot.savedAt
+      };
+      if(result.shipment){
+        sharedRemoteRows=[result.shipment,...sharedRemoteRows.filter(row=>row.id!==result.shipment.id)];
+        sharedMarkLocalSynced(result.shipment.id,savedAt);
+      }
+      await sharedApplyRemoteSnapshot({...result.shipment,savedAt,snapshot:savedSnapshot},{notify:false,preservePhotos:true});
+      sharedDirty=false;
+      sharedSetUi();
+      toast('Combined newer changes from both devices');
+      return true;
     }
     if(response.status===503&&!result.configured){
       sharedPersistenceConfigured=false;
       window.PREMIER_SHARED_STORAGE_CONFIGURED=false;
       sharedSetUi();
-      return false;
+      if(sharedCompletionShouldArchive(snapshot)&&typeof archiveCompletedActiveShipment==='function'){
+        archiveCompletedActiveShipment({navigate:true,message:'Shipment complete · saved on this device'});
+      }
+      return true;
     }
     if(!response.ok)throw new Error(result.error||`Shared save failed (${response.status})`);
 
@@ -463,17 +555,25 @@ async function sharedFlushShipment(){
       sharedMarkLocalSynced(result.shipment.id,result.shipment.savedAt||'');
       if(state?.manifestId===result.shipment.id){
         const serverRevision=result.shipment.savedAt||state.sharedRevision||'';
+        const noNewerLocalEdit=state.savedAt===snapshot.savedAt;
         state.sharedRevision=serverRevision;
         state.sharedEverSynced=true;
         // Only replace savedAt when no newer local edit happened while this
         // request was in flight.
-        if(state.savedAt===snapshot.savedAt)state.savedAt=serverRevision;
+        if(noNewerLocalEdit)state.savedAt=serverRevision;
         try{localStorage.setItem(PREMIER_ACTIVE_KEY,JSON.stringify(state));}catch{}
+        sharedDirty=!noNewerLocalEdit;
       }
     }
-    if(state?.manifestId===snapshot.manifestId&&state.savedAt===snapshot.savedAt)sharedDirty=false;
-    else if(state?.manifestId===snapshot.manifestId)sharedDirty=true;
     sharedSetUi();
+    if(
+      sharedCompletionShouldArchive(snapshot)&&
+      state?.manifestId===snapshot.manifestId&&
+      !sharedDirty&&
+      typeof archiveCompletedActiveShipment==='function'
+    ){
+      archiveCompletedActiveShipment({navigate:true,message:'Shipment complete · moved to read-only History'});
+    }
     return true;
   }catch(error){
     console.warn('Could not save shipment to shared storage',error);

@@ -227,6 +227,18 @@ async function syncOneProduct(g){
   }
   throw lastError||new Error('WooCommerce sync failed');
 }
+async function flushCompletedShipment(reason){
+  try{
+    const results=await window.premierRuntime?.emitAsync('shipment:flush',{
+      reason,
+      manifestId:state?.manifestId||''
+    })||[];
+    return !results.some(result=>result===false);
+  }catch(error){
+    console.warn('Completed shipment shared save needs retry',error);
+    return false;
+  }
+}
 async function closeManifestComplete(){
   if(!state?.units?.length||shipmentIsComplete())return;
   if(researchRunning){
@@ -249,12 +261,13 @@ async function closeManifestComplete(){
   state.status='Complete';
   state.completedAt=completedAt;
   save({reason:'manual-complete',immediate:true});
-  try{
-    await window.premierRuntime?.emitAsync('shipment:flush',{reason:'manual-complete',manifestId:state.manifestId});
-  }catch(error){
-    console.warn('Manually completed shipment saved locally; shared completion flush needs retry',error);
+  const persisted=await flushCompletedShipment('manual-complete');
+  if(!persisted){
+    renderGuidedDashboard();
+    toast('Manifest closed on this device · shared save will retry');
+    return;
   }
-  if(typeof archiveCompletedActiveShipment==='function'){
+  if(state?.units?.length&&typeof archiveCompletedActiveShipment==='function'){
     archiveCompletedActiveShipment({navigate:false});
   }
   show('dashboard');
@@ -309,12 +322,13 @@ async function syncShipmentToWoo(){
   state.status='Complete';
   state.completedAt=w.completedAt;
   save({reason:'completed',immediate:true});
-  try{
-    await window.premierRuntime?.emitAsync('shipment:flush',{reason:'completed',manifestId:state.manifestId});
-  }catch(error){
-    console.warn('Completed shipment saved locally; shared completion flush needs retry',error);
+  const persisted=await flushCompletedShipment('completed');
+  if(!persisted){
+    renderGuidedDashboard();
+    toast('Website synced · shared completion save will retry');
+    return;
   }
-  if(typeof archiveCompletedActiveShipment==='function'){
+  if(state?.units?.length&&typeof archiveCompletedActiveShipment==='function'){
     archiveCompletedActiveShipment({navigate:true,message:'Shipment complete · moved to read-only History'});
   }else{
     toast('Shipment complete · saved to History');
