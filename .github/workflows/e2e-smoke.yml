@@ -3,6 +3,7 @@ name: Premier Intake E2E smoke
 on:
   push:
     branches:
+      - "main"
       - "test/e2e-*"
       - "fix/**"
       - "feat/**"
