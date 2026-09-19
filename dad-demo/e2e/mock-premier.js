@@ -267,6 +267,17 @@ class MockPremierBackend{
       return json(route,200,{live:true,product:productView(product)});
     }
 
+    if(url.pathname==='/api/showcase'&&method==='POST'){
+      return json(route,200,{
+        configured:true,
+        data_url:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nL8AAAAASUVORK5CYII=',
+        content_type:'image/png',
+        model:'gpt-image-2',
+        quality:'medium',
+        style:'modern-marble-concrete'
+      });
+    }
+
     if(url.pathname==='/api/images'&&method==='POST'){
       const body=JSON.parse(request.postData()||'{}');
       this.imageImports.push(body);
