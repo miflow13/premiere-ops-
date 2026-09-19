@@ -26,12 +26,12 @@ Optional:
 
 ## Production write gate
 
-Production is intentionally read-only unless both write gates are enabled:
+Website Inventory maintenance and shipment publishing use separate safety boundaries:
 
-- `WC_WRITE_ENABLED=true`
-- `PREMIER_PRODUCTION_WRITES_ENABLED=true`
+- `WC_WRITE_ENABLED=true` allows signed-in Website Inventory edits (title, description, quantity, prices, photos, and moving a listing to Trash).
+- `PREMIER_PRODUCTION_WRITES_ENABLED=true` is additionally required for the manifest/shipment publishing path in Vercel production.
 
-For training, QA, or incident response, remove or disable `PREMIER_PRODUCTION_WRITES_ENABLED`. This leaves the workflow usable while preventing live WooCommerce mutations.
+This lets routine listing maintenance stay available while shipment publishing remains in safe testing mode. Set `WC_WRITE_ENABLED=false` to disable all WooCommerce mutations.
 
 ## Release checklist
 
