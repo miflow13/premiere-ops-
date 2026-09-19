@@ -1,5 +1,13 @@
 {
   "functions": {
-    "api/*.py": { "maxDuration": 30 }
-  }
+    "api/*.py": {
+      "maxDuration": 30
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/media/:image",
+      "destination": "/api/images?id=:image"
+    }
+  ]
 }
