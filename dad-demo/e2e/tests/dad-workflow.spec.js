@@ -86,7 +86,7 @@ test('Dad happy path: manifest to WooCommerce to closed documentation record',as
   await page.evaluate(()=>show('dashboard'));
   await expect(page.locator('#dashboard')).toHaveClass(/active/);
   await expect(page.locator('#dv2Actions [data-go="history"] .dv2-action-check')).toHaveText('✓');
-  await expect(page.locator('#dv2Actions [data-go="history"] small')).toContainText('1 completed manifest');
+  await expect(page.locator('#dv2Actions [data-go="history"] small')).toContainText('1 complete');
   await expect(page.locator('#dv2Recent [data-manifest] .dv2-activity-check')).toHaveText('✓');
 
   await page.evaluate(()=>show('history'));
@@ -451,7 +451,7 @@ test('Dashboard separates completed and in-progress saved manifests',async({brow
       }
     ]);
     state=null;
-    dv2Render();
+    window.premierRuntime?.emit('render:operations-dashboard:after',{});
   });
 
   await expect(page.locator('#dv2Today')).toContainText('1 thing need attention');
