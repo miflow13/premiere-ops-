@@ -83,6 +83,7 @@ def clear_cookie(headers):
     )
 
 
+# Production stays read-only by default so workflow QA cannot mutate the live store.
 def production_read_only():
     """Keep production safe for workflow testing unless an explicit override is enabled."""
     if os.getenv("VERCEL_ENV", "").strip().lower() != "production":
