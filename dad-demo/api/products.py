@@ -33,15 +33,21 @@ def client_status_for_woo_error(status):
 
 
 def _strip_html(value):
-    text = re.sub(r"<script[\\s\\S]*?</script>|<style[\\s\\S]*?</style>", " ", str(value or ""), flags=re.I)
+    text = str(value or "")
+    for _ in range(2):
+        decoded = html.unescape(text)
+        if decoded == text:
+            break
+        text = decoded
+    text = re.sub(r"<script[\s\S]*?</script>|<style[\s\S]*?</style>", " ", text, flags=re.I)
     text = re.sub(r"<[^>]+>", " ", text)
-    return re.sub(r"\\s+", " ", text).strip()
+    return re.sub(r"\s+", " ", text).strip()
 
 
 def _overview(item):
     description = str(item.get("description") or "")
     match = re.search(
-        r"<h3>\\s*Product Overview\\s*</h3>\\s*<p>([\\s\\S]*?)</p>",
+        r"<h3>\s*Product Overview\s*</h3>\s*<p>([\s\S]*?)</p>",
         description,
         re.I,
     )
