@@ -1,11 +1,20 @@
 import importlib.util
 import os
 import sys
+import types
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(__file__))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
+
+# images.py only needs these names at runtime; URL helper tests should not
+# require a live Postgres driver or database connection.
+db_stub = types.ModuleType("db")
+db_stub.configured = lambda: False
+db_stub.connect = lambda: None
+db_stub.ensure_schema = lambda conn: None
+sys.modules.setdefault("db", db_stub)
 
 
 def load_module(name, relative_path):
