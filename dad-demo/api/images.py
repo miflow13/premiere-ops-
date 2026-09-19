@@ -197,6 +197,12 @@ class handler(BaseHTTPRequestHandler):
                 "content_type": content_type,
                 "bytes": len(raw),
             })
+        except (TimeoutError, socket.timeout) as exc:
+            return self._json(504, {"error": "The searched photo source took too long to respond. Try another photo."})
+        except urllib.error.URLError as exc:
+            if isinstance(getattr(exc, "reason", None), (TimeoutError, socket.timeout)):
+                return self._json(504, {"error": "The searched photo source took too long to respond. Try another photo."})
+            return self._json(502, {"error": f"Could not download searched photo: {exc.reason or exc}"})
         except Exception as exc:
             return self._json(500, {"error": f"Could not save image: {exc}"})
 
