@@ -55,20 +55,27 @@ function dv2Actions(){
   const w=document.getElementById('dv2Actions');if(!w)return;const complete=typeof shipmentIsComplete==='function'&&shipmentIsComplete(),active=Boolean(state?.units?.length)&&!complete;
   const historyRows=typeof loadManifestHistory==='function'?loadManifestHistory():[];
   const rowKind=row=>typeof historyEntryKind==='function'?historyEntryKind(row):(row?.snapshot?.manualEntry||/^manual item$/i.test(String(row?.sourceFilename||''))?'item':'manifest');
-  const isComplete=row=>typeof manifestRowComplete==='function'?manifestRowComplete(row):String(row?.status||'').toLowerCase()==='complete';
-  const completedManifests=historyRows.filter(row=>rowKind(row)==='manifest'&&isComplete(row)).length;
+  const isComplete=row=>typeof manifestRowComplete==='function'?manifestRowComplete(row):Boolean(row?.snapshot?.workflow?.completedAt||row?.snapshot?.workflow?.syncedAt||String(row?.status||'').toLowerCase()==='complete'||String(row?.progress?.label||'').toLowerCase()==='complete');
+  const manifests=historyRows.filter(row=>rowKind(row)==='manifest');
+  const completedManifests=manifests.filter(isComplete).length;
+  const inProgressManifests=manifests.length-completedManifests;
   const individualItems=historyRows.filter(row=>rowKind(row)==='item').length;
-  const historyMeta=completedManifests||individualItems?[completedManifests?`${completedManifests} completed manifest${completedManifests===1?'':'s'}`:null,individualItems?`${individualItems} individual item${individualItems===1?'':'s'}`:null].filter(Boolean).join(' · '):'Saved manifests & individual items';
+  const historyMeta=[
+    inProgressManifests?`${inProgressManifests} in progress`:null,
+    completedManifests?`${completedManifests} complete`:null,
+    individualItems?`${individualItems} individual item${individualItems===1?'':'s'}`:null
+  ].filter(Boolean).join(' · ')||'Saved manifests & individual items';
+  const historyBadge=inProgressManifests?String(inProgressManifests):(completedManifests?'✓':'');
   const items=[
-    active?['▶','Continue Shipment','Return to current work','home',1,'go',0]:['📦','New Shipment','Import a manifest','landing',1,'go',0],
-    ['＋','Add Individual Item','One appliance · no manifest needed','manual-item',0,'action',0],
-    ['🏷️','Website Inventory','Edit listings, stock, prices & photos','inventory:all',0,'inventory',0],
-    ['🗂️','History',historyMeta,'history',0,'go',completedManifests]
+    active?['▶','Continue Shipment','Return to current work','home',1,'go','','']:['📦','New Shipment','Import a manifest','landing',1,'go','',''],
+    ['＋','Add Individual Item','One appliance · no manifest needed','manual-item',0,'action','',''],
+    ['🏷️','Website Inventory','Edit listings, stock, prices & photos','inventory:all',0,'inventory','',''],
+    ['🗂️','History',historyMeta,'history',0,'go',historyBadge,'history-action']
   ];
   w.innerHTML=items.map(x=>{
     const attr=x[5]==='action'?'data-action="'+x[3]+'"':x[5]==='inventory'?'data-inventory-view="all"':'data-go="'+x[3]+'"';
-    const check=x[6]?'<i class="dv2-action-check" aria-label="Completed manifests">✓</i>':'';
-    return '<button class="dv2-action '+(x[4]?'primary-action':'')+'" '+attr+'><span class="dv2-action-icon">'+x[0]+check+'</span><div><strong>'+x[1]+'</strong><small>'+x[2]+'</small></div><b>›</b></button>';
+    const badge=x[6]?'<i class="dv2-action-check '+(x[6]==='✓'?'':'pending')+'" aria-label="'+(x[6]==='✓'?'Completed manifests':x[6]+' manifest'+(x[6]==='1'?'':'s')+' in progress')+'">'+x[6]+'</i>':'';
+    return '<button class="dv2-action '+(x[4]?'primary-action ':'')+(x[7]||'')+'" '+attr+'><span class="dv2-action-icon">'+x[0]+badge+'</span><div><strong>'+x[1]+'</strong><small>'+x[2]+'</small></div><b>›</b></button>';
   }).join('');
   w.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>show(b.dataset.go));
   w.querySelectorAll('[data-inventory-view]').forEach(b=>b.onclick=()=>openInventoryBrowser(b.dataset.inventoryView));

@@ -398,3 +398,66 @@ test('Inventory Browser reuses one page for all condition and recent inventory v
 
   await context.close();
 });
+
+
+test('Dashboard separates completed and in-progress saved manifests',async({browser})=>{
+  const backend=new MockPremierBackend();
+  const context=await browser.newContext();
+  await installMockRoutes(context,backend);
+  const page=await context.newPage();
+
+  await waitForApp(page);
+  await page.evaluate(()=>{
+    const completedSnapshot={
+      manifestId:'status-complete',
+      shipmentName:'Completed Shipment',
+      sourceFilename:'completed.csv',
+      status:'Complete',
+      units:[{model:'DONE-1',msrp:500}],
+      workflow:{completedAt:'2026-09-19T10:00:00.000Z'}
+    };
+    const pendingSnapshot={
+      manifestId:'status-pending',
+      shipmentName:'Pending Shipment',
+      sourceFilename:'pending.csv',
+      status:'In progress',
+      units:[{model:'TODO-1',msrp:700}],
+      workflow:{}
+    };
+    saveManifestHistory([
+      {
+        id:'status-pending',
+        shipmentName:'Pending Shipment',
+        sourceFilename:'pending.csv',
+        savedAt:'2026-09-19T11:00:00.000Z',
+        status:'In progress',
+        units:1,
+        models:1,
+        totalMsrp:700,
+        progress:{done:2,total:4,label:'2/4 steps'},
+        snapshot:pendingSnapshot
+      },
+      {
+        id:'status-complete',
+        shipmentName:'Completed Shipment',
+        sourceFilename:'completed.csv',
+        savedAt:'2026-09-19T10:00:00.000Z',
+        status:'Complete',
+        units:1,
+        models:1,
+        totalMsrp:500,
+        progress:{done:4,total:4,label:'Complete'},
+        snapshot:completedSnapshot
+      }
+    ]);
+    state=null;
+    dv2Render();
+  });
+
+  await expect(page.locator('#dv2Today')).toContainText('1 thing need attention');
+  await expect(page.locator('#dv2Today .dv2-chips')).toContainText('1 saved shipment still in progress');
+  await expect(page.locator('#dv2Actions [data-go="history"] small')).toContainText('1 in progress · 1 complete');
+  await expect(page.locator('#dv2Actions [data-go="history"] .dv2-action-check.pending')).toHaveText('1');
+
+  await context.close();
+});
