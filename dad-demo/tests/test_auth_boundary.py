@@ -51,6 +51,26 @@ class AuthBoundaryTests(unittest.TestCase):
             self.assertTrue(auth_guard.production_read_only())
             self.assertFalse(auth_guard.write_enabled())
 
+    def test_listing_edits_can_remain_enabled_while_production_shipment_writes_are_locked(self):
+        env = {
+            "VERCEL_ENV": "production",
+            "WC_WRITE_ENABLED": "true",
+            "PREMIER_PRODUCTION_WRITES_ENABLED": "",
+        }
+        with patch.dict(os.environ, env, clear=False):
+            self.assertTrue(auth_guard.production_read_only())
+            self.assertTrue(auth_guard.listing_write_enabled())
+            self.assertFalse(auth_guard.write_enabled())
+
+    def test_listing_edits_respect_wc_write_flag(self):
+        env = {
+            "VERCEL_ENV": "production",
+            "WC_WRITE_ENABLED": "false",
+            "PREMIER_PRODUCTION_WRITES_ENABLED": "",
+        }
+        with patch.dict(os.environ, env, clear=False):
+            self.assertFalse(auth_guard.listing_write_enabled())
+
     def test_non_production_still_respects_wc_write_flag(self):
         env = {
             "VERCEL_ENV": "preview",
