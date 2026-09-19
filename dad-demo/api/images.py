@@ -12,7 +12,7 @@ import urllib.request
 import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
-from auth_guard import session_valid, write_enabled
+from auth_guard import session_valid, listing_write_enabled
 from db import configured, connect, ensure_schema
 
 MAX_BODY = 4 * 1024 * 1024
@@ -171,7 +171,7 @@ class handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not session_valid(self.headers):
             return self._json(401, {"authenticated": False, "error": "Sign in to Premier Intake first."})
-        if not write_enabled():
+        if not listing_write_enabled():
             return self._json(403, {"error": "Live WooCommerce editing is locked."})
         if not configured():
             return self._json(503, {"error": "Shared image storage is not configured."})
@@ -225,7 +225,7 @@ class handler(BaseHTTPRequestHandler):
     def do_DELETE(self):
         if not session_valid(self.headers):
             return self._json(401, {"authenticated": False, "error": "Sign in to Premier Intake first."})
-        if not write_enabled():
+        if not listing_write_enabled():
             return self._json(403, {"error": "Live WooCommerce editing is locked."})
         query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
         image_id = _image_id((query.get("id") or [""])[0])
