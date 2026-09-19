@@ -31,6 +31,11 @@ function modelNeedsFix(g){
   return false;
 }
 function modelsNeedingFix(){return groups().filter(modelNeedsFix);}
+function wooWritesAvailable(){
+  return typeof inventoryStoreState!=='undefined' &&
+    inventoryStoreState?.source==='woocommerce-api' &&
+    Boolean(inventoryStoreState?.writable);
+}
 
 // The dashboard now treats research as automatic, but requires a quick product-details review.
 guidedCounts=function(){
@@ -58,6 +63,7 @@ guidedNextStep=function(){
   if(!c.workflow.reviewed)return {key:'review',label:'Review Shipment',sub:'Confirm the shipment quantities, titles, MSRP, cost, and key specs.',go:'review'};
   if(c.priced<c.gs.length)return {key:'prices',label:`Add Premier Prices · ${c.priced}/${c.gs.length}`,sub:'Enter all Premier prices from one list instead of clicking through appliances.',go:'prices'};
   if(!c.workflow.photosSkipped&&c.photoReady<state.units.length)return {key:'photos',label:`Photos · ${c.photoReady}/${state.units.length}`,sub:'Use verified stock photos, upload real photos, or skip the photo step for this shipment.',go:'photos'};
+  if(!c.workflow.syncedAt&&!wooWritesAvailable())return {key:'complete-readonly',label:'Complete Test — No Website Changes',sub:'Save this shipment to History without sending anything to WooCommerce.',finish:true};
   if(!c.workflow.syncedAt)return {key:'sync',label:'Finish & Sync Website',sub:'Send the completed inventory to WooCommerce and update matching products by model number.',finish:true};
   return {key:'done',label:'Shipment Complete',sub:'Inventory has been synced to WooCommerce.',done:true};
 };
@@ -122,7 +128,7 @@ function bindProductDetailsComplete(){
     if(modelsNeedingFix().length){show('fixes');return;}
     const w=streamlinedWorkflow();w.detailsReviewed=true;save();toast('Product details complete');show('review');
   };
-  const hint=button.parentElement?.querySelector('.hint');if(hint)hint.textContent='Website sync happens once, at the end of the guided shipment workflow.';
+  const hint=button.parentElement?.querySelector('.hint');if(hint)hint.textContent=wooWritesAvailable()?'Website sync happens once, at the end of the guided shipment workflow.':'Safe testing mode: this shipment cannot change WooCommerce.';
 }
 
 function savePriceInput(input){
@@ -380,6 +386,9 @@ window.premierRuntime?.on('render:guided-dashboard:after',({next})=>{
     close.disabled=Boolean(researchRunning);
     close.onclick=closeManifestComplete;
     actions.appendChild(close);
+  }
+  if(next?.key==='complete-readonly'){
+    const btn=document.getElementById('gdContinue');if(btn){btn.textContent='Complete Test — No Website Changes';btn.onclick=closeManifestComplete;}
   }
   if(next?.key==='sync'){
     const btn=document.getElementById('gdContinue');if(btn){btn.textContent='Finish & Sync Website';btn.onclick=syncShipmentToWoo;}
