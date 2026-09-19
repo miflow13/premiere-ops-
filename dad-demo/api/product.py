@@ -31,6 +31,15 @@ def request_json(url, headers, method="GET", payload=None, timeout=18):
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read().decode()
             return json.loads(raw) if raw else None
+    except urllib.error.HTTPError as exc:
+        raw = exc.read().decode("utf-8", "ignore")
+        detail = ""
+        try:
+            parsed = json.loads(raw) if raw else {}
+            detail = str(parsed.get("message") or parsed.get("code") or "").strip()
+        except Exception:
+            detail = raw.strip()[:300]
+        raise RuntimeError(f"WooCommerce {exc.code}" + (f": {detail}" if detail else "")) from exc
     except (TimeoutError, socket.timeout) as exc:
         raise RuntimeError(
             "WooCommerce took too long to finish this update. Refresh Website Inventory before trying again."
@@ -41,15 +50,6 @@ def request_json(url, headers, method="GET", payload=None, timeout=18):
                 "WooCommerce took too long to finish this update. Refresh Website Inventory before trying again."
             ) from exc
         raise
-    except urllib.error.HTTPError as exc:
-        raw = exc.read().decode("utf-8", "ignore")
-        detail = ""
-        try:
-            parsed = json.loads(raw) if raw else {}
-            detail = str(parsed.get("message") or parsed.get("code") or "").strip()
-        except Exception:
-            detail = raw.strip()[:300]
-        raise RuntimeError(f"WooCommerce {exc.code}" + (f": {detail}" if detail else "")) from exc
 
 
 def strip_html(value):
