@@ -231,6 +231,7 @@ class handler(BaseHTTPRequestHandler):
             model = str(data.get("model") or "").strip()
             headers = auth_headers(ck, cs)
             products_url = base + "/wp-json/wc/v3/products"
+            action = str(data.get("action") or "").strip().lower()
 
             existing = None
             needs_existing = "description" in data or "stock_quantity" in data
@@ -245,6 +246,20 @@ class handler(BaseHTTPRequestHandler):
                 existing = rows[0] if rows else None
             if not existing:
                 return self._json(404, {"error": f"No WooCommerce product found for {model or product_id}."})
+
+            if action == "trash":
+                result = request_json(
+                    f"{products_url}/{existing['id']}?force=false",
+                    headers,
+                    method="DELETE",
+                )
+                return self._json(200, {
+                    "live": True,
+                    "removed": True,
+                    "product": product_view(result) if isinstance(result, dict) else {"id": existing["id"], "status": "trash"},
+                })
+            if action:
+                return self._json(400, {"error": f"Unsupported product action: {action}"})
 
             update = build_update(data, existing)
 
