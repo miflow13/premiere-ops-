@@ -75,6 +75,32 @@ class ProductTitleTests(unittest.TestCase):
             "Adjustable shelves make storage flexible. LED lighting keeps the interior easy to see.",
         )
 
+    def test_strips_editorial_review_suffix(self):
+        self.assertEqual(
+            clean_product_title(
+                "Whirlpool WRS321SDHZ Refrigerator Review - Consumer Reports"
+            ),
+            "Whirlpool WRS321SDHZ Refrigerator",
+        )
+
+    def test_description_rejects_review_spec_dump(self):
+        raw = (
+            "Total usable capacity: 12.4 cu. ft. "
+            "Fridge usable capacity: 9.3 cu. ft. "
+            "Freezer usable capacity: 4.8 cu. ft. "
+            "Energy Star: No. "
+            "CR&#x27;s suggested refrigerator setting: 3."
+        )
+        self.assertEqual(clean_product_description(raw), "")
+
+    def test_description_decodes_html_entities(self):
+        self.assertEqual(
+            clean_product_description(
+                "Manufacturer&#x27;s adjustable shelves make storage more flexible."
+            ),
+            "Manufacturer's adjustable shelves make storage more flexible.",
+        )
+
     def test_normalizes_markup_and_whitespace(self):
         self.assertEqual(
             clean_product_title(" <b>Whirlpool</b>   WRT518SZFM  "),
