@@ -15,6 +15,17 @@ for(const consumer of ['product-details-v3.js','live-product-editor.js']){
     failures.push(`access-gate.js: image-research.js must load before ${consumer}`);
   }
 }
+const inventoryBrowserIndex=localScripts.indexOf('inventory-browser.js');
+const dashboardV2Index=localScripts.indexOf('dashboard-v2.js');
+if(inventoryBrowserIndex<0){
+  failures.push('access-gate.js: inventory-browser.js must be loaded');
+}
+if(dashboardV2Index>=0&&inventoryBrowserIndex>=0&&inventoryBrowserIndex>dashboardV2Index){
+  failures.push('access-gate.js: inventory-browser.js must load before dashboard-v2.js');
+}
+if(!fs.existsSync(path.join(root,'inventory-browser.css'))){
+  failures.push('inventory-browser.css: inventory browser styling must live in its own stylesheet');
+}
 const dashboardV2=fs.readFileSync(path.join(root,'dashboard-v2.js'),'utf8');
 const dashboardV2CssPath=path.join(root,'dashboard-v2.css');
 
