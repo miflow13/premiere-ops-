@@ -12,8 +12,17 @@ def app_secret():
     return os.getenv("PREMIER_APP_PASSWORD", "").strip()
 
 
+def preview_auth_bypass():
+    """Allow this UI-redesign branch to run without staff login on Vercel Preview only."""
+    return (
+        os.getenv("VERCEL_ENV", "").strip().lower() == "preview"
+        and os.getenv("VERCEL_GIT_COMMIT_REF", "").strip()
+        == "feat/dad-dashboard-dark-redesign"
+    )
+
+
 def configured():
-    return bool(app_secret())
+    return preview_auth_bypass() or bool(app_secret())
 
 
 def _sign(expiry):
@@ -39,6 +48,8 @@ def cookie_token(headers):
 
 
 def session_valid(headers):
+    if preview_auth_bypass():
+        return True
     secret = app_secret()
     token = cookie_token(headers)
     if not secret or not token:
@@ -84,5 +95,8 @@ def clear_cookie(headers):
 
 
 def write_enabled():
+    # The auth-free redesign preview is deliberately read-only for WooCommerce.
+    if preview_auth_bypass():
+        return False
     raw = os.getenv("WC_WRITE_ENABLED", "").strip().lower()
     return raw in {"1", "true", "yes", "on"}
