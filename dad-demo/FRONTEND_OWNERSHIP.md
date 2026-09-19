@@ -8,24 +8,37 @@ Premier Intake intentionally loads a small core plus enhancement scripts. New wo
 | --- | --- | --- |
 | Core state, routing, importer | `app.js` | Base screens, manifest state, browser Back/Forward history, core render functions |
 | Lifecycle hooks | `runtime.js` | Before/after/guard events used by enhancements |
-| Guided shipment workflow | `streamlined-v2.js` | Current shipment steps, completion, WooCommerce final sync |
-| Product research/details | `product-details-v3.js` | Research orchestration and Product Details rendering |\n| Exact-model image research | `image-research.js` | Shared photo-only lookup used by manual items and Website Inventory |
-| Pricing workflow | `pricing-tools.js` + `workflow-polish.js` | Pricing list and recommendation UX |
-| Manifest persistence/history | `persistence-pricing.js` + `shared-persistence.js` | Local/shared saves, history, terminal completed records |
-| Dashboard data source | `operations-dashboard.js` | Loads Woo/public inventory and exposes dashboard metrics/helpers |
-| Dashboard insight helpers | `dashboard-insights.js` | Active-shipment attention, website value, price audit |
-| Visible inventory dashboard | `dashboard-v2.js` | Dashboard markup/interactions only |
-| Inventory browser | `inventory-browser.js` + `inventory-browser.css` | Reusable All/New/Used/Scratch & Dent/Added This Week browsing views |
-| Dashboard appearance | `dashboard-v2.css` | Dashboard V2 styling only |
-| Public website fallback | `public-site-bridge.js` | Read-only fallback when WooCommerce API is unavailable |
+| Guided shipment workflow | `streamlined-v2.js` | Current shipment steps, completion, and final WooCommerce shipment sync through `/api/woo` |
+| Product research/details | `product-details-v3.js` | Research orchestration and shipment Product Details rendering |
+| Exact-model image research | `image-research.js` | Shared photo-only lookup used by manual items and Inventory |
+| Pricing workflow | `pricing-tools.js` + `workflow-polish.js` | Shipment pricing list and recommendation UX |
+| Manifest persistence/history | `persistence-pricing.js` + `shared-persistence.js` | Local/shared saves, history, and terminal completed records |
+| Inventory data adapter | `site-prices.js` | The sole `/api/products` loader and canonical `inventoryStoreState` keyed by Woo product ID |
+| Inventory browser | `inventory-browser.js` + `inventory-browser.css` | The sole visible inventory screen, filters, cards, inline editor layout, and styles |
+| Listing editor | `live-product-editor.js` | Drafts and the sole post-publish Woo update through `/api/product` |
+| Dashboard metrics | `operations-dashboard.js` + `dashboard-insights.js` | Read-only calculations over canonical inventory records |
+| Visible dashboard | `dashboard-v2.js` + `dashboard-v2.css` | Dashboard markup, interactions, and appearance |
+| Public website fallback | `public-site-bridge.js` | Published-only, read-only inventory fallback when the Woo API is unavailable |
+| Write authorization | `write-auth.js` | Session/write readiness and listing-update guard UI |
+
+## Inventory invariants
+
+- `#inventory-browser` is the only visible post-publish inventory screen.
+- `site-prices.js` is the only module that calls `/api/products` or owns inventory records.
+- `openInventoryBrowser(view, options)` is the only feature-level inventory navigation helper. The stale `live-prices` and `price-manager` routes resolve to it.
+- Inventory tab changes are view state only and never add browser-history entries.
+- `/api/woo` is only for shipment publish/upsert. `/api/product` is the only post-publish listing-update path.
+- A listing save sends one dirty-field payload and replaces the canonical record with the complete normalized Woo response.
+- Premier never enables Woo stock management. Quantity editing is disabled when `manage_stock` is false.
 
 ## Rules for future changes
 
-- Prefer `premierRuntime` hooks over replacing global functions.\n- Screen changes belong in `show()` so browser history entries stay correct; do not call `history.pushState()` from feature modules.
+- Prefer `premierRuntime` hooks over replacing global functions.
+- Screen changes belong in `show()` so browser history entries stay correct; do not call `history.pushState()` from feature modules.
 - Keep dashboard business calculations in `operations-dashboard.js` / `dashboard-insights.js`; keep Dashboard V2 focused on presentation.
-- Add inventory browse filters to `inventory-browser.js`; do not create separate page implementations for each inventory condition.
-- Keep Dashboard V2 CSS out of JavaScript.
+- Add inventory browse filters to `inventory-browser.js`; do not create another inventory page or loader.
+- Keep visible inventory and editor CSS in `inventory-browser.css`, not JavaScript.
 - Reuse `premierResearchExactModelImages()` for photo-only research instead of adding another `/api/enrich5` image lookup implementation.
 - Low-stock warnings are intentionally not part of Premier Intake. Premier commonly receives only one or two units of a model, so a generic “2 or fewer” alert creates noise rather than useful action.
-- Completed manifests are immutable history records. Customer-facing changes happen through Website Inventory.
+- Completed manifests are immutable history records. Customer-facing changes happen through Inventory.
 - A visual/theme pass should change CSS and copy, not shipment state or API behavior.

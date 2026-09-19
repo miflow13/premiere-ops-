@@ -7,14 +7,14 @@ function dv2Time(value){
   return d.toLocaleDateString(undefined,{month:'short',day:'numeric'});
 }
 function dv2Counts(){
-  const p=opsDashboardState?.products||[],has=(x,re)=>(x.categories||[]).some(c=>re.test(String(c.name||'')));
+  const p=inventoryProducts({status:'publish'}),has=(x,re)=>(x.categories||[]).some(c=>re.test(String(c.name||'')));
   return {newCount:p.filter(x=>has(x,/new appliance/i)).length,scratchCount:p.filter(x=>has(x,/scratch|dent/i)).length,usedCount:p.filter(x=>has(x,/used appliance/i)).length,total:p.length};
 }
 function dv2Activity(){
   const rows=[];
-  (opsDashboardState?.products||[]).forEach(p=>{const d=typeof opsDate==='function'?opsDate(p.date_created):null;if(!d)return;rows.push({at:d.getTime(),icon:'📦',title:p.name||'Website product',meta:(p.sku||'No SKU')+' · Added to website',image:p.image||'',go:'live-prices'});});
+  inventoryProducts({status:'publish'}).forEach(p=>{const d=typeof opsDate==='function'?opsDate(p.date_created):null;if(!d)return;rows.push({at:d.getTime(),icon:'📦',title:p.name||'Website product',meta:(p.sku||'No SKU')+' · Added to website',image:p.image||'',go:'inventory:all'});});
   if(typeof opsHistoryRows==='function')opsHistoryRows().forEach(r=>{const d=typeof opsDate==='function'?opsDate(r.savedAt||r.importedAt):null;if(!d)return;rows.push({at:d.getTime(),icon:'📄',title:r.shipmentName||'Shipment',meta:(r.units||0)+' units · '+(r.progress?.label||'Saved'),manifestId:r.id});});
-  if(typeof diReadPriceAudit==='function')diReadPriceAudit().forEach(r=>{const d=typeof opsDate==='function'?opsDate(r.at):null;if(!d)return;const before=r.beforeSale||r.beforeRegular,after=r.afterSale||r.afterRegular;rows.push({at:d.getTime(),icon:'🏷️',title:r.name||r.model||'Price changed',meta:(r.model?r.model+' · ':'')+(before?money(before):'—')+' → '+(after?money(after):'—'),go:'live-prices'});});
+  if(typeof diReadPriceAudit==='function')diReadPriceAudit().forEach(r=>{const d=typeof opsDate==='function'?opsDate(r.at):null;if(!d)return;const before=r.beforeSale||r.beforeRegular,after=r.afterSale||r.afterRegular;rows.push({at:d.getTime(),icon:'🏷️',title:r.name||r.model||'Price changed',meta:(r.model?r.model+' · ':'')+(before?money(before):'—')+' → '+(after?money(after):'—'),go:'inventory:all'});});
   return rows.sort((a,b)=>b.at-a.at).slice(0,6);
 }
 function dv2Ensure(){
@@ -29,10 +29,10 @@ function dv2Ensure(){
 function dv2Today(){
   const w=document.getElementById('dv2Today');if(!w)return;
   const items=typeof diAttentionItems==='function'?diAttentionItems():[],complete=typeof shipmentIsComplete==='function'&&shipmentIsComplete(),active=Boolean(state?.units?.length)&&!complete,action=typeof diPrimaryAction==='function'?diPrimaryAction():{label:'New Shipment',go:'landing'};
-  const total=items.reduce((s,x)=>s+(Number(x.count)||0),0),products=Number(opsDashboardState?.total)||opsDashboardState?.products?.length||0,connected=opsDashboardState?.source==='woocommerce-api';
+  const total=items.reduce((s,x)=>s+(Number(x.count)||0),0),products=inventoryProducts({status:'publish'}).length,connected=inventoryStoreState?.source==='woocommerce-api';
   let title=complete?'Shipment complete':'Everything looks caught up',detail=complete?(state.shipmentName||'Shipment')+' is saved in History. Website changes can be made from Website Inventory.':active?(state.shipmentName||'Current shipment')+' is ready to continue.':'No active shipment needs your attention.';
   if(total){title=total+' thing'+(total===1?'':'s')+' need attention';detail=active?(state.shipmentName||'Current shipment')+' has unfinished work.':'There is saved work to review.';}else if(active)title='Shipment is moving along';
-  const status=connected?products+' live product'+(products===1?'':'s')+' · WooCommerce connected':opsDashboardState?.source==='public-site'?products+' live listings · website connected':'Website data loading';
+  const status=connected?products+' live product'+(products===1?'':'s')+' · WooCommerce connected':inventoryStoreState?.source==='public-site'?products+' live listings · website connected':'Website data loading';
   const chips=items.length?'<div class="dv2-chips">'+items.slice(0,3).map(x=>'<button data-go="'+x.go+'"><b>'+x.count+'</b> '+escapeHtml(x.label)+'</button>').join('')+'</div>':'';
   w.innerHTML='<div class="dv2-today-copy"><div class="eyebrow">'+(typeof diGreeting==='function'?diGreeting():'Today')+' 👋</div><strong>'+escapeHtml(title)+'</strong><p>'+escapeHtml(detail)+'</p><div class="dv2-status"><span class="'+(connected?'good':'')+'">'+(connected?'✓':'•')+'</span>'+escapeHtml(status)+'</div>'+chips+'</div><button class="btn primary dv2-primary" data-go="'+action.go+'">'+escapeHtml(action.label)+' <span>→</span></button>';
   w.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>show(b.dataset.go));
@@ -44,15 +44,16 @@ function dv2Actions(){
   const items=[
     active?['▶','Continue Shipment','Return to current work','home',1,'go',0]:['📦','New Shipment','Import a manifest','landing',1,'go',0],
     ['＋','Add Individual Item','One appliance · no manifest needed','manual-item',0,'action',0],
-    ['🏷️','Website Inventory','Edit listings, descriptions & photos','live-prices',0,'go',0],
+    ['🏷️','Website Inventory','Edit listings, stock, prices & photos','inventory:all',0,'inventory',0],
     ['🗂️','History',completedHistory?`${completedHistory} completed shipment${completedHistory===1?'':'s'}`:'Saved & completed shipments','history',0,'go',completedHistory]
   ];
   w.innerHTML=items.map(x=>{
-    const attr=x[5]==='action'?'data-action="'+x[3]+'"':'data-go="'+x[3]+'"';
+    const attr=x[5]==='action'?'data-action="'+x[3]+'"':x[5]==='inventory'?'data-inventory-view="all"':'data-go="'+x[3]+'"';
     const check=x[6]?'<i class="dv2-action-check" aria-label="Completed manifests">✓</i>':'';
     return '<button class="dv2-action '+(x[4]?'primary-action':'')+'" '+attr+'><span class="dv2-action-icon">'+x[0]+check+'</span><div><strong>'+x[1]+'</strong><small>'+x[2]+'</small></div><b>›</b></button>';
   }).join('');
   w.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>show(b.dataset.go));
+  w.querySelectorAll('[data-inventory-view]').forEach(b=>b.onclick=()=>openInventoryBrowser(b.dataset.inventoryView));
   w.querySelector('[data-action="manual-item"]')?.addEventListener('click',()=>{
     if(typeof openIndividualItem==='function')openIndividualItem();
   });
@@ -63,8 +64,8 @@ function dv2Metric(icon,value,label,note,go){
 }
 function dv2Metrics(){
   const w=document.getElementById('dv2Metrics');if(!w)return;const m=typeof opsMetrics==='function'?opsMetrics():{onSale:[],publishedThisWeek:[]};
-  const products=Number(opsDashboardState?.total)||opsDashboardState?.products?.length||0,connected=opsDashboardState?.source==='woocommerce-api',value=typeof diWebsiteValue==='function'?diWebsiteValue():0;
-  w.innerHTML=dv2Metric('📦',products,'Products','Live website listings','inventory:all')+dv2Metric('💵',value?money(value):'—','Website value',connected?'Current prices × tracked quantities':'Visible listing value','live-prices')+dv2Metric('🏷️',connected?m.onSale.length:'—','On sale',connected?'Listings with a Premier sale price':'WooCommerce pricing required','live-prices')+dv2Metric('✨',connected?m.publishedThisWeek.length:'—','Added this week',connected?'Published in the last 7 days':'WooCommerce dates required','inventory:week');
+  const products=inventoryProducts({status:'publish'}).length,connected=inventoryStoreState?.source==='woocommerce-api',value=typeof diWebsiteValue==='function'?diWebsiteValue():0;
+  w.innerHTML=dv2Metric('📦',products,'Products','Live website listings','inventory:all')+dv2Metric('💵',value?money(value):'—','Website value',connected?'Current prices × tracked quantities':'Visible listing value','inventory:all')+dv2Metric('🏷️',connected?m.onSale.length:'—','On sale',connected?'Listings with a Premier sale price':'WooCommerce pricing required','inventory:all')+dv2Metric('✨',connected?m.publishedThisWeek.length:'—','Added this week',connected?'Published in the last 7 days':'WooCommerce dates required','inventory:week');
   w.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>show(b.dataset.go));
   w.querySelectorAll('[data-inventory-view]').forEach(b=>b.onclick=()=>openInventoryBrowser(b.dataset.inventoryView));
 }
@@ -82,9 +83,9 @@ function dv2Attention(){
 }
 function dv2Recent(){
   const w=document.getElementById('dv2Recent');if(!w)return;const rows=dv2Activity();
-  const body=rows.length?rows.map(r=>'<button '+(r.manifestId?'data-manifest="'+escAttr(r.manifestId)+'"':'data-go="'+r.go+'"')+'><span class="dv2-activity-icon">'+(r.image?'<img src="'+escAttr(r.image)+'" alt="">':r.icon)+'</span><div><strong>'+escapeHtml(r.title)+'</strong><small>'+escapeHtml(r.meta)+'</small></div><time>'+dv2Time(r.at)+'</time></button>').join(''):'<div class="dv2-empty">Activity will appear here as inventory and shipments change.</div>';
+  const body=rows.length?rows.map(r=>'<button '+(r.manifestId?'data-manifest="'+escAttr(r.manifestId)+'"':r.go?.startsWith('inventory:')?'data-inventory-view="'+r.go.split(':')[1]+'"':'data-go="'+r.go+'"')+'><span class="dv2-activity-icon">'+(r.image?'<img src="'+escAttr(r.image)+'" alt="">':r.icon)+'</span><div><strong>'+escapeHtml(r.title)+'</strong><small>'+escapeHtml(r.meta)+'</small></div><time>'+dv2Time(r.at)+'</time></button>').join(''):'<div class="dv2-empty">Activity will appear here as inventory and shipments change.</div>';
   w.innerHTML='<div class="dv2-section-head"><div><div class="eyebrow">Recent activity</div><strong>Latest changes</strong></div></div><div class="dv2-activity">'+body+'</div>';
-  w.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>show(b.dataset.go));w.querySelectorAll('[data-manifest]').forEach(b=>b.onclick=()=>typeof resumeManifest==='function'?resumeManifest(b.dataset.manifest):show('history'));
+  w.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>show(b.dataset.go));w.querySelectorAll('[data-inventory-view]').forEach(b=>b.onclick=()=>openInventoryBrowser(b.dataset.inventoryView));w.querySelectorAll('[data-manifest]').forEach(b=>b.onclick=()=>typeof resumeManifest==='function'?resumeManifest(b.dataset.manifest):show('history'));
 }
 function dv2MobileNav(){
   if(document.getElementById('dv2MobileNav'))return;const n=document.createElement('nav');n.id='dv2MobileNav';n.className='dv2-mobile-nav';n.innerHTML='<button data-route="dashboard"><span>⌂</span><b>Home</b></button><button data-route="shipment"><span>📦</span><b>Shipment</b></button><button data-route="inventory-browser"><span>🏷</span><b>Inventory</b></button><button data-route="history"><span>🗂</span><b>History</b></button>';document.body.appendChild(n);
@@ -92,7 +93,7 @@ function dv2MobileNav(){
 }
 function dv2Chrome(){
   dv2MobileNav();const dash=currentScreen==='dashboard',controls=document.getElementById('persistenceControls'),newBtn=document.getElementById('newManifest');if(controls)controls.classList.toggle('dv2-hide-on-dashboard',dash);if(newBtn)newBtn.classList.toggle('dv2-hide-on-dashboard',dash);
-  const workflow=['home','catalog','fixes','review','prices','photos','customer','upload','landing'],completed=typeof shipmentIsComplete==='function'&&shipmentIsComplete(),route=currentScreen==='dashboard'?'dashboard':['inventory-browser','live-prices'].includes(currentScreen)?'inventory-browser':currentScreen==='history'?'history':workflow.includes(currentScreen)&&!completed?'shipment':'dashboard';
+  const workflow=['home','catalog','fixes','review','prices','photos','customer','upload','landing'],completed=typeof shipmentIsComplete==='function'&&shipmentIsComplete(),route=currentScreen==='dashboard'?'dashboard':currentScreen==='inventory-browser'?'inventory-browser':currentScreen==='history'?'history':workflow.includes(currentScreen)&&!completed?'shipment':'dashboard';
   document.querySelectorAll('#dv2MobileNav button').forEach(b=>b.classList.toggle('active',b.dataset.route===route));
 }
 function dv2Render(){dv2Ensure();dv2Today();dv2Actions();dv2Metrics();dv2Overview();dv2Attention();dv2Recent();dv2Chrome();}

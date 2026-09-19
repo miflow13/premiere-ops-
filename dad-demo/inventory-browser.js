@@ -1,7 +1,7 @@
-const PREMIER_INVENTORY_BROWSER_VERSION=1;
+const PREMIER_INVENTORY_BROWSER_VERSION=2;
 
 const INVENTORY_BROWSER_VIEWS={
-  all:{title:'Inventory',eyebrow:'All inventory',description:'Browse every published appliance currently on the website.'},
+  all:{title:'Inventory',eyebrow:'All inventory',description:'Browse and update website inventory in one place.'},
   new:{title:'New Inventory',eyebrow:'New appliances',description:'Browse appliances listed as new.'},
   used:{title:'Used Inventory',eyebrow:'Used appliances',description:'Browse appliances listed as used.'},
   scratch:{title:'Scratch & Dent',eyebrow:'Scratch & dent',description:'Browse scratch-and-dent inventory currently online.'},
@@ -9,13 +9,13 @@ const INVENTORY_BROWSER_VIEWS={
 };
 let inventoryBrowserView='all';
 let inventoryBrowserQuery='';
+let inventoryBrowserStatus='publish';
+let inventoryBrowserOrigin='dashboard';
 
 function inventoryCategoryNames(product){
   return (product?.categories||[]).map(category=>String(category?.name||'').trim()).filter(Boolean);
 }
-function inventoryHasCategory(product,matcher){
-  return inventoryCategoryNames(product).some(name=>matcher.test(name));
-}
+function inventoryHasCategory(product,matcher){return inventoryCategoryNames(product).some(name=>matcher.test(name));}
 function inventoryMatchesView(product,view=inventoryBrowserView){
   if(view==='new')return inventoryHasCategory(product,/^new(?:\s+appliances?)?$|new appliance/i);
   if(view==='used')return inventoryHasCategory(product,/^used(?:\s+appliances?)?$|used appliance/i);
@@ -29,17 +29,9 @@ function inventoryMatchesView(product,view=inventoryBrowserView){
 }
 function inventoryBrowserProducts(){
   const query=inventoryBrowserQuery.toLowerCase().trim();
-  return [...(opsDashboardState?.products||[])]
+  return inventoryProducts({status:inventoryBrowserStatus})
     .filter(product=>inventoryMatchesView(product))
-    .filter(product=>{
-      if(!query)return true;
-      const haystack=[
-        product.name,
-        product.sku,
-        ...inventoryCategoryNames(product)
-      ].filter(Boolean).join(' ').toLowerCase();
-      return haystack.includes(query);
-    })
+    .filter(product=>!query||[product.name,product.sku,...inventoryCategoryNames(product)].filter(Boolean).join(' ').toLowerCase().includes(query))
     .sort((a,b)=>{
       const ad=typeof opsDate==='function'?opsDate(a.date_created):new Date(a.date_created||0);
       const bd=typeof opsDate==='function'?opsDate(b.date_created):new Date(b.date_created||0);
@@ -53,16 +45,19 @@ function inventoryBrowserPrice(product){
 }
 function inventoryBrowserDate(product){
   const date=typeof opsDate==='function'?opsDate(product?.date_created):new Date(product?.date_created||0);
-  if(!date||Number.isNaN(date.getTime()))return '';
-  return date.toLocaleDateString(undefined,{month:'short',day:'numeric'});
+  return !date||Number.isNaN(date.getTime())?'':date.toLocaleDateString(undefined,{month:'short',day:'numeric'});
 }
+function inventoryBrowserStock(product){
+  if(product?.manage_stock&&product.stock_quantity!==null&&product.stock_quantity!==undefined)return `${product.stock_quantity} in stock`;
+  return String(product?.stock_status||'Stock status unavailable').replace(/_/g,' ');
+}
+
 function ensureInventoryBrowser(){
   const main=document.querySelector('main');if(!main)return null;
   let screen=document.getElementById('inventory-browser');
   if(screen)return screen;
   screen=document.createElement('section');
-  screen.id='inventory-browser';
-  screen.className='screen';
+  screen.id='inventory-browser';screen.className='screen';
   screen.innerHTML=`
     <div class="ib-head">
       <button class="back" id="inventoryBrowserBack">‹</button>
@@ -70,105 +65,91 @@ function ensureInventoryBrowser(){
       <button class="btn secondary compact" id="inventoryBrowserRefresh">↻ Refresh</button>
     </div>
     <div class="ib-tabs" id="inventoryBrowserTabs">
-      <button data-view="all">All Inventory</button>
-      <button data-view="new">New</button>
-      <button data-view="used">Used</button>
-      <button data-view="scratch">Scratch & Dent</button>
-      <button data-view="week">Added This Week</button>
+      <button data-view="all">All Inventory</button><button data-view="new">New</button><button data-view="used">Used</button><button data-view="scratch">Scratch & Dent</button><button data-view="week">Added This Week</button>
     </div>
     <div class="card ib-toolbar">
       <div class="field"><label>Search this inventory</label><input id="inventoryBrowserSearch" type="search" placeholder="Search name, model / SKU, or category"></div>
+      <div class="field ib-status-field"><label>Website status</label><select id="inventoryBrowserStatus"><option value="publish">Published</option><option value="draft">Draft</option><option value="pending">Pending</option><option value="private">Private</option><option value="any">All</option></select></div>
       <div class="ib-summary"><strong id="inventoryBrowserCount">0</strong><span id="inventoryBrowserCountLabel">products</span></div>
     </div>
-    <div id="inventoryBrowserNotice"></div>
+    <div id="inventoryAccess"></div><div id="inventoryBrowserNotice"></div>
+    <details class="card ib-tools"><summary>Inventory tools</summary><div><button class="btn secondary compact" id="lpeFillDescriptions">✨ Fill Missing Descriptions</button><button class="btn secondary compact" id="lpeCleanTitles">🧹 Clean Retailer Names</button></div></details>
     <div id="inventoryBrowserGrid" class="ib-grid"></div>`;
   main.appendChild(screen);
-  screen.querySelector('#inventoryBrowserBack').onclick=()=>show('dashboard');
-  screen.querySelector('#inventoryBrowserRefresh').onclick=()=>openInventoryBrowser(inventoryBrowserView,{refresh:true});
+  screen.querySelector('#inventoryBrowserBack').onclick=()=>show(inventoryBrowserOrigin||'dashboard');
+  screen.querySelector('#inventoryBrowserRefresh').onclick=()=>loadInventoryProducts({status:inventoryBrowserStatus,force:true}).catch(()=>{}).finally(renderInventoryBrowser);
   screen.querySelector('#inventoryBrowserSearch').oninput=event=>{inventoryBrowserQuery=event.target.value;renderInventoryBrowser();};
-  screen.querySelectorAll('[data-view]').forEach(button=>button.onclick=()=>openInventoryBrowser(button.dataset.view));
+  screen.querySelector('#inventoryBrowserStatus').onchange=async event=>{
+    inventoryBrowserStatus=event.target.value;renderInventoryBrowser();
+    try{await loadInventoryProducts({status:inventoryBrowserStatus});}catch{}
+    renderInventoryBrowser();
+  };
+  screen.querySelectorAll('[data-view]').forEach(button=>button.onclick=()=>{inventoryBrowserView=button.dataset.view;renderInventoryBrowser();});
   return screen;
 }
+
 function inventoryBrowserCard(product){
-  const categories=inventoryCategoryNames(product);
-  const image=String(product?.image||product?.images?.[0]?.src||'').trim();
-  const date=inventoryBrowserDate(product);
+  const categories=inventoryCategoryNames(product),image=String(product?.image||product?.images?.[0]?.src||'').trim(),date=inventoryBrowserDate(product);
   return `<article class="card ib-card" data-product-id="${Number(product?.id)||0}">
     <div class="ib-image">${image?`<img src="${escAttr(image)}" alt="${escAttr(product.name||'Appliance')}" onerror="this.closest('.ib-image').classList.add('missing');this.remove()">`:'<span>📦</span>'}</div>
-    <div class="ib-copy">
-      <div class="ib-tags">${categories.slice(0,2).map(category=>`<span>${escapeHtml(category)}</span>`).join('')}${date?`<time>Added ${escapeHtml(date)}</time>`:''}</div>
-      <strong>${escapeHtml(product?.name||'Untitled product')}</strong>
-      <small>Model / SKU: ${escapeHtml(product?.sku||'No SKU')}</small>
-    </div>
+    <div class="ib-copy"><div class="ib-tags"><span class="ib-status">${escapeHtml((product.status||'').toUpperCase())}</span>${categories.slice(0,2).map(category=>`<span>${escapeHtml(category)}</span>`).join('')}${date?`<time>Added ${escapeHtml(date)}</time>`:''}</div><strong>${escapeHtml(product?.name||'Untitled product')}</strong><small>Model / SKU: ${escapeHtml(product?.sku||'No SKU')}</small><small>${escapeHtml(inventoryBrowserStock(product))}</small></div>
     <div class="ib-price">${inventoryBrowserPrice(product)}</div>
-    <div class="ib-actions">
-      ${product?.permalink?`<a href="${escAttr(product.permalink)}" target="_blank" rel="noopener">View site ↗</a>`:''}
-      <button class="btn secondary compact ib-edit" data-id="${Number(product?.id)||0}">Edit Listing</button>
-    </div>
+    <div class="ib-actions">${product?.permalink?`<a href="${escAttr(product.permalink)}" target="_blank" rel="noopener">View site ↗</a>`:''}<button class="btn secondary compact ib-edit" data-id="${Number(product?.id)||0}">Edit Listing</button></div>
+    ${typeof lpeEditorMarkup==='function'?lpeEditorMarkup(product):''}
   </article>`;
 }
+
 function renderInventoryBrowser(){
   const screen=ensureInventoryBrowser();if(!screen)return;
   const view=INVENTORY_BROWSER_VIEWS[inventoryBrowserView]||INVENTORY_BROWSER_VIEWS.all;
   screen.querySelector('#inventoryBrowserEyebrow').textContent=view.eyebrow;
   screen.querySelector('#inventoryBrowserTitle').textContent=view.title;
   screen.querySelector('#inventoryBrowserDescription').textContent=view.description;
+  screen.querySelector('#inventoryBrowserStatus').value=inventoryBrowserStatus;
+  screen.querySelectorAll('#inventoryBrowserStatus option:not([value="publish"])').forEach(option=>option.disabled=!inventoryStoreState.supportsStatuses);
   screen.querySelectorAll('#inventoryBrowserTabs [data-view]').forEach(button=>button.classList.toggle('active',button.dataset.view===inventoryBrowserView));
 
   const products=inventoryBrowserProducts(),grid=screen.querySelector('#inventoryBrowserGrid'),notice=screen.querySelector('#inventoryBrowserNotice');
   screen.querySelector('#inventoryBrowserCount').textContent=products.length;
   screen.querySelector('#inventoryBrowserCountLabel').textContent=products.length===1?'product':'products';
-
-  if(opsDashboardState?.loading&&!opsDashboardState?.products?.length){
-    notice.innerHTML='';grid.innerHTML='<div class="card ib-empty"><strong>Loading inventory…</strong><p>Reading current website products.</p></div>';return;
-  }
-  if(opsDashboardState?.error&&!opsDashboardState?.products?.length){
-    notice.innerHTML=`<div class="note bad-note"><strong>Inventory could not load:</strong> ${escapeHtml(opsDashboardState.error)}</div>`;grid.innerHTML='';return;
-  }
-  notice.innerHTML='';
-  if(!products.length){
-    grid.innerHTML=`<div class="card ib-empty"><strong>No matching products</strong><p>${inventoryBrowserQuery?'Try a different search.':'There are no products in this inventory view right now.'}</p></div>`;
-    return;
-  }
+  if(inventoryStoreState.loading&&inventoryStoreState.loadingStatus===inventoryBrowserStatus&&!inventoryProducts({status:inventoryBrowserStatus}).length){notice.innerHTML='';grid.innerHTML='<div class="card ib-empty"><strong>Loading inventory…</strong><p>Reading current website products.</p></div>';return;}
+  if(inventoryStoreState.error&&!inventoryProducts({status:inventoryBrowserStatus}).length){notice.innerHTML=`<div class="note bad-note"><strong>Inventory could not load:</strong> ${escapeHtml(inventoryStoreState.error)}</div>`;grid.innerHTML='';return;}
+  notice.innerHTML=inventoryStoreState.source==='public-site'?'<div class="note"><strong>Read-only website connection:</strong> connect the WooCommerce API to edit listings or browse non-published statuses.</div>':'';
+  if(!products.length){grid.innerHTML=`<div class="card ib-empty"><strong>No matching products</strong><p>${inventoryBrowserQuery?'Try a different search.':'There are no products in this inventory view right now.'}</p></div>`;if(typeof lpeWireInventoryTools==='function')lpeWireInventoryTools();return;}
   grid.innerHTML=products.map(inventoryBrowserCard).join('');
-  grid.querySelectorAll('.ib-edit').forEach(button=>button.onclick=()=>inventoryBrowserEditListing(products.find(product=>Number(product.id)===Number(button.dataset.id))));
+  grid.querySelectorAll('.ib-edit').forEach(button=>button.onclick=()=>{
+    const id=Number(button.dataset.id);lpeOpenEditors.clear();lpeOpenEditors.add(id);renderInventoryBrowser();
+    screen.querySelector(`.ib-card[data-product-id="${id}"] .lpe-editor`)?.scrollIntoView({block:'nearest'});
+  });
+  grid.querySelectorAll('.ib-card').forEach(row=>{
+    const product=inventoryProductById(row.dataset.productId);
+    if(product&&typeof lpeWireEditor==='function')lpeWireEditor(row,product);
+  });
+  if(typeof lpeWireInventoryTools==='function')lpeWireInventoryTools();
+  window.premierRuntime?.emit('render:inventory-browser:after',{products,view:inventoryBrowserView,status:inventoryBrowserStatus});
 }
-async function inventoryBrowserEditListing(product){
-  if(!product)return;
-  if(typeof ensureLiveStoreScreen==='function')ensureLiveStoreScreen();
-  const query=String(product.sku||product.name||'').trim();
-  if(typeof liveStoreState!=='undefined'){
-    liveStoreState.query=query;
-    liveStoreState.status='publish';
-  }
-  const search=document.getElementById('livePriceSearch'),filter=document.getElementById('livePriceFilter');
-  if(search)search.value=query;
-  if(filter)filter.value='publish';
-  show('live-prices');
-  if(typeof loadLiveStorePrices==='function')await loadLiveStorePrices(true);
-}
-async function openInventoryBrowser(view='all',{refresh=false}={}){
+
+async function openInventoryBrowser(view='all',{refresh=false,status='publish',origin=currentScreen}={}){
+  if(origin&&origin!=='inventory-browser')inventoryBrowserOrigin=origin;
   inventoryBrowserView=INVENTORY_BROWSER_VIEWS[view]?view:'all';
+  inventoryBrowserStatus=inventoryStatus(status);
   inventoryBrowserQuery='';
   const screen=ensureInventoryBrowser();
-  if(screen){
-    const search=screen.querySelector('#inventoryBrowserSearch');if(search)search.value='';
-  }
-  show('inventory-browser');
-  renderInventoryBrowser();
-  if(typeof loadOperationsDashboard==='function'){
-    const stale=!opsDashboardState?.lastLoaded||Date.now()-opsDashboardState.lastLoaded>60000;
-    if(refresh||stale||!opsDashboardState?.products?.length)await loadOperationsDashboard(Boolean(refresh));
-  }
+  if(screen)screen.querySelector('#inventoryBrowserSearch').value='';
+  show('inventory-browser');renderInventoryBrowser();
+  try{await loadInventoryProducts({status:inventoryBrowserStatus,force:Boolean(refresh)});}catch{}
   renderInventoryBrowser();
 }
 window.openInventoryBrowser=openInventoryBrowser;
 
-window.premierRuntime?.on('render:operations-dashboard:after',()=>{
-  if(currentScreen==='inventory-browser')renderInventoryBrowser();
-});
-window.premierRuntime?.on('route:after',({to})=>{
-  if(to==='inventory-browser')renderInventoryBrowser();
+window.premierRuntime?.aliasRoute('live-prices','inventory-browser');
+window.premierRuntime?.on('inventory:load:after',()=>{if(currentScreen==='inventory-browser')renderInventoryBrowser();});
+window.premierRuntime?.on('inventory:product:updated',()=>{if(currentScreen==='inventory-browser')renderInventoryBrowser();});
+window.premierRuntime?.on('route:after',({to,requested})=>{
+  if(to!=='inventory-browser')return;
+  if(requested==='live-prices'||requested==='price-manager'){inventoryBrowserView='all';inventoryBrowserStatus='publish';inventoryBrowserQuery='';inventoryBrowserOrigin='dashboard';}
+  renderInventoryBrowser();
+  loadInventoryProducts({status:inventoryBrowserStatus}).catch(()=>{}).finally(renderInventoryBrowser);
 });
 
 ensureInventoryBrowser();

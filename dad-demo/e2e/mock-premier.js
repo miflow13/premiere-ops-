@@ -30,7 +30,7 @@ function productView(product){
     on_sale:Boolean(product.sale_price),
     stock_status:'instock',
     stock_quantity:product.stock_quantity??1,
-    manage_stock:true,
+    manage_stock:product.manage_stock!==false,
     categories:product.categories||[{id:1,name:'New Appliances'}],
     description:product.description||'',
     short_description:product.short_description||'',
@@ -50,8 +50,12 @@ class MockPremierBackend{
     this.revision=0;
     this.productId=1000;
     this.wooCalls=[];
+    this.productUpdateCalls=[];
     this.imageImports=[];
     this.shipmentFailuresRemaining=0;
+    this.productUpdateFailuresRemaining=0;
+    this.productUpdateDelayMs=0;
+    this.productUpdateTransform=null;
   }
 
   nextRevision(){
@@ -211,8 +215,10 @@ class MockPremierBackend{
 
     if(url.pathname==='/api/products'&&method==='GET'){
       const search=String(url.searchParams.get('search')||'').trim().toLowerCase();
+      const status=String(url.searchParams.get('status')||'publish').toLowerCase();
       let rows=[...this.products.values()].map(productView);
-      if(search)rows=rows.filter(product=>[product.name,product.sku].filter(Boolean).join(' ').toLowerCase().includes(search));
+      if(status!=='any')rows=rows.filter(product=>product.status===status);
+      if(search)rows=rows.filter(product=>[product.name,product.sku,...product.categories.map(category=>category.name)].filter(Boolean).join(' ').toLowerCase().includes(search));
       return json(route,200,{
         configured:true,
         writable:true,
@@ -223,21 +229,25 @@ class MockPremierBackend{
       });
     }
 
-    if(url.pathname==='/api/price'&&method==='POST'){
-      const body=JSON.parse(request.postData()||'{}');
-      const sku=String(body.model||'').toUpperCase();
-      const product=this.products.get(sku)||[...this.products.values()].find(p=>Number(p.id)===Number(body.product_id));
-      if(!product)return json(route,404,{error:'Product not found'});
-      product.regular_price=body.regular_price??'';
-      product.sale_price=body.sale_price??'';
-      this.products.set(product.sku,product);
-      return json(route,200,{...productView(product),live:true});
-    }
-
     if(url.pathname==='/api/product'&&method==='POST'){
       const body=JSON.parse(request.postData()||'{}');
+      this.productUpdateCalls.push(structuredClone(body));
+      if(this.productUpdateDelayMs>0)await new Promise(resolve=>setTimeout(resolve,this.productUpdateDelayMs));
+      if(this.productUpdateFailuresRemaining>0){
+        this.productUpdateFailuresRemaining-=1;
+        return json(route,503,{error:'Temporary WooCommerce update failure'});
+      }
       const product=[...this.products.values()].find(p=>Number(p.id)===Number(body.product_id))||this.products.get(String(body.model||'').toUpperCase());
       if(!product)return json(route,404,{error:'Product not found'});
+      for(const key of ['regular_price','sale_price']){
+        if(!Object.hasOwn(body,key))continue;
+        const value=String(body[key]??'').trim();
+        if(value!==''&&(!Number.isFinite(Number(value))||Number(value)<0))return json(route,400,{error:`${key==='regular_price'?'Regular':'Sale'} price must be blank or a non-negative number.`});
+      }
+      if(Object.hasOwn(body,'stock_quantity')){
+        if(product.manage_stock===false)return json(route,409,{error:'Quantity cannot be changed because WooCommerce stock management is off for this product.'});
+        if(!Number.isInteger(body.stock_quantity)||body.stock_quantity<0)return json(route,400,{error:'Quantity must be a non-negative whole number.'});
+      }
       if(Array.isArray(body.images)){
         const invalid=body.images.find(image=>{
           const src=String(image?.src||'').trim();
@@ -249,7 +259,11 @@ class MockPremierBackend{
       }
       if(Object.hasOwn(body,'name'))product.name=String(body.name||'').trim();
       if(Object.hasOwn(body,'description')){product.description=String(body.description||'');product.overview=product.description;}
+      if(Object.hasOwn(body,'regular_price'))product.regular_price=String(body.regular_price??'');
+      if(Object.hasOwn(body,'sale_price'))product.sale_price=String(body.sale_price??'');
+      if(Object.hasOwn(body,'stock_quantity'))product.stock_quantity=body.stock_quantity;
       if(Array.isArray(body.images))product.images=body.images.map(image=>image.src||image).filter(Boolean);
+      if(typeof this.productUpdateTransform==='function')Object.assign(product,this.productUpdateTransform(structuredClone(body),structuredClone(product))||{});
       return json(route,200,{live:true,product:productView(product)});
     }
 

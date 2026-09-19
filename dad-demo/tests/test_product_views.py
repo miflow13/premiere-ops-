@@ -48,6 +48,30 @@ class ProductViewParsingTests(unittest.TestCase):
         }
         self.assertEqual(products_api._overview(item), "")
 
+    def test_product_update_returns_complete_canonical_view(self):
+        view = product_api.product_view({
+            "id": 42,
+            "name": "Range",
+            "sku": "R42",
+            "status": "draft",
+            "regular_price": "999",
+            "sale_price": "799",
+            "price": "799",
+            "on_sale": True,
+            "stock_quantity": 0,
+            "manage_stock": True,
+            "categories": [{"id": 5, "name": "Scratch & Dent"}],
+            "description": "<h3>Product Overview</h3><p>Updated overview.</p>",
+            "images": [{"id": 8, "src": "https://store.test/media/range.jpg"}],
+            "date_created": "2026-09-01T10:00:00",
+            "date_modified": "2026-09-19T10:00:00",
+        })
+        self.assertEqual(view["stock_quantity"], 0)
+        self.assertTrue(view["on_sale"])
+        self.assertEqual(view["categories"], [{"id": 5, "name": "Scratch & Dent"}])
+        self.assertEqual(view["image"], "https://store.test/media/range.jpg")
+        self.assertEqual(view["date_modified"], "2026-09-19T10:00:00")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -163,7 +163,7 @@ function renderCompletedManifestRecord(row){
     </div>
     <div class="mh-record-list">${products.map(product=>`<article class="card mh-record-product"><div><div class="eyebrow">${escapeHtml(product.brand||'Appliance')}</div><strong>${escapeHtml(product.title)}</strong><span>Model # ${escapeHtml(product.model)} · ${product.qty} unit${product.qty===1?'':'s'}</span></div><div class="mh-record-prices"><span>Retail / MSRP <b>${money(product.retail)}</b></span><span>Premier price <b>${money(product.premier)}</b></span></div></article>`).join('')}</div>
     <div class="card mh-record-note"><strong>Shipment record locked</strong><p>This snapshot cannot be resumed, researched again, repriced, or reopened. Edit the live listing from Website Inventory instead.</p></div>`;
-  body.querySelector('#historyRecordWebsite').onclick=()=>show('live-prices');
+  body.querySelector('#historyRecordWebsite').onclick=()=>openInventoryBrowser('all');
   body.querySelector('#historyRecordHistory').onclick=()=>show('history');
 }
 async function viewCompletedManifestRecord(id){
@@ -210,7 +210,7 @@ function renderManifestHistory({refresh=true}={}){
     return;
   }
   list.innerHTML=rows.map(row=>{const complete=manifestRowComplete(row);return `<article class="card mh-card ${complete?'mh-complete':''}" data-manifest-id="${escAttr(row.id)}"><div class="mh-card-main">${complete?'<span class="mh-complete-check" aria-label="Completed">✓</span>':''}<div><div class="eyebrow">${escapeHtml(historyStatus(row))}</div><strong>${escapeHtml(row.shipmentName||'Shipment')}</strong><span>${row.units||0} appliances · ${row.models||0} models · ${money(row.totalMsrp||0)} MSRP</span><small>${complete?'Completed':'Last saved'} ${new Date((row.snapshot?.workflow?.completedAt||row.snapshot?.workflow?.syncedAt||row.savedAt)).toLocaleString()} · ${escapeHtml(row.progress?.label||'')}</small></div></div><div class="mh-actions">${complete?'<button class="btn secondary mh-site">Website Inventory</button>':''}<button class="btn secondary mh-open" data-id="${escAttr(row.id)}" data-complete="${complete?'1':'0'}">${complete?'View Record':'Open'}</button><button class="btn danger mh-delete" data-id="${escAttr(row.id)}" data-name="${escAttr(row.shipmentName||'Shipment')}">Delete</button></div></article>`;}).join('');
-  list.querySelectorAll('.mh-site').forEach(btn=>btn.onclick=()=>show('live-prices'));
+  list.querySelectorAll('.mh-site').forEach(btn=>btn.onclick=()=>openInventoryBrowser('all'));
   list.querySelectorAll('.mh-open').forEach(btn=>btn.onclick=()=>btn.dataset.complete==='1'?viewCompletedManifestRecord(btn.dataset.id):resumeManifest(btn.dataset.id));
   list.querySelectorAll('.mh-delete').forEach(btn=>btn.onclick=()=>deleteManifest(btn.dataset.id,btn.dataset.name));
   window.premierRuntime?.emit('render:history:after',{rows,refresh});
@@ -315,27 +315,7 @@ function refreshPersistenceControls(){
   if(historyBtn)historyBtn.textContent=historyCount?`History (${historyCount})`:'History';
   window.premierRuntime?.emit('persistence:controls:after',{complete,historyCount});
 }
-function wooProductId(model){return state?.websiteDrafts?.[model]?.id||state?.priceSync?.[model]?.id||null;}
-async function syncWebsitePrice(model,regularPrice,salePrice,button=null){
-  const g=groups().find(x=>x.model===model);if(!g)throw new Error('Model is not in this manifest');
-  const regular=regularPrice===''?null:Number(regularPrice),sale=salePrice===''?null:Number(salePrice);
-  if(regular!==null&&(!Number.isFinite(regular)||regular<0))throw new Error('Retail price is invalid');if(sale!==null&&(!Number.isFinite(sale)||sale<0))throw new Error('Premier price is invalid');
-  if(button){button.disabled=true;button.textContent='Updating…';}
-  try{
-    const response=await fetch('/api/price',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model,product_id:wooProductId(model),regular_price:regular,sale_price:sale})}),result=await response.json();
-    if(!response.ok||result.error)throw new Error(result.error||`WooCommerce error ${response.status}`);
-    g.indexes.forEach(i=>{state.units[i].retail=regular;state.units[i].premier=sale;});state.priceSync=state.priceSync||{};state.priceSync[model]={...result,syncedAt:new Date().toISOString(),regular_price:regular,sale_price:sale};
-    if(result.id){state.websiteDrafts=state.websiteDrafts||{};state.websiteDrafts[model]={...(state.websiteDrafts[model]||{}),id:result.id,permalink:result.permalink,live:result.live};}
-    save();return result;
-  }finally{if(button){button.disabled=false;button.textContent='Update Website';}}
-}
-function renderWebsitePriceManager(){
-  if(!state?.units?.length)return;const list=document.getElementById('websitePriceList'),gs=groups();document.getElementById('wpmStatus').textContent=`${gs.length} model${gs.length===1?'':'s'} available`;
-  list.innerHTML=gs.map(g=>{const data=listingData(g),u=state.units[g.indexes[0]],sync=state.priceSync?.[g.model],published=state.websiteDrafts?.[g.model],label=sync?.live?'✓ Synced to website':sync?.demo?'Demo sync only':published?.id?'On website':'Not synced yet';return `<article class="card wpm-row"><div class="wpm-product"><div class="eyebrow">${escapeHtml(data.brand||g.item)}</div><strong>${escapeHtml(data.title)}</strong><span>Model / SKU ${escapeHtml(g.model)} · ${g.qty} unit${g.qty===1?'':'s'}</span><small>${escapeHtml(label)}${sync?.syncedAt?` · ${new Date(sync.syncedAt).toLocaleString()}`:''}</small></div><label><span>Retail / MSRP</span><div class="money"><i>$</i><input class="wpm-retail" data-model="${escAttr(g.model)}" inputmode="decimal" value="${u.retail??g.msrp??''}"></div></label><label><span>Premier price</span><div class="money"><i>$</i><input class="wpm-sale" data-model="${escAttr(g.model)}" inputmode="decimal" value="${u.premier??''}"></div></label><button class="btn primary wpm-sync" data-model="${escAttr(g.model)}">Update Website</button></article>`;}).join('');
-  list.querySelectorAll('.wpm-sync').forEach(btn=>btn.onclick=async()=>{const row=btn.closest('.wpm-row'),model=btn.dataset.model,regular=row.querySelector('.wpm-retail').value.trim(),sale=row.querySelector('.wpm-sale').value.trim();try{const result=await syncWebsitePrice(model,regular,sale,btn);toast(result.live?'Website price updated':'Demo price update saved');renderWebsitePriceManager();}catch(error){toast(error.message);}});
-  document.getElementById('syncAllPrices').onclick=async()=>{const rows=[...list.querySelectorAll('.wpm-row')],button=document.getElementById('syncAllPrices');button.disabled=true;button.textContent='Syncing…';let errors=0,cursor=0;async function worker(){while(cursor<rows.length){const row=rows[cursor++],model=row.querySelector('.wpm-sync').dataset.model;try{await syncWebsitePrice(model,row.querySelector('.wpm-retail').value.trim(),row.querySelector('.wpm-sale').value.trim());}catch{errors++;}}}await Promise.all(Array.from({length:Math.min(4,rows.length)},()=>worker()));button.disabled=false;button.textContent='Sync All Prices';renderWebsitePriceManager();toast(errors?`${errors} price update${errors===1?'':'s'} failed`:'Website prices updated');};
-}
-window.premierRuntime?.aliasRoute('price-manager','live-prices');
+window.premierRuntime?.aliasRoute('price-manager','inventory-browser');
 window.premierRuntime?.on('route:after',({to})=>{
   ensurePersistenceScreens();
   if(to==='history')renderManifestHistory();
