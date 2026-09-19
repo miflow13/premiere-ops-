@@ -40,6 +40,7 @@ _RETAILER_SUFFIXES = (
     "Build.com",
     "Ferguson",
     "Wayfair",
+    "Consumer Reports",
 )
 
 _RETAILER_DOMAINS = (
@@ -89,6 +90,10 @@ _SEO_TAIL_RE = re.compile(
     r")\s*$",
     re.I,
 )
+_EDITORIAL_TAIL_RE = re.compile(
+    r"\s+(?:product\s+)?(?:review|reviews|ratings?|test results?)\s*$",
+    re.I,
+)
 
 _DESCRIPTION_NOISE = re.compile(
     r"\b(?:"
@@ -107,6 +112,11 @@ _DESCRIPTION_NOISE = re.compile(
     re.I,
 )
 _DESCRIPTION_URL = re.compile(r"(?:https?://|www\.|\b[A-Z0-9.-]+\.(?:com|net|org)\b)", re.I)
+_DESCRIPTION_EDITORIAL_NOISE = re.compile(
+    r"\b(?:consumer reports?|cr(?:'|’)?s\s+suggested|review score|test score|"
+    r"predicted reliability|owner satisfaction|lab(?:oratory)? test)\b",
+    re.I,
+)
 
 
 def _plain_text(value):
@@ -132,6 +142,7 @@ def clean_product_title(value, max_length=240):
         title = _SUFFIX_RE.sub("", title).strip()
         title = _DOMAIN_RE.sub("", title).strip()
         title = _SEO_TAIL_RE.sub("", title).strip()
+        title = _EDITORIAL_TAIL_RE.sub("", title).strip()
         title = re.sub(r"\s*(?:\||[-–—]|•|:)\s*$", "", title).strip()
 
     # Collapse accidental duplicate title halves such as
@@ -157,14 +168,29 @@ def clean_product_description(value, max_length=1600):
 
     # Preserve sentence-shaped product copy while dropping obvious navigation,
     # advertising, retailer and transactional fragments.
-    pieces = re.split(r"(?<=[.!?])\s+|\s*[|•]\s*", text)
+    pieces = [p for p in re.split(r"(?<=[.!?])\s+|\s*[|•]\s*", text) if p.strip()]
+
+    # Review/test sites often expose a specification table as flattened prose,
+    # e.g. "Total usable capacity: ... Fridge usable capacity: ...". That is
+    # useful evidence for specs, but it is not a customer-facing description.
+    structured = [
+        p for p in pieces
+        if re.match(r"^[A-Za-z][A-Za-z0-9 /&()'’.-]{2,55}:\s*\S+", p.strip())
+    ]
+    if len(structured) >= 3 and len(structured) * 2 >= len(pieces):
+        return ""
+
     kept = []
     seen = set()
     for piece in pieces:
         piece = re.sub(r"\s+", " ", piece).strip(" -–—|•:")
         if len(piece) < 18:
             continue
-        if _DESCRIPTION_NOISE.search(piece) or _DESCRIPTION_URL.search(piece):
+        if (
+            _DESCRIPTION_NOISE.search(piece)
+            or _DESCRIPTION_URL.search(piece)
+            or _DESCRIPTION_EDITORIAL_NOISE.search(piece)
+        ):
             continue
 
         # Retailer names in a description are usually attribution/SEO copy,

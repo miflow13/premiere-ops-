@@ -10,7 +10,7 @@ const PREMIER_RETAILER_TITLE_SUFFIXES=[
   "Best Buy","Warners' Stellian","Warners Stellian","Designer Appliances",
   "Airport Home Appliance","Airport Appliance","U.S. Appliance","US Appliance",
   "Grand Appliance & TV","Grand Appliance and TV","Grand Appliance",
-  "Appliance Factory","BrandsMart USA","ABC Warehouse","Build.com","Ferguson","Wayfair"
+  "Appliance Factory","BrandsMart USA","ABC Warehouse","Build.com","Ferguson","Wayfair","Consumer Reports"
 ];
 function cleanRetailTitleText(value){
   let title=String(value??'').replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim();
@@ -37,6 +37,7 @@ function cleanRetailTitleText(value){
     }
     title=title
       .replace(/\s*(?:\||[-–—]|•|:)\s*(?:shop(?:\s+online)?|buy(?:\s+online)?|best price|sale|free shipping|free delivery|appliance deals?|product page)\s*$/i,'')
+      .replace(/\s+(?:product\s+)?(?:review|reviews|ratings?|test results?)\s*$/i,'')
       .replace(/\s*(?:\||[-–—]|•|:)\s*$/,'')
       .trim();
     if(title===before)break;
@@ -58,9 +59,12 @@ function cleanListingText(value){
 }
 function cleanListingDescription(value){
   const text=cleanListingText(value);if(!text)return '';
-  const bad=/\b(?:add to cart|add to wishlist|buy now|shop now|shop all|free shipping|free delivery|financing available|monthly payments?|price match|sign in|sign up|my account|contact us|find a store|live chat|read reviews?|write a review|privacy policy|cookie policy|proceed to checkout|order status|sponsored|advertisement)\b/i;
+  const bad=/\b(?:add to cart|add to wishlist|buy now|shop now|shop all|free shipping|free delivery|financing available|monthly payments?|price match|sign in|sign up|my account|contact us|find a store|live chat|read reviews?|write a review|privacy policy|cookie policy|proceed to checkout|order status|sponsored|advertisement|consumer reports?|cr(?:'|’)?s\s+suggested|review score|test score|predicted reliability|owner satisfaction|lab(?:oratory)? test)\b/i;
+  const rawParts=text.split(/(?<=[.!?])\s+|\s*[|•]\s*/).filter(piece=>piece.trim());
+  const structured=rawParts.filter(piece=>/^[A-Za-z][A-Za-z0-9 /&()'’.-]{2,55}:\s*\S+/.test(piece.trim()));
+  if(structured.length>=3&&structured.length*2>=rawParts.length)return '';
   const seen=new Set(),parts=[];
-  text.split(/(?<=[.!?])\s+|\s*[|•]\s*/).forEach(piece=>{
+  rawParts.forEach(piece=>{
     piece=piece.replace(/\s+/g,' ').trim();
     if(piece.length<18||bad.test(piece)||/https?:\/\/|www\./i.test(piece))return;
     if(PREMIER_RETAILER_TITLE_SUFFIXES.some(name=>new RegExp('\\b'+regexEscape(name)+'\\b','i').test(piece)))return;

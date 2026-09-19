@@ -109,10 +109,28 @@ async function lpeUseWebsitePhoto(product,url,status=null,button=null){
   const src=String(url||'').trim();
   if(!/^https?:\/\//i.test(src)){toast('That photo URL is not valid.');return;}
   if(button){button.disabled=true;button.querySelector('span')&&(button.querySelector('span').textContent='Saving…');}
-  if(status)status.textContent='Updating website photo only…';
+  let cached=null;
   try{
-    const existing=lpeImages(product).filter(image=>String(image.src||'').trim()!==src);
-    const images=[{src},...existing.map(image=>image.id?{id:image.id}:{src:image.src})].slice(0,12);
+    if(status)status.textContent='Preparing searched photo for the website…';
+    const cacheResponse=await fetch('/api/images',{
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({
+        source_url:src,
+        filename:`${product.sku||product.id||'product'}-searched-photo`
+      })
+    });
+    cached=await cacheResponse.json();
+    if(!cacheResponse.ok||cached.error)throw new Error(cached.error||`Could not prepare photo (${cacheResponse.status})`);
+    const stableSrc=String(cached.url||'').trim();
+    if(!/^https?:\/\//i.test(stableSrc))throw new Error('Prepared photo URL is invalid.');
+
+    if(status)status.textContent='Updating website photo only…';
+    const existing=lpeImages(product).filter(image=>{
+      const current=String(image.src||'').trim();
+      return current&&current!==src&&current!==stableSrc;
+    });
+    const images=[{src:stableSrc},...existing.map(image=>image.id?{id:image.id}:{src:image.src})].slice(0,12);
     const response=await fetch('/api/product',{
       method:'POST',
       headers:{'Content-Type':'application/json'},
@@ -129,6 +147,9 @@ async function lpeUseWebsitePhoto(product,url,status=null,button=null){
     renderLiveStoreRows();
     toast('Website photo updated ✓');
   }catch(error){
+    if(cached?.id){
+      fetch('/api/images?id='+encodeURIComponent(cached.id),{method:'DELETE'}).catch(()=>{});
+    }
     const message=error.message||'Could not update website photo';
     if(status)status.textContent=message;
     if(button){button.disabled=false;button.querySelector('span')&&(button.querySelector('span').textContent='Use This Photo');}
