@@ -6,7 +6,7 @@ Premier Intake intentionally loads a small core plus enhancement scripts. New wo
 
 | Area | Owner | Responsibility |
 | --- | --- | --- |
-| Core state, routing, importer | `app.js` | Base screens, manifest state, core render functions |
+| Core state, routing, importer | `app.js` | Base screens, manifest state, browser Back/Forward history, core render functions |
 | Lifecycle hooks | `runtime.js` | Before/after/guard events used by enhancements |
 | Guided shipment workflow | `streamlined-v2.js` | Current shipment steps, completion, WooCommerce final sync |
 | Product research/details | `product-details-v3.js` | Research orchestration and Product Details rendering |\n| Exact-model image research | `image-research.js` | Shared photo-only lookup used by manual items and Website Inventory |
@@ -21,7 +21,7 @@ Premier Intake intentionally loads a small core plus enhancement scripts. New wo
 
 ## Rules for future changes
 
-- Prefer `premierRuntime` hooks over replacing global functions.
+- Prefer `premierRuntime` hooks over replacing global functions.\n- Screen changes belong in `show()` so browser history entries stay correct; do not call `history.pushState()` from feature modules.
 - Keep dashboard business calculations in `operations-dashboard.js` / `dashboard-insights.js`; keep Dashboard V2 focused on presentation.
 - Add inventory browse filters to `inventory-browser.js`; do not create separate page implementations for each inventory condition.
 - Keep Dashboard V2 CSS out of JavaScript.
