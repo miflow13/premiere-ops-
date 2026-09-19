@@ -1,10 +1,14 @@
 from http.server import BaseHTTPRequestHandler
 import base64
+import ipaddress
 import json
 import os
 import re
+import socket
 import sys
+import urllib.error
 import urllib.parse
+import urllib.request
 import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
@@ -14,6 +18,73 @@ from db import configured, connect, ensure_schema
 MAX_BODY = 4 * 1024 * 1024
 MAX_IMAGE = 3 * 1024 * 1024
 ALLOWED_TYPES = {"image/jpeg", "image/png", "image/webp"}
+
+
+def _public_image_url(value):
+    try:
+        parsed = urllib.parse.urlparse(str(value or "").strip())
+        if parsed.scheme not in {"http", "https"}:
+            return False
+        host = (parsed.hostname or "").lower().rstrip(".")
+        if not host or host == "localhost" or host.endswith(".local"):
+            return False
+        addresses = []
+        try:
+            addresses.append(ipaddress.ip_address(host))
+        except ValueError:
+            try:
+                for info in socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM):
+                    addresses.append(ipaddress.ip_address(info[4][0]))
+            except OSError:
+                return False
+        for address in addresses:
+            if (
+                address.is_private
+                or address.is_loopback
+                or address.is_link_local
+                or address.is_reserved
+                or address.is_multicast
+                or address.is_unspecified
+            ):
+                return False
+        return bool(addresses)
+    except Exception:
+        return False
+
+
+class _SafeImageRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not _public_image_url(newurl):
+            raise ValueError("Image source redirected to a blocked location.")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _download_source_image(source_url):
+    source_url = str(source_url or "").strip()
+    if not _public_image_url(source_url):
+        raise ValueError("Image source must be a public HTTP(S) URL.")
+    req = urllib.request.Request(
+        source_url,
+        headers={
+            "User-Agent": "PremierIntake/1.0",
+            "Accept": "image/jpeg,image/png,image/webp,image/*;q=0.8",
+        },
+    )
+    opener = urllib.request.build_opener(_SafeImageRedirect())
+    with opener.open(req, timeout=10) as resp:
+        final_url = resp.geturl()
+        if not _public_image_url(final_url):
+            raise ValueError("Image source resolved to a blocked location.")
+        content_type = str(resp.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+        if content_type not in ALLOWED_TYPES:
+            raise ValueError("The searched photo is not a supported JPEG, PNG, or WebP image.")
+        raw = resp.read(MAX_IMAGE + 1)
+    if not raw:
+        raise ValueError("The searched photo returned no image data.")
+    if len(raw) > MAX_IMAGE:
+        raise ValueError("The searched photo is larger than 3 MB.")
+    return raw, content_type
+
 
 
 def public_url(headers, image_id):
@@ -93,16 +164,20 @@ class handler(BaseHTTPRequestHandler):
             if length <= 0 or length > MAX_BODY:
                 return self._json(413, {"error": "Image upload is too large."})
             payload = json.loads(self.rfile.read(length) or b"{}")
+            source_url = str(payload.get("source_url") or "").strip()
             data_url = str(payload.get("data_url") or "")
-            match = re.match(r"^data:(image/(?:jpeg|png|webp));base64,(.+)$", data_url, re.I | re.S)
-            if not match:
-                return self._json(400, {"error": "Upload a JPEG, PNG, or WebP image."})
-            content_type = match.group(1).lower()
-            if content_type not in ALLOWED_TYPES:
-                return self._json(400, {"error": "Unsupported image type."})
-            raw = base64.b64decode(match.group(2), validate=True)
-            if not raw or len(raw) > MAX_IMAGE:
-                return self._json(413, {"error": "Image must be under 3 MB after processing."})
+            if source_url:
+                raw, content_type = _download_source_image(source_url)
+            else:
+                match = re.match(r"^data:(image/(?:jpeg|png|webp));base64,(.+)$", data_url, re.I | re.S)
+                if not match:
+                    return self._json(400, {"error": "Upload a JPEG, PNG, or WebP image."})
+                content_type = match.group(1).lower()
+                if content_type not in ALLOWED_TYPES:
+                    return self._json(400, {"error": "Unsupported image type."})
+                raw = base64.b64decode(match.group(2), validate=True)
+                if not raw or len(raw) > MAX_IMAGE:
+                    return self._json(413, {"error": "Image must be under 3 MB after processing."})
             image_id = uuid.uuid4().hex
             filename = str(payload.get("filename") or "product-photo")[:180]
             with connect() as conn:
