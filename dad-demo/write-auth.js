@@ -22,7 +22,7 @@ function waRender(){
   const bar=waEnsureUi();if(!bar)return;
   const connected=inventoryStoreState?.source==='woocommerce-api',writable=Boolean(inventoryStoreState?.writable);
   if(!connected){bar.innerHTML='<div><div class="eyebrow">Website editing</div><strong>WooCommerce connection required</strong><span>Inventory is read only until WooCommerce is connected.</span></div>';return;}
-  if(!writable){bar.innerHTML='<div><div class="eyebrow">Website editing</div><strong>Live editing is locked by the server</strong><span>Set WC_WRITE_ENABLED=true when live changes are ready.</span></div>';return;}
+  if(!writable){bar.innerHTML='<div><div class="eyebrow">Safe testing mode</div><strong>✓ WooCommerce is read only</strong><span>You can test the full manifest workflow and save History. Nothing can be published or changed on the live website.</span></div>';return;}
   if(!writeAuthState.authenticated){
     bar.innerHTML='<div><div class="eyebrow">Website editing</div><strong>Session expired</strong><span>Sign in again before changing the website.</span></div><button class="btn primary compact" id="waSignInAgain">Sign In</button>';
     bar.querySelector('#waSignInAgain').onclick=()=>window.premierRequireLogin?.('Sign in again to edit the website.');return;
