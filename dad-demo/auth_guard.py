@@ -92,8 +92,22 @@ def production_read_only():
     return override not in {"1", "true", "yes", "on"}
 
 
+def wc_write_flag_enabled():
+    raw = os.getenv("WC_WRITE_ENABLED", "").strip().lower()
+    return raw in {"1", "true", "yes", "on"}
+
+
+def listing_write_enabled():
+    """Allow signed-in Website Inventory maintenance when the Woo write flag is enabled.
+
+    This intentionally does not use the production shipment-write override. It keeps
+    routine listing maintenance available while the manifest publishing path can
+    remain in safe testing mode.
+    """
+    return wc_write_flag_enabled()
+
+
 def write_enabled():
     if production_read_only():
         return False
-    raw = os.getenv("WC_WRITE_ENABLED", "").strip().lower()
-    return raw in {"1", "true", "yes", "on"}
+    return wc_write_flag_enabled()
