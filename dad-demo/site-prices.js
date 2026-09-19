@@ -65,6 +65,21 @@ function inventoryApplyServerProduct(product){
   return next;
 }
 
+function inventoryRemoveProduct(id){
+  id=Number(id)||0;
+  if(!id)return null;
+  const previous=inventoryStoreState.records.get(id)||null;
+  inventoryStoreState.records.delete(id);
+  for(const [status,ids] of inventoryStoreState.idsByStatus){
+    if(!ids.includes(id))continue;
+    inventoryStoreState.idsByStatus.set(status,ids.filter(value=>value!==id));
+    const total=inventoryStoreState.totalByStatus.get(status);
+    if(Number.isFinite(total))inventoryStoreState.totalByStatus.set(status,Math.max(0,total-1));
+  }
+  window.premierRuntime?.emit('inventory:product:removed',{product:previous,id});
+  return previous;
+}
+
 async function loadInventoryProducts({status='publish',force=false}={}){
   status=inventoryStatus(status);
   const loadedAt=inventoryStoreState.loadedAt.get(status)||0;
@@ -125,4 +140,5 @@ window.inventoryIndexProducts=inventoryIndexProducts;
 window.inventoryProducts=inventoryProducts;
 window.inventoryProductById=inventoryProductById;
 window.inventoryApplyServerProduct=inventoryApplyServerProduct;
+window.inventoryRemoveProduct=inventoryRemoveProduct;
 window.loadInventoryProducts=loadInventoryProducts;
