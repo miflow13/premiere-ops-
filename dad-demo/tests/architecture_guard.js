@@ -28,6 +28,17 @@ const mediaRewrite=(vercel.rewrites||[]).find(rule=>rule.source==='/media/:image
 if(!mediaRewrite||mediaRewrite.destination!=='/api/images?id=:image'){
   failures.push('vercel.json: /media/:image must rewrite to /api/images?id=:image for WooCommerce-compatible image URLs');
 }
+const aiShowcaseIndex=localScripts.indexOf('ai-showcase.js');
+const photoFlowIndex=localScripts.indexOf('photo-flow-v2.js');
+if(aiShowcaseIndex<0){
+  failures.push('access-gate.js: ai-showcase.js must be loaded for the AI product photo workflow');
+}
+if(aiShowcaseIndex>=0&&photoFlowIndex>=0&&aiShowcaseIndex<photoFlowIndex){
+  failures.push('access-gate.js: ai-showcase.js must load after photo-flow-v2.js so it owns the final main-photo handler');
+}
+if(!fs.existsSync(path.join(root,'api','showcase.py'))){
+  failures.push('api/showcase.py: AI showcase endpoint must exist');
+}
 const imageResearchIndex=localScripts.indexOf('image-research.js');
 if(imageResearchIndex<0){
   failures.push('access-gate.js: shared image-research.js must be loaded');
