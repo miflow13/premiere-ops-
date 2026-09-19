@@ -58,19 +58,21 @@ function dv2Actions(){
   });
 }
 function dv2Metric(icon,value,label,note,go){
-  return '<button class="card dv2-metric" '+(go?'data-go="'+go+'"':'')+'><span>'+icon+'</span><div><strong>'+escapeHtml(String(value))+'</strong><b>'+escapeHtml(label)+'</b><small>'+escapeHtml(note)+'</small></div></button>';
+  const attr=go?.startsWith('inventory:')?'data-inventory-view="'+go.split(':')[1]+'"':go?'data-go="'+go+'"':'';
+  return '<button class="card dv2-metric" '+attr+'><span>'+icon+'</span><div><strong>'+escapeHtml(String(value))+'</strong><b>'+escapeHtml(label)+'</b><small>'+escapeHtml(note)+'</small></div></button>';
 }
 function dv2Metrics(){
   const w=document.getElementById('dv2Metrics');if(!w)return;const m=typeof opsMetrics==='function'?opsMetrics():{onSale:[],publishedThisWeek:[]};
   const products=Number(opsDashboardState?.total)||opsDashboardState?.products?.length||0,connected=opsDashboardState?.source==='woocommerce-api',value=typeof diWebsiteValue==='function'?diWebsiteValue():0;
-  w.innerHTML=dv2Metric('📦',products,'Products','Live website listings','live-prices')+dv2Metric('💵',value?money(value):'—','Website value',connected?'Current prices × tracked quantities':'Visible listing value','live-prices')+dv2Metric('🏷️',connected?m.onSale.length:'—','On sale',connected?'Listings with a Premier sale price':'WooCommerce pricing required','live-prices')+dv2Metric('✨',connected?m.publishedThisWeek.length:'—','Added this week',connected?'Published in the last 7 days':'WooCommerce dates required','');
+  w.innerHTML=dv2Metric('📦',products,'Products','Live website listings','inventory:all')+dv2Metric('💵',value?money(value):'—','Website value',connected?'Current prices × tracked quantities':'Visible listing value','live-prices')+dv2Metric('🏷️',connected?m.onSale.length:'—','On sale',connected?'Listings with a Premier sale price':'WooCommerce pricing required','live-prices')+dv2Metric('✨',connected?m.publishedThisWeek.length:'—','Added this week',connected?'Published in the last 7 days':'WooCommerce dates required','inventory:week');
   w.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>show(b.dataset.go));
+  w.querySelectorAll('[data-inventory-view]').forEach(b=>b.onclick=()=>openInventoryBrowser(b.dataset.inventoryView));
 }
 function dv2Overview(){
   const w=document.getElementById('dv2Overview');if(!w)return;const c=dv2Counts(),total=Math.max(c.total,1);
-  const seg=[['New',c.newCount,'new'],['Scratch & Dent',c.scratchCount,'scratch'],['Used',c.usedCount,'used']];
-  w.innerHTML='<div class="dv2-section-head"><div><div class="eyebrow">Inventory overview</div><strong>What is currently online</strong></div><button class="dv2-link" data-go="live-prices">View inventory →</button></div><div class="dv2-condition-grid">'+seg.map(x=>'<div><span class="dv2-condition-dot '+x[2]+'"></span><strong>'+x[1]+'</strong><small>'+x[0]+'</small></div>').join('')+'</div><div class="dv2-condition-bar">'+seg.filter(x=>x[1]>0).map(x=>'<i class="'+x[2]+'" style="width:'+Math.max(2,x[1]/total*100)+'%" title="'+x[0]+': '+x[1]+'"></i>').join('')+'</div><p>'+c.total+' live listing'+(c.total===1?'':'s')+' currently visible.</p>';
-  w.querySelector('[data-go]').onclick=()=>show('live-prices');
+  const seg=[['New',c.newCount,'new','new'],['Scratch & Dent',c.scratchCount,'scratch','scratch'],['Used',c.usedCount,'used','used']];
+  w.innerHTML='<div class="dv2-section-head"><div><div class="eyebrow">Inventory overview</div><strong>What is currently online</strong></div><button class="dv2-link" data-inventory-view="all">View inventory →</button></div><div class="dv2-condition-grid">'+seg.map(x=>'<button type="button" data-inventory-view="'+x[3]+'"><span class="dv2-condition-dot '+x[2]+'"></span><strong>'+x[1]+'</strong><small>'+x[0]+'</small></button>').join('')+'</div><div class="dv2-condition-bar">'+seg.filter(x=>x[1]>0).map(x=>'<i class="'+x[2]+'" style="width:'+Math.max(2,x[1]/total*100)+'%" title="'+x[0]+': '+x[1]+'"></i>').join('')+'</div><p>'+c.total+' live listing'+(c.total===1?'':'s')+' currently visible.</p>';
+  w.querySelectorAll('[data-inventory-view]').forEach(button=>button.onclick=()=>openInventoryBrowser(button.dataset.inventoryView));
 }
 function dv2Attention(){
   const w=document.getElementById('dv2Attention');if(!w)return;const items=typeof diAttentionItems==='function'?diAttentionItems():[];
@@ -85,12 +87,12 @@ function dv2Recent(){
   w.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>show(b.dataset.go));w.querySelectorAll('[data-manifest]').forEach(b=>b.onclick=()=>typeof resumeManifest==='function'?resumeManifest(b.dataset.manifest):show('history'));
 }
 function dv2MobileNav(){
-  if(document.getElementById('dv2MobileNav'))return;const n=document.createElement('nav');n.id='dv2MobileNav';n.className='dv2-mobile-nav';n.innerHTML='<button data-route="dashboard"><span>⌂</span><b>Home</b></button><button data-route="shipment"><span>📦</span><b>Shipment</b></button><button data-route="live-prices"><span>🏷</span><b>Inventory</b></button><button data-route="history"><span>🗂</span><b>History</b></button>';document.body.appendChild(n);
-  n.querySelector('[data-route="dashboard"]').onclick=()=>show('dashboard');n.querySelector('[data-route="shipment"]').onclick=()=>show(state?.units?.length&&!(typeof shipmentIsComplete==='function'&&shipmentIsComplete())?'home':'landing');n.querySelector('[data-route="live-prices"]').onclick=()=>show('live-prices');n.querySelector('[data-route="history"]').onclick=()=>show('history');
+  if(document.getElementById('dv2MobileNav'))return;const n=document.createElement('nav');n.id='dv2MobileNav';n.className='dv2-mobile-nav';n.innerHTML='<button data-route="dashboard"><span>⌂</span><b>Home</b></button><button data-route="shipment"><span>📦</span><b>Shipment</b></button><button data-route="inventory-browser"><span>🏷</span><b>Inventory</b></button><button data-route="history"><span>🗂</span><b>History</b></button>';document.body.appendChild(n);
+  n.querySelector('[data-route="dashboard"]').onclick=()=>show('dashboard');n.querySelector('[data-route="shipment"]').onclick=()=>show(state?.units?.length&&!(typeof shipmentIsComplete==='function'&&shipmentIsComplete())?'home':'landing');n.querySelector('[data-route="inventory-browser"]').onclick=()=>openInventoryBrowser('all');n.querySelector('[data-route="history"]').onclick=()=>show('history');
 }
 function dv2Chrome(){
   dv2MobileNav();const dash=currentScreen==='dashboard',controls=document.getElementById('persistenceControls'),newBtn=document.getElementById('newManifest');if(controls)controls.classList.toggle('dv2-hide-on-dashboard',dash);if(newBtn)newBtn.classList.toggle('dv2-hide-on-dashboard',dash);
-  const workflow=['home','catalog','fixes','review','prices','photos','customer','upload','landing'],completed=typeof shipmentIsComplete==='function'&&shipmentIsComplete(),route=currentScreen==='dashboard'?'dashboard':currentScreen==='live-prices'?'live-prices':currentScreen==='history'?'history':workflow.includes(currentScreen)&&!completed?'shipment':'dashboard';
+  const workflow=['home','catalog','fixes','review','prices','photos','customer','upload','landing'],completed=typeof shipmentIsComplete==='function'&&shipmentIsComplete(),route=currentScreen==='dashboard'?'dashboard':['inventory-browser','live-prices'].includes(currentScreen)?'inventory-browser':currentScreen==='history'?'history':workflow.includes(currentScreen)&&!completed?'shipment':'dashboard';
   document.querySelectorAll('#dv2MobileNav button').forEach(b=>b.classList.toggle('active',b.dataset.route===route));
 }
 function dv2Render(){dv2Ensure();dv2Today();dv2Actions();dv2Metrics();dv2Overview();dv2Attention();dv2Recent();dv2Chrome();}

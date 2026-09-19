@@ -204,7 +204,9 @@ class MockPremierBackend{
     }
 
     if(url.pathname==='/api/products'&&method==='GET'){
-      const rows=[...this.products.values()].map(productView);
+      const search=String(url.searchParams.get('search')||'').trim().toLowerCase();
+      let rows=[...this.products.values()].map(productView);
+      if(search)rows=rows.filter(product=>[product.name,product.sku].filter(Boolean).join(' ').toLowerCase().includes(search));
       return json(route,200,{
         configured:true,
         writable:true,
