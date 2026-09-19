@@ -357,7 +357,7 @@ window.premierRuntime?.on('render:guided-dashboard:guard',({dash})=>{
       <strong>Need to change something customers see?</strong>
       <p>Edit the live WooCommerce title, description, price, or photos from Website Inventory. The completed shipment record stays closed.</p>
     </div>`;
-  dash.querySelector('#sfManageWebsite').onclick=()=>show('live-prices');
+  dash.querySelector('#sfManageWebsite').onclick=()=>openInventoryBrowser('all');
   dash.querySelector('#sfViewHistory').onclick=()=>show('history');
   const oldTasks=document.querySelector('#home .tasks');if(oldTasks)oldTasks.classList.add('gd-old-tasks');
   const oldStats=document.querySelector('#home .stats');if(oldStats)oldStats.classList.add('gd-old-stats');

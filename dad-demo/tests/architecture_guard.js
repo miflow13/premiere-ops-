@@ -39,6 +39,7 @@ for(const consumer of ['product-details-v3.js','live-product-editor.js']){
   }
 }
 const inventoryBrowserIndex=localScripts.indexOf('inventory-browser.js');
+const inventoryStoreIndex=localScripts.indexOf('site-prices.js');
 const dashboardV2Index=localScripts.indexOf('dashboard-v2.js');
 if(inventoryBrowserIndex<0){
   failures.push('access-gate.js: inventory-browser.js must be loaded');
@@ -46,11 +47,21 @@ if(inventoryBrowserIndex<0){
 if(dashboardV2Index>=0&&inventoryBrowserIndex>=0&&inventoryBrowserIndex>dashboardV2Index){
   failures.push('access-gate.js: inventory-browser.js must load before dashboard-v2.js');
 }
+for(const consumer of ['operations-dashboard.js','live-product-editor.js','write-auth.js','inventory-browser.js','dashboard-v2.js']){
+  const index=localScripts.indexOf(consumer);
+  if(index>=0&&inventoryStoreIndex>=0&&inventoryStoreIndex>index){
+    failures.push(`access-gate.js: site-prices.js must load before ${consumer}`);
+  }
+}
 if(!fs.existsSync(path.join(root,'inventory-browser.css'))){
   failures.push('inventory-browser.css: inventory browser styling must live in its own stylesheet');
 }
 const dashboardV2=fs.readFileSync(path.join(root,'dashboard-v2.js'),'utf8');
 const dashboardV2CssPath=path.join(root,'dashboard-v2.css');
+
+if(fs.existsSync(path.join(root,'api','price.py'))){
+  failures.push('api/price.py: post-publish listing updates must use /api/product');
+}
 
 if(!fs.existsSync(dashboardV2CssPath)){
   failures.push('dashboard-v2.css: visible dashboard styling must live in a stylesheet');
@@ -108,6 +119,31 @@ const hookOwnedFunctions=[
 for(const relative of localScripts){
   const file=path.join(root,relative);
   const source=fs.readFileSync(file,'utf8');
+
+  if(source.includes('/api/products')&&relative!=='site-prices.js'){
+    failures.push(`${relative}: only site-prices.js may load /api/products`);
+  }
+  if(source.includes('/api/price')){
+    failures.push(`${relative}: /api/price is obsolete; use one dirty-field /api/product update`);
+  }
+  if(/\b(?:opsDashboardState|liveStoreState)\b/.test(source)){
+    failures.push(`${relative}: use canonical inventoryStoreState`);
+  }
+  if(/\b(?:ensureLiveStoreScreen|updateLiveWebsiteProduct|renderLiveStoreRows|loadLiveStorePrices)\b/.test(source)){
+    failures.push(`${relative}: legacy inventory screen/update ownership is prohibited`);
+  }
+  if(/(?:id=["']live-prices|#live-prices|\blsp-)/.test(source)){
+    failures.push(`${relative}: legacy live-prices markup is prohibited`);
+  }
+  if(source.includes('Update Website')){
+    failures.push(`${relative}: listing UI must expose only Update Listing`);
+  }
+  if(relative!=='site-prices.js'&&/\bconst\s+inventoryStoreState\b/.test(source)){
+    failures.push(`${relative}: site-prices.js exclusively owns inventoryStoreState`);
+  }
+  if(relative!=='inventory-browser.js'&&/\.id\s*=\s*['"]inventory-browser['"]/.test(source)){
+    failures.push(`${relative}: inventory-browser.js exclusively creates the inventory screen`);
+  }
 
   for(const fn of hookOwnedFunctions){
     const pattern=new RegExp(`\\b${fn}\\s*=\\s*(?:async\\s+)?function\\b`);

@@ -112,15 +112,15 @@ test('Dad happy path: manifest to WooCommerce to closed documentation record',as
   expect(await page.evaluate(()=>state)).toBeNull();
 
   await page.locator('#historyRecordWebsite').click();
-  await expect(page.locator('#live-prices')).toHaveClass(/active/);
-  await expect(page.locator('#livePriceList .lsp-row')).toHaveCount(1);
+  await expect(page.locator('#inventory-browser')).toHaveClass(/active/);
+  await expect(page.locator('.ib-card')).toHaveCount(1);
 
   const editor=page.locator('.lpe-editor');
   await editor.locator('summary').click();
   await editor.locator('.lpe-title').fill('Whirlpool WRT518SZFM Top Freezer Refrigerator');
   await editor.locator('.lpe-description').fill('Updated customer-facing description for the exact Whirlpool WRT518SZFM refrigerator.');
   await editor.locator('.lpe-save').click();
-  await expect(page.locator('#toast')).toContainText('Website listing updated');
+  await expect(page.locator('#toast')).toContainText('Listing updated');
 
   expect(backend.products.get('WRT518SZFM').name).toBe('Whirlpool WRT518SZFM Top Freezer Refrigerator');
   expect(await page.evaluate(()=>state)).toBeNull();
@@ -249,10 +249,10 @@ test('Website Inventory can search and publish a photo without changing listing 
   const page=await context.newPage();
 
   await waitForApp(page);
-  await page.locator('#dv2Actions [data-go="live-prices"]').click();
-  await expect(page.locator('#live-prices')).toHaveClass(/active/);
-  await expect(page.locator('#livePriceList .lsp-row')).toHaveCount(1);
-  await expect(page.locator('.lsp-image')).toContainText('No image');
+  await page.locator('#dv2Actions [data-inventory-view="all"]').click();
+  await expect(page.locator('#inventory-browser')).toHaveClass(/active/);
+  await expect(page.locator('.ib-card')).toHaveCount(1);
+  await expect(page.locator('.ib-image img')).toHaveCount(0);
 
   const editor=page.locator('.lpe-editor');
   await editor.locator('summary').click();
@@ -264,13 +264,16 @@ test('Website Inventory can search and publish a photo without changing listing 
   await expect(editor.locator('.lpe-photo-candidate')).toHaveCount(1);
   await expect(editor.locator('.lpe-photo-candidate img')).toBeVisible();
   await editor.locator('.lpe-photo-candidate').click();
-
-  await expect(page.locator('#toast')).toContainText('Website photo updated');
-  await expect(page.locator('.lsp-image img')).toBeVisible();
+  await expect(page.locator('#toast')).toContainText('Photo ready');
+  await editor.locator('.lpe-save').click();
+  await expect(page.locator('#toast')).toContainText('Listing updated');
+  await expect(page.locator('.ib-image img')).toBeVisible();
   await expect(page.locator('.lpe-search-photo')).toHaveText('🔄 Find Replacement');
 
   const after=backend.products.get('WRT518SZFM');
   expect(backend.imageImports).toHaveLength(1);
+  expect(backend.productUpdateCalls).toHaveLength(1);
+  expect(Object.keys(backend.productUpdateCalls[0]).sort()).toEqual(['images','model','product_id']);
   expect(backend.imageImports[0].source_url).toBe('https://images.test/WRT518SZFM.png');
   expect(after.images[0]).toBe('https://images.test/media/0123456789abcdef0123456789abcdef.jpg');
   expect(new URL(after.images[0]).pathname).toMatch(/\.(?:jpe?g|png|webp)$/i);
@@ -314,13 +317,13 @@ test('Inventory Browser reuses one page for all condition and recent inventory v
   const page=await context.newPage();
 
   await waitForApp(page);
-  await page.waitForFunction(()=>opsDashboardState?.products?.length===4);
+  await page.waitForFunction(()=>inventoryProducts({status:'publish'}).length===4);
 
   await expect(page.locator('#dv2Overview [data-inventory-view="new"]')).toContainText('2');
   await expect(page.locator('#dv2Overview [data-inventory-view="used"]')).toContainText('1');
   await expect(page.locator('#dv2Overview [data-inventory-view="scratch"]')).toContainText('1');
 
-  await page.locator('#dv2Metrics [data-inventory-view="all"]').click();
+  await page.locator('#dv2Metrics [data-inventory-view="all"]').first().click();
   await expect(page.locator('#inventory-browser')).toHaveClass(/active/);
   await expect(page.locator('#inventoryBrowserTitle')).toHaveText('Inventory');
   await expect(page.locator('.ib-card')).toHaveCount(4);
@@ -355,10 +358,10 @@ test('Inventory Browser reuses one page for all condition and recent inventory v
   await expect(page.locator('.ib-card')).toContainText('Used Washer 100');
 
   await page.locator('.ib-edit').click();
-  await expect(page.locator('#live-prices')).toHaveClass(/active/);
-  await expect(page.locator('#livePriceSearch')).toHaveValue('USED100');
-  await expect(page.locator('#livePriceList .lsp-row')).toHaveCount(1);
-  await expect(page.locator('#livePriceList')).toContainText('Used Washer 100');
+  await expect(page.locator('#inventory-browser')).toHaveClass(/active/);
+  await expect(page.locator('#inventoryBrowserSearch')).toHaveValue('USED100');
+  await expect(page.locator('.ib-card')).toHaveCount(1);
+  await expect(page.locator('.ib-card .lpe-editor')).toHaveAttribute('open','');
 
   await context.close();
 });

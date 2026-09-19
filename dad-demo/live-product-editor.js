@@ -5,8 +5,8 @@ const lpePhotoSearches=new Map();
 let lpeBulkRunning=false;
 
 function lpeWriteReady(){
-  return liveStoreState?.source==='woocommerce-api' &&
-    Boolean(liveStoreState?.writable) &&
+  return inventoryStoreState?.source==='woocommerce-api' &&
+    Boolean(inventoryStoreState?.writable) &&
     Boolean(window.PREMIER_SESSION_AUTHENTICATED);
 }
 function lpeImages(product){
@@ -20,15 +20,20 @@ function lpeDraft(product){
     lpeDrafts.set(id,{
       name:String(product.name||''),
       description:String(product.overview||''),
+      regularPrice:String(product.regular_price??''),
+      salePrice:String(product.sale_price??''),
+      quantity:product.stock_quantity===null||product.stock_quantity===undefined?'':String(product.stock_quantity),
       images:lpeImages(product),
-      dirty:false
+      dirty:false,
+      saving:false,
+      status:''
     });
   }
   return lpeDrafts.get(id);
 }
 function lpeMarkDirty(productId){
   const draft=lpeDrafts.get(Number(productId));
-  if(draft)draft.dirty=true;
+  if(draft){draft.dirty=true;if(draft.status==='Listing updated ✓')draft.status='';}
 }
 function lpeImageKey(image){
   if(!image)return '';
@@ -87,29 +92,22 @@ async function lpeSearchWebsitePhotos(product,button=null,status=null){
     lpePhotoSearches.set(productId,{searching:false,candidates:found.candidates||[],providers:found.providers||null,error:''});
     const count=(found.candidates||[]).length;
     if(status)status.textContent=count?`Found ${count} verified photo option${count===1?'':'s'}.`:'No verified exact-model photo was found.';
-    renderLiveStoreRows();
+    renderInventoryBrowser();
     toast(count?`Found ${count} photo option${count===1?'':'s'}`:'No verified photo found');
   }catch(error){
     const message=error.message||'Could not search for a photo';
     lpePhotoSearches.set(productId,{searching:false,candidates:[],error:message});
     if(status)status.textContent=message;
-    renderLiveStoreRows();
+    renderInventoryBrowser();
     toast(message);
   }
 }
 async function lpeUseWebsitePhoto(product,url,status=null,button=null){
   if(!lpeWriteReady()){toast('WooCommerce live editing must be enabled first');return;}
   const draft=lpeDraft(product),productId=Number(product.id)||0;
-  if(lpeHasUnsavedPhotoChanges(product,draft)){
-    const message='You have unsaved photo edits. Click Update Listing before choosing a searched photo.';
-    if(status)status.textContent=message;
-    toast(message);
-    return;
-  }
   const src=String(url||'').trim();
   if(!/^https?:\/\//i.test(src)){toast('That photo URL is not valid.');return;}
-  if(button){button.disabled=true;button.querySelector('span')&&(button.querySelector('span').textContent='Saving…');}
-  let cached=null;
+  if(button){button.disabled=true;button.querySelector('span')&&(button.querySelector('span').textContent='Preparing…');}
   try{
     if(status)status.textContent='Preparing searched photo for the website…';
     const cacheResponse=await fetch('/api/images',{
@@ -120,36 +118,24 @@ async function lpeUseWebsitePhoto(product,url,status=null,button=null){
         filename:`${product.sku||product.id||'product'}-searched-photo`
       })
     });
-    cached=await cacheResponse.json();
+    const cached=await cacheResponse.json();
     if(!cacheResponse.ok||cached.error)throw new Error(cached.error||`Could not prepare photo (${cacheResponse.status})`);
     const stableSrc=String(cached.url||'').trim();
     if(!/^https?:\/\//i.test(stableSrc))throw new Error('Prepared photo URL is invalid.');
-
-    if(status)status.textContent='Updating website photo only…';
-    const existing=lpeImages(product).filter(image=>{
+    const mediaPath=new URL(stableSrc).pathname;
+    if(!/^\/media\/.+\.(?:jpe?g|png|webp)$/i.test(mediaPath))throw new Error('Prepared photo URL is not WooCommerce-compatible.');
+    const existing=draft.images.filter(image=>{
       const current=String(image.src||'').trim();
       return current&&current!==src&&current!==stableSrc;
     });
-    const images=[{src:stableSrc},...existing.map(image=>image.id?{id:image.id}:{src:image.src})].slice(0,12);
-    const response=await fetch('/api/product',{
-      method:'POST',
-      headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({product_id:product.id,model:product.sku||'',images})
-    });
-    const result=await response.json();
-    if(!response.ok||result.error)throw new Error(result.error||`Photo update failed (${response.status})`);
-    const updated=result.product;
-    const index=liveStoreState.products.findIndex(item=>Number(item.id)===productId);
-    if(index>=0)liveStoreState.products[index]={...liveStoreState.products[index],...updated};
-    draft.images=lpeImages(updated);
+    draft.images=[{id:null,src:stableSrc,name:'',alt:''},...existing].slice(0,12);
+    draft.dirty=true;
+    draft.status='Photo ready. Click Update Listing to publish it.';
     lpePhotoSearches.delete(productId);
     lpeOpenEditors.add(productId);
-    renderLiveStoreRows();
-    toast('Website photo updated ✓');
+    renderInventoryBrowser();
+    toast('Photo ready to update');
   }catch(error){
-    if(cached?.id){
-      fetch('/api/images?id='+encodeURIComponent(cached.id),{method:'DELETE'}).catch(()=>{});
-    }
     const message=error.message||'Could not update website photo';
     if(status)status.textContent=message;
     if(button){button.disabled=false;button.querySelector('span')&&(button.querySelector('span').textContent='Use This Photo');}
@@ -290,7 +276,7 @@ function lpeImageMarkup(image,index){
 function lpeEditorMarkup(product){
   const draft=lpeDraft(product),canWrite=lpeWriteReady();
   return `<details class="lpe-editor">
-    <summary><span>Edit listing</span><small>Title · description · photos</small><b>＋</b></summary>
+    <summary><span>Edit listing</span><small>Title · description · quantity · prices · photos</small><b>＋</b></summary>
     <div class="lpe-body">
       <div class="lpe-fields">
         <label><span>Website title</span><input class="lpe-title" value="${escAttr(draft.name)}" ${canWrite?'':'readonly'}></label>
@@ -299,6 +285,12 @@ function lpeEditorMarkup(product){
           <button type="button" class="btn secondary lpe-autofill-description" ${canWrite?'':'disabled'}>✨ Find Description</button>
           <span>Uses the exact model-number research tool. Nothing is saved until Update Listing.</span>
         </div>
+        <div class="lpe-commerce-fields">
+          <label><span>Retail / regular price</span><div class="money"><i>$</i><input class="lpe-regular" inputmode="decimal" value="${escAttr(draft.regularPrice)}" ${canWrite?'':'readonly'}></div></label>
+          <label><span>Premier / sale price</span><div class="money"><i>$</i><input class="lpe-sale" inputmode="decimal" value="${escAttr(draft.salePrice)}" ${canWrite?'':'readonly'}></div></label>
+          <label><span>Quantity / stock quantity</span><input class="lpe-quantity" inputmode="numeric" value="${escAttr(draft.quantity)}" ${product.manage_stock?(canWrite?'':'readonly'):'disabled'}></label>
+        </div>
+        ${product.manage_stock?'':'<div class="note lpe-stock-note"><strong>Quantity is managed in WooCommerce:</strong> stock management is off for this product, so Premier will not change it.</div>'}
       </div>
       <section class="lpe-photos">
         <div class="lpe-section-head">
@@ -314,21 +306,54 @@ function lpeEditorMarkup(product){
         ${lpePhotoSearchMarkup(product,canWrite)}
       </section>
       <div class="lpe-save-row">
-        <span class="lpe-save-status">${canWrite?'Changes stay here until you update the website.':'Live editing is unavailable.'}</span>
-        <button type="button" class="btn primary lpe-save" ${canWrite?'':'disabled'}>Update Listing</button>
+        <span class="lpe-save-status">${escapeHtml(draft.status||(canWrite?'Changes stay here until you update the website.':'Live editing is unavailable.'))}</span>
+        <button type="button" class="btn primary lpe-save" ${canWrite&&!draft.saving?'':'disabled'}>${draft.saving?'Updating…':draft.status==='Listing updated ✓'?'Listing updated ✓':'Update Listing'}</button>
       </div>
     </div>
   </details>`;
 }
+
+function lpePriceValue(value,label){
+  const text=String(value??'').trim();
+  if(text==='')return '';
+  const number=Number(text);
+  if(!Number.isFinite(number)||number<0)throw new Error(`Enter a valid ${label}`);
+  return text;
+}
+function lpeQuantityValue(value){
+  const text=String(value??'').trim();
+  if(!/^\d+$/.test(text))throw new Error('Enter a whole-number quantity of zero or more');
+  const number=Number(text);
+  if(!Number.isSafeInteger(number)||number<0)throw new Error('Enter a whole-number quantity of zero or more');
+  return number;
+}
+function lpeUpdatePayload(product,draft){
+  const payload={product_id:product.id,model:product.sku||''};
+  const name=draft.name.trim(),description=draft.description.trim();
+  if(name!==String(product.name||'').trim())payload.name=name;
+  if(description!==String(product.overview||'').trim())payload.description=description;
+  const regular=lpePriceValue(draft.regularPrice,'retail price'),sale=lpePriceValue(draft.salePrice,'Premier price');
+  if(regular!==String(product.regular_price??'').trim())payload.regular_price=regular;
+  if(sale!==String(product.sale_price??'').trim())payload.sale_price=sale;
+  if(product.manage_stock){
+    const original=product.stock_quantity===null||product.stock_quantity===undefined?'':String(product.stock_quantity);
+    if(String(draft.quantity).trim()!==original)payload.stock_quantity=lpeQuantityValue(draft.quantity);
+  }
+  if(lpeHasUnsavedPhotoChanges(product,draft))payload.images=draft.images.map(image=>image.id?{id:image.id}:{src:image.src});
+  return Object.keys(payload).length>2?payload:null;
+}
 function lpeWireEditor(row,product){
   const editor=row.querySelector('.lpe-editor');if(!editor)return;
   const draft=lpeDraft(product);
-  const title=editor.querySelector('.lpe-title'),description=editor.querySelector('.lpe-description'),status=editor.querySelector('.lpe-save-status');
+  const title=editor.querySelector('.lpe-title'),description=editor.querySelector('.lpe-description'),regular=editor.querySelector('.lpe-regular'),sale=editor.querySelector('.lpe-sale'),quantity=editor.querySelector('.lpe-quantity'),status=editor.querySelector('.lpe-save-status');
   const productId=Number(product.id);
   editor.open=lpeOpenEditors.has(productId);
   editor.addEventListener('toggle',()=>{if(editor.open)lpeOpenEditors.add(productId);else lpeOpenEditors.delete(productId);});
   title?.addEventListener('input',()=>{draft.name=title.value;lpeMarkDirty(product.id);});
   description?.addEventListener('input',()=>{draft.description=description.value;lpeMarkDirty(product.id);});
+  regular?.addEventListener('input',()=>{draft.regularPrice=regular.value;lpeMarkDirty(product.id);});
+  sale?.addEventListener('input',()=>{draft.salePrice=sale.value;lpeMarkDirty(product.id);});
+  quantity?.addEventListener('input',()=>{draft.quantity=quantity.value;lpeMarkDirty(product.id);});
 
   editor.querySelector('.lpe-autofill-description')?.addEventListener('click',async event=>{
     const button=event.currentTarget;button.disabled=true;button.textContent='Searching…';status.textContent='Searching exact-model sources…';
@@ -346,11 +371,11 @@ function lpeWireEditor(row,product){
 
   editor.querySelectorAll('.lpe-remove-image').forEach(button=>button.onclick=()=>{
     const index=Number(button.closest('.lpe-photo').dataset.index);
-    draft.images.splice(index,1);draft.dirty=true;lpeOpenEditors.add(productId);renderLiveStoreRows();
+    draft.images.splice(index,1);draft.dirty=true;lpeOpenEditors.add(productId);renderInventoryBrowser();
   });
   editor.querySelectorAll('.lpe-main-photo').forEach(button=>button.onclick=()=>{
     const index=Number(button.closest('.lpe-photo').dataset.index),[image]=draft.images.splice(index,1);
-    if(image)draft.images.unshift(image);draft.dirty=true;lpeOpenEditors.add(productId);renderLiveStoreRows();
+    if(image)draft.images.unshift(image);draft.dirty=true;lpeOpenEditors.add(productId);renderInventoryBrowser();
   });
   editor.querySelectorAll('.lpe-photo-input').forEach(input=>input.addEventListener('change',async event=>{
     const file=event.target.files?.[0];if(!file)return;
@@ -362,68 +387,47 @@ function lpeWireEditor(row,product){
       status.textContent=prepared.processed?'Uploading showroom image…':'Uploading photo…';
       const uploaded=await premierUploadImageBlob(prepared.blob,prepared.filename||`${product.sku||product.id}-photo.jpg`);
       draft.images.push({id:null,src:uploaded.url,name:prepared.filename||file.name||'',alt:''});draft.dirty=true;
-      status.textContent=prepared.processed?'Showroom photo ready. Click Update Listing to publish it.':'Photo added. Click Update Listing to publish it.';
+      draft.status=prepared.processed?'Showroom photo ready. Click Update Listing to publish it.':'Photo added. Click Update Listing to publish it.';
+      status.textContent=draft.status;
       lpeOpenEditors.add(productId);
-      renderLiveStoreRows();
-    }catch(error){status.textContent=error.message;toast(error.message);}
+      renderInventoryBrowser();
+    }catch(error){draft.status=error.message;status.textContent=draft.status;toast(error.message);}
     finally{event.target.value='';label.classList.remove('disabled');}
   }));
   editor.querySelector('.lpe-save')?.addEventListener('click',async event=>{
     const button=event.currentTarget;
     if(!lpeWriteReady()){toast('Sign in with live editing enabled first');return;}
-    button.disabled=true;button.textContent='Updating…';status.textContent='Updating WooCommerce…';
+    if(draft.saving)return;
+    const guardContext={button,row,product,productId};
+    if(window.premierRuntime?.check('website:product-write:guard',guardContext)===false)return;
+    let payload;
+    try{payload=lpeUpdatePayload(product,draft);}catch(error){draft.status=error.message;status.textContent=error.message;toast(error.message);return;}
+    if(!payload){draft.status='No changes to update.';status.textContent=draft.status;return;}
+    const before={regular:product.regular_price,sale:product.sale_price,name:product.name,model:product.sku};
+    draft.saving=true;button.disabled=true;button.textContent='Updating…';draft.status='Updating WooCommerce…';status.textContent=draft.status;
     try{
       const response=await fetch('/api/product',{
         method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({
-          product_id:product.id,model:product.sku||'',
-          name:draft.name.trim(),description:draft.description.trim(),
-          images:draft.images.map(image=>image.id?{id:image.id}:{src:image.src})
-        })
+        body:JSON.stringify(payload)
       });
       const result=await response.json();
       if(!response.ok||result.error)throw new Error(result.error||`Update failed (${response.status})`);
-      const updated=result.product;
-      const index=liveStoreState.products.findIndex(x=>Number(x.id)===Number(product.id));
-      if(index>=0)liveStoreState.products[index]={...liveStoreState.products[index],...updated};
+      const updated=inventoryApplyServerProduct(result.product);
+      if(!updated)throw new Error('WooCommerce did not return the updated product. Refresh Inventory and try again.');
+      window.premierRuntime?.emit('website:product-write:after',{product:updated,before,result});
       lpeDrafts.delete(Number(product.id));
+      const nextDraft=lpeDraft(updated);nextDraft.status='Listing updated ✓';
       lpeOpenEditors.add(Number(product.id));
-      renderLiveStoreRows();toast('Website listing updated ✓');
+      renderInventoryBrowser();toast('Listing updated ✓');
     }catch(error){
-      status.textContent=error.message;toast(error.message);button.disabled=false;button.textContent='Update Listing';
+      draft.saving=false;draft.status=error.message;status.textContent=error.message;toast(error.message);button.disabled=false;button.textContent='Update Listing';
     }
   });
 }
-function lpeEnhanceRows(){
-  if(liveStoreState?.source!=='woocommerce-api')return;
-  document.querySelectorAll('#livePriceList .lsp-row').forEach(row=>{
-    const id=Number(row.dataset.productId),product=liveStoreState.products.find(x=>Number(x.id)===id);
-    if(!product||row.querySelector('.lpe-editor'))return;
-    row.insertAdjacentHTML('beforeend',lpeEditorMarkup(product));
-    lpeWireEditor(row,product);
-  });
-}
-function lpeEnsureToolbar(){
-  const screen=document.getElementById('live-prices');if(!screen)return;
-  const h2=screen.querySelector('.head h2'),p=screen.querySelector('.head p');
-  if(h2)h2.textContent='Website Inventory';
-  if(p)p.textContent='Find an appliance, make the change, then update the website. Prices, titles, descriptions, and photos are all in one place.';
-  const toolbar=screen.querySelector('.lsp-toolbar');
-  if(toolbar&&!document.getElementById('lpeFillDescriptions')){
-    const descriptionButton=document.createElement('button');descriptionButton.id='lpeFillDescriptions';descriptionButton.className='btn secondary';descriptionButton.textContent='✨ Fill Missing Descriptions';
-    descriptionButton.onclick=lpeFillMissingDescriptions;
-    toolbar.appendChild(descriptionButton);
-    const titleButton=document.createElement('button');titleButton.id='lpeCleanTitles';titleButton.className='btn secondary';titleButton.textContent='🧹 Clean Retailer Names';
-    titleButton.onclick=lpeCleanRetailerTitles;
-    toolbar.appendChild(titleButton);
-  }
-  const task=document.getElementById('liveStorePricesTask');
-  if(task){
-    const strong=task.querySelector('strong'),span=task.querySelector('span');
-    if(strong)strong.textContent='Website Inventory';
-    if(span)span.textContent='Edit live prices, titles, descriptions, and photos.';
-  }
-  const top=document.getElementById('liveStorePricesButton');if(top)top.textContent='Website Inventory';
+function lpeWireInventoryTools(){
+  const descriptions=document.getElementById('lpeFillDescriptions'),titles=document.getElementById('lpeCleanTitles'),enabled=lpeWriteReady()&&!lpeBulkRunning;
+  if(descriptions){descriptions.disabled=!enabled;descriptions.onclick=lpeFillMissingDescriptions;}
+  if(titles){titles.disabled=!enabled;titles.onclick=lpeCleanRetailerTitles;}
 }
 function lpeCleanTitle(value){
   return typeof cleanRetailTitleText==='function'
@@ -442,7 +446,7 @@ async function lpeUpdateProductName(product,name){
 async function lpeCleanRetailerTitles(){
   if(lpeBulkRunning)return;
   if(!lpeWriteReady()){toast('WooCommerce live editing must be enabled first');return;}
-  const candidates=(liveStoreState.products||[]).map(product=>({
+  const candidates=inventoryProducts({status:inventoryBrowserStatus}).map(product=>({
     product,
     clean:lpeCleanTitle(product.name)
   })).filter(item=>item.clean&&item.clean!==String(item.product.name||'').trim());
@@ -457,8 +461,7 @@ async function lpeCleanRetailerTitles(){
       const {product,clean}=candidates[cursor++];
       try{
         const next=await lpeUpdateProductName(product,clean);
-        const index=liveStoreState.products.findIndex(x=>Number(x.id)===Number(product.id));
-        if(index>=0)liveStoreState.products[index]={...liveStoreState.products[index],...next};
+        inventoryApplyServerProduct(next);
         lpeDrafts.delete(Number(product.id));
         updated++;
       }catch(error){
@@ -471,7 +474,7 @@ async function lpeCleanRetailerTitles(){
   }
   try{
     await Promise.all(Array.from({length:Math.min(2,candidates.length)},()=>worker()));
-    renderLiveStoreRows();
+    renderInventoryBrowser();
     toast(`${updated} title${updated===1?'':'s'} cleaned${errors?` · ${errors} failed`:''}`);
   }finally{
     lpeBulkRunning=false;
@@ -491,7 +494,7 @@ async function lpeUpdateOverview(product,description){
 async function lpeFillMissingDescriptions(){
   if(lpeBulkRunning)return;
   if(!lpeWriteReady()){toast('WooCommerce live editing must be enabled first');return;}
-  const missing=(liveStoreState.products||[]).filter(p=>String(p.overview||'').trim().length<30&&String(p.sku||'').trim());
+  const missing=inventoryProducts({status:inventoryBrowserStatus}).filter(p=>String(p.overview||'').trim().length<30&&String(p.sku||'').trim());
   if(!missing.length){toast('No missing descriptions in the loaded website items');return;}
   if(!confirm(`Research and fill missing descriptions for ${missing.length} website item${missing.length===1?'':'s'}? Exact model matches only.`))return;
   lpeBulkRunning=true;
@@ -504,8 +507,7 @@ async function lpeFillMissingDescriptions(){
       try{
         const description=await lpeResearchDescription(product);
         const next=await lpeUpdateOverview(product,description);
-        const index=liveStoreState.products.findIndex(x=>Number(x.id)===Number(product.id));
-        if(index>=0)liveStoreState.products[index]={...liveStoreState.products[index],...next};
+        inventoryApplyServerProduct(next);
         lpeDrafts.delete(Number(product.id));updated++;
       }catch{skipped++;}
       done++;if(button)button.textContent=`Finding ${done}/${missing.length}…`;
@@ -513,39 +515,10 @@ async function lpeFillMissingDescriptions(){
   }
   try{
     await Promise.all(Array.from({length:Math.min(2,missing.length)},()=>worker()));
-    renderLiveStoreRows();
+    renderInventoryBrowser();
     toast(`${updated} description${updated===1?'':'s'} added${skipped?` · ${skipped} skipped`:''}`);
   }finally{
     lpeBulkRunning=false;
     if(button){button.disabled=false;button.textContent='✨ Fill Missing Descriptions';}
   }
 }
-
-window.premierRuntime?.on('render:live-store:after',()=>{
-  lpeEnsureToolbar();
-  lpeEnhanceRows();
-});
-window.premierRuntime?.on('route:after',({to})=>{
-  if(to==='live-prices')setTimeout(()=>{lpeEnsureToolbar();lpeEnhanceRows();},0);
-});
-
-const lpeCss=document.createElement('style');
-lpeCss.textContent=`
-#live-prices .lsp-toolbar{flex-wrap:wrap}
-.lpe-editor{grid-column:1/-1;border-top:1px solid var(--line);margin-top:4px;padding-top:3px}
-.lpe-editor>summary{list-style:none;display:flex;align-items:center;gap:8px;cursor:pointer;padding:10px 2px;color:var(--navy)}
-.lpe-editor>summary::-webkit-details-marker{display:none}.lpe-editor>summary span{font-size:11px;font-weight:900}.lpe-editor>summary small{color:var(--muted);font-size:9px}.lpe-editor>summary b{margin-left:auto;font-size:17px}
-.lpe-editor[open]>summary b{transform:rotate(45deg)}.lpe-body{display:grid;gap:14px;padding:9px 0 3px}
-.lpe-fields{display:grid;gap:10px}.lpe-fields label>span{display:block;font-size:9px;text-transform:uppercase;letter-spacing:.05em;font-weight:900;color:#667085;margin-bottom:5px}
-.lpe-fields input,.lpe-fields textarea{width:100%;border:1px solid #cfd6dd;border-radius:12px;background:#fff;padding:10px 12px;font:inherit;color:var(--ink)}
-.lpe-fields input{height:45px}.lpe-fields textarea{resize:vertical;min-height:105px;line-height:1.5}
-.lpe-description-actions{display:flex;align-items:center;gap:9px}.lpe-description-actions span{font-size:9px;color:var(--muted)}
-.lpe-section-head{display:flex;justify-content:space-between;align-items:center;gap:12px}.lpe-section-head strong{display:block;font-size:12px}.lpe-section-head small{display:block;color:var(--muted);font-size:9px;margin-top:2px;max-width:620px}.lpe-photo-buttons{display:flex;gap:7px;flex-wrap:wrap;justify-content:flex-end}.lpe-cutout{background:#edf4f8!important;border-color:#cbdbe7!important;color:var(--navy)!important}.lpe-photo-help{margin-top:8px;padding:8px 10px;border-radius:10px;background:#f7f9fb;color:var(--muted);font-size:8px;line-height:1.45}
-.lpe-photo-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin-top:9px}.lpe-photo{border:1px solid var(--line);border-radius:11px;overflow:hidden;background:#f6f8fa}.lpe-photo img{display:block;width:100%;aspect-ratio:1;object-fit:contain;background:#fff}.lpe-photo-actions{display:flex;gap:5px;align-items:center;padding:6px}.lpe-photo-actions .btn{font-size:8px;padding:6px;min-height:28px}.lpe-main-badge{font-size:8px;font-weight:900;color:var(--good);background:var(--goodbg);padding:5px 7px;border-radius:999px}.lpe-no-photos{grid-column:1/-1;padding:18px;text-align:center;color:var(--muted);font-size:10px;border:1px dashed var(--line);border-radius:11px}.lpe-photo-search-note{margin-top:9px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:#f8faf9;color:var(--muted);font-size:9px}.lpe-photo-search-results{margin-top:10px;padding:11px;border:1px solid #d9e5e1;border-radius:12px;background:#fbfdfc}.lpe-photo-search-copy{display:flex;justify-content:space-between;gap:12px;align-items:end;margin-bottom:8px}.lpe-photo-search-copy strong{font-size:11px}.lpe-photo-search-copy span{font-size:8px;color:var(--muted)}.lpe-photo-search-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}.lpe-photo-candidate{border:1px solid var(--line);border-radius:10px;padding:0;background:#fff;overflow:hidden;text-align:left;cursor:pointer}.lpe-photo-candidate:disabled{opacity:.55;cursor:not-allowed}.lpe-photo-candidate img{display:block;width:100%;aspect-ratio:1;object-fit:contain;padding:5px;background:#fff}.lpe-photo-candidate span,.lpe-photo-candidate small{display:block;padding:0 7px}.lpe-photo-candidate span{padding-top:7px;font-size:9px;font-weight:900;color:var(--navy)}.lpe-photo-candidate small{padding-bottom:7px;margin-top:2px;font-size:7px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.lpe-upload-photo.disabled{opacity:.5;pointer-events:none}.lpe-save-row{display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid var(--line);padding-top:12px}.lpe-save-status{color:var(--muted);font-size:9px}.lpe-save{min-width:145px}
-@media(max-width:900px){.lpe-photo-grid{grid-template-columns:repeat(3,1fr)}.lpe-photo-search-grid{grid-template-columns:repeat(3,1fr)}}@media(max-width:600px){.lpe-description-actions,.lpe-save-row,.lpe-section-head{align-items:stretch;flex-direction:column}.lpe-photo-buttons{display:grid;grid-template-columns:1fr}.lpe-photo-buttons .btn{width:100%;justify-content:center}.lpe-photo-grid,.lpe-photo-search-grid{grid-template-columns:repeat(2,1fr)}.lpe-photo-search-copy{align-items:flex-start;flex-direction:column}.lpe-save{width:100%}}
-`;
-document.head.appendChild(lpeCss);
-
-lpeEnsureToolbar();
-if(currentScreen==='live-prices')setTimeout(lpeEnhanceRows,0);

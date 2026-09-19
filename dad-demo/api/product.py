@@ -1,6 +1,7 @@
 from http.server import BaseHTTPRequestHandler
 from html import escape, unescape
 import base64
+from decimal import Decimal, InvalidOperation
 import json
 import os
 import socket
@@ -13,6 +14,12 @@ import urllib.request
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from auth_guard import session_valid, write_enabled
 from product_text import clean_product_title, clean_product_description
+
+
+class ProductUpdateError(Exception):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
 
 
 def auth_headers(ck, cs):
@@ -103,6 +110,10 @@ def product_view(item):
             "name": image.get("name") or "",
             "alt": image.get("alt") or "",
         })
+    categories = []
+    for category in item.get("categories") or []:
+        if isinstance(category, dict) and category.get("name"):
+            categories.append({"id": category.get("id"), "name": category.get("name")})
     return {
         "id": item.get("id"),
         "name": item.get("name") or "Untitled product",
@@ -112,6 +123,7 @@ def product_view(item):
         "regular_price": item.get("regular_price") or "",
         "sale_price": item.get("sale_price") or "",
         "price": item.get("price") or "",
+        "on_sale": bool(item.get("on_sale")),
         "description": item.get("description") or "",
         "short_description": item.get("short_description") or "",
         "overview": overview_text(item.get("description"), item.get("short_description")),
@@ -120,7 +132,75 @@ def product_view(item):
         "stock_status": item.get("stock_status") or "",
         "stock_quantity": item.get("stock_quantity"),
         "manage_stock": bool(item.get("manage_stock")),
+        "categories": categories,
+        "date_created": item.get("date_created") or "",
+        "date_modified": item.get("date_modified") or "",
     }
+
+
+def validated_price(value, label):
+    if value is None or str(value).strip() == "":
+        return ""
+    if isinstance(value, bool):
+        raise ProductUpdateError(400, f"{label} must be blank or a non-negative number.")
+    text = str(value).strip()
+    try:
+        amount = Decimal(text)
+    except (InvalidOperation, ValueError):
+        raise ProductUpdateError(400, f"{label} must be blank or a non-negative number.")
+    if not amount.is_finite() or amount < 0:
+        raise ProductUpdateError(400, f"{label} must be blank or a non-negative number.")
+    return text
+
+
+def validated_stock_quantity(value):
+    if isinstance(value, bool):
+        raise ProductUpdateError(400, "Quantity must be a non-negative whole number.")
+    text = str(value).strip()
+    if not re.fullmatch(r"\d+", text):
+        raise ProductUpdateError(400, "Quantity must be a non-negative whole number.")
+    quantity = int(text)
+    if quantity < 0:
+        raise ProductUpdateError(400, "Quantity must be a non-negative whole number.")
+    return quantity
+
+
+def build_update(data, existing):
+    update = {}
+    if "name" in data:
+        name = clean_product_title(data.get("name"))
+        if not name:
+            raise ProductUpdateError(400, "Product title cannot be blank.")
+        update["name"] = name
+    if "description" in data:
+        update["description"] = replace_overview(existing.get("description") or "", data.get("description"))
+    if "regular_price" in data:
+        update["regular_price"] = validated_price(data.get("regular_price"), "Regular price")
+    if "sale_price" in data:
+        update["sale_price"] = validated_price(data.get("sale_price"), "Sale price")
+    if "stock_quantity" in data:
+        if not bool(existing.get("manage_stock")):
+            raise ProductUpdateError(
+                409,
+                "Quantity cannot be changed because WooCommerce stock management is off for this product.",
+            )
+        update["stock_quantity"] = validated_stock_quantity(data.get("stock_quantity"))
+    if "images" in data:
+        incoming = data.get("images")
+        if not isinstance(incoming, list):
+            raise ProductUpdateError(400, "images must be a list.")
+        images = []
+        for image in incoming[:12]:
+            if not isinstance(image, dict):
+                continue
+            if image.get("id"):
+                images.append({"id": int(image["id"])})
+            else:
+                src = str(image.get("src") or "").strip()
+                if src.startswith(("https://", "http://")):
+                    images.append({"src": src})
+        update["images"] = images
+    return update
 
 
 class handler(BaseHTTPRequestHandler):
@@ -153,8 +233,8 @@ class handler(BaseHTTPRequestHandler):
             products_url = base + "/wp-json/wc/v3/products"
 
             existing = None
-            needs_existing_description = "description" in data
-            if product_id and not needs_existing_description:
+            needs_existing = "description" in data or "stock_quantity" in data
+            if product_id and not needs_existing:
                 existing = {"id": int(product_id), "description": ""}
             elif product_id:
                 existing = request_json(f"{products_url}/{int(product_id)}", headers, timeout=8)
@@ -166,29 +246,7 @@ class handler(BaseHTTPRequestHandler):
             if not existing:
                 return self._json(404, {"error": f"No WooCommerce product found for {model or product_id}."})
 
-            update = {}
-            if "name" in data:
-                name = clean_product_title(data.get("name"))
-                if not name:
-                    return self._json(400, {"error": "Product title cannot be blank."})
-                update["name"] = name
-            if "description" in data:
-                update["description"] = replace_overview(existing.get("description") or "", data.get("description"))
-            if "images" in data:
-                incoming = data.get("images")
-                if not isinstance(incoming, list):
-                    return self._json(400, {"error": "images must be a list."})
-                images = []
-                for image in incoming[:12]:
-                    if not isinstance(image, dict):
-                        continue
-                    if image.get("id"):
-                        images.append({"id": int(image["id"])})
-                    else:
-                        src = str(image.get("src") or "").strip()
-                        if src.startswith(("https://", "http://")):
-                            images.append({"src": src})
-                update["images"] = images
+            update = build_update(data, existing)
 
             if not update:
                 return self._json(400, {"error": "Nothing to update."})
@@ -199,5 +257,9 @@ class handler(BaseHTTPRequestHandler):
                 payload=update,
             )
             return self._json(200, {"live": True, "product": product_view(result)})
+        except ProductUpdateError as exc:
+            return self._json(exc.status, {"error": str(exc)})
+        except (TypeError, ValueError, json.JSONDecodeError) as exc:
+            return self._json(400, {"error": str(exc) or "Invalid product update."})
         except Exception as exc:
             return self._json(500, {"error": str(exc)})
