@@ -10,7 +10,7 @@ import urllib.parse
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
-from auth_guard import session_valid, write_enabled
+from auth_guard import session_valid, listing_write_enabled
 from product_text import clean_product_description
 
 
@@ -125,7 +125,7 @@ class handler(BaseHTTPRequestHandler):
             base = os.getenv("WC_BASE_URL", "").rstrip("/")
             ck = os.getenv("WC_CONSUMER_KEY", "")
             cs = os.getenv("WC_CONSUMER_SECRET", "")
-            writable = write_enabled()
+            writable = listing_write_enabled()
 
             if not (base and ck and cs):
                 return self._json(
