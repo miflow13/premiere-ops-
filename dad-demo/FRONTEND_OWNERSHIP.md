@@ -17,7 +17,7 @@ Premier Intake intentionally loads a small core plus enhancement scripts. New wo
 | Visible inventory dashboard | `dashboard-v2.js` | Dashboard markup/interactions only |
 | Inventory browser | `inventory-browser.js` + `inventory-browser.css` | Reusable All/New/Used/Scratch & Dent/Added This Week browsing views |
 | Dashboard appearance | `dashboard-v2.css` | Dashboard V2 styling only |
-| Authenticated startup splash | `startup-splash.js` + `startup-splash.css` | Once-per-session Premier Ops intro overlay; visual only, never owns routing/state |
+| Authenticated startup splash | `access-gate.js` + `startup-splash.js` + `startup-splash.css` | Access gate pre-arms a paint-blocking veil; splash owns the once-per-session intro and releases the Dashboard only through its fade |
 | Public website fallback | `public-site-bridge.js` | Read-only fallback when WooCommerce API is unavailable |
 
 ## Rules for future changes
