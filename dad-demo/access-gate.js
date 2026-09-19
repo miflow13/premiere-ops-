@@ -35,6 +35,21 @@ const premierAppScripts=[
 const premierNativeFetch=window.fetch.bind(window);
 let premierStarted=false;
 
+function premierStartupSplashPending(){
+  try{return sessionStorage.getItem('premier-ops-startup-seen-v1')!=='1';}
+  catch{return true;}
+}
+
+function premierArmStartupSplash(){
+  if(!premierStartupSplashPending())return false;
+  document.body.classList.add('ps-splash-pending');
+  return true;
+}
+
+function premierDisarmStartupSplash(){
+  document.body.classList.remove('ps-splash-pending');
+}
+
 function premierGateElements(){
   let gate=document.getElementById('premierLoginGate');
   if(!gate){
@@ -73,6 +88,7 @@ function premierSetGateMessage(message=''){
 }
 
 function premierShowLogin(message=''){
+  premierDisarmStartupSplash();
   document.body.classList.add('auth-locked');
   const gate=premierGateElements();
   gate.classList.add('open');
@@ -143,6 +159,10 @@ async function premierStartApp(){
   if(premierStarted)return;
   premierStarted=true;
   window.PREMIER_SESSION_AUTHENTICATED=true;
+
+  // Arm the startup veil before auth unlock so the app can never paint
+  // between the login gate disappearing and the splash taking over.
+  premierArmStartupSplash();
   document.getElementById('premierLoginGate')?.classList.remove('open');
   document.body.classList.remove('auth-locked');
   try{
@@ -153,6 +173,7 @@ async function premierStartApp(){
     window.premierRuntime?.emit('route:after',{from:null,to:initialScreen,requested:initialScreen,initial:true});
   }catch(error){
     premierStarted=false;
+    premierDisarmStartupSplash();
     premierShowLogin('Premier Intake could not finish loading. Refresh and try again.');
     console.error(error);
   }
