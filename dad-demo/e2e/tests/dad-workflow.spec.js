@@ -79,7 +79,16 @@ test('Dad happy path: manifest to WooCommerce to closed documentation record',as
   await expect(page.locator('#history')).toHaveClass(/active/);
   await page.waitForFunction(()=>state===null);
   await expect(page.locator('.mh-card')).toContainText('Complete');
+  await expect(page.locator('.mh-complete-check')).toHaveText('✓');
   await expect(page.locator('.mh-open')).toHaveText('View Record');
+
+  await page.evaluate(()=>show('dashboard'));
+  await expect(page.locator('#dashboard')).toHaveClass(/active/);
+  await expect(page.locator('#dv2Actions [data-go="history"] .dv2-action-check')).toHaveText('✓');
+  await expect(page.locator('#dv2Actions [data-go="history"] small')).toContainText('1 completed shipment');
+
+  await page.evaluate(()=>show('history'));
+  await expect(page.locator('#history')).toHaveClass(/active/);
 
   const completed=[...backend.shipments.values()][0]?.snapshot;
   expect(completed?.status).toBe('Complete');
@@ -95,6 +104,7 @@ test('Dad happy path: manifest to WooCommerce to closed documentation record',as
 
   await page.locator('.mh-open').click();
   await expect(page.locator('#history-record')).toHaveClass(/active/);
+  await expect(page.locator('.mh-record-check')).toHaveText('✓');
   await expect(page.locator('#historyRecordBody')).toContainText('Complete · read only');
   await expect(page.locator('#historyRecordBody')).toContainText('Whirlpool WRT518SZFM');
   await expect(page.locator('#historyRecordBody')).toContainText('Shipment record locked');
