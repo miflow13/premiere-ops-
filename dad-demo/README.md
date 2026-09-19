@@ -9,7 +9,7 @@ Premier Intake is an internal operations tool for Premier Appliance Solutions. I
 3. Resolve only products that need human attention.
 4. Review shipment quantities and product information.
 5. Price inventory from one list. Current website price, MSRP, internal cost, and Premier price remain distinct.
-6. Add listing photos or use verified exact-model stock images. Main photos can have their background removed and be placed in Premier's showroom scene.
+6. Add listing photos or use verified exact-model stock images. Real appliance photos can generate an AI showcase scene with modern concrete, marble, corrected scene perspective, and realistic lighting; the real photo is kept in the product gallery.
 7. Finish once and sync matching SKUs to WooCommerce.
 8. The shipment becomes **Complete** and is archived in Shipment History.
 9. Any later title, description, price, or photo changes happen through **Website Inventory** without reopening the shipment.
@@ -26,7 +26,7 @@ Website Inventory reads live WooCommerce products and supports:
 - cleanup of retailer/store names from product titles
 - adding/removing/reordering photos
 - choosing the main product photo
-- background removal + Premier showroom composition for new photos
+- AI showcase generation for new photos, with the real appliance photo retained for accuracy
 
 ## Data and synchronization
 
@@ -53,6 +53,9 @@ Production write safety:
 Optional:
 
 - `JINA_API_KEY`
+- `OPENAI_API_KEY` — enables AI Showcase photo generation
+- `PREMIER_AI_IMAGE_MODEL` — defaults to `gpt-image-2`
+- `PREMIER_AI_IMAGE_QUALITY` — defaults to `medium`
 
 Use a dedicated least-privilege WooCommerce API key. Do not use the owner's WordPress password.
 
