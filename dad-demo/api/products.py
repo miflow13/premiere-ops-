@@ -1,5 +1,6 @@
 from http.server import BaseHTTPRequestHandler
 import base64
+import html
 import json
 import os
 import re
@@ -10,6 +11,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from auth_guard import session_valid, write_enabled
+from product_text import clean_product_description
 
 
 def auth_headers(consumer_key, consumer_secret):
@@ -44,8 +46,8 @@ def _overview(item):
         re.I,
     )
     if match:
-        return _strip_html(match.group(1))
-    return _strip_html(item.get("short_description") or "")
+        return clean_product_description(_strip_html(match.group(1)), 1600)
+    return clean_product_description(_strip_html(item.get("short_description") or ""), 1600)
 
 
 def product_view(item):
