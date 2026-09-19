@@ -1,8 +1,9 @@
 from http.server import BaseHTTPRequestHandler
-from html import escape
+from html import escape, unescape
 import base64
 import json
 import os
+import socket
 import re
 import sys
 import urllib.error
@@ -11,7 +12,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from auth_guard import session_valid, write_enabled
-from product_text import clean_product_title
+from product_text import clean_product_title, clean_product_description
 
 
 def auth_headers(ck, cs):
@@ -30,6 +31,16 @@ def request_json(url, headers, method="GET", payload=None, timeout=18):
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read().decode()
             return json.loads(raw) if raw else None
+    except (TimeoutError, socket.timeout) as exc:
+        raise RuntimeError(
+            "WooCommerce took too long to finish this update. Refresh Website Inventory before trying again."
+        ) from exc
+    except urllib.error.URLError as exc:
+        if isinstance(getattr(exc, "reason", None), (TimeoutError, socket.timeout)):
+            raise RuntimeError(
+                "WooCommerce took too long to finish this update. Refresh Website Inventory before trying again."
+            ) from exc
+        raise
     except urllib.error.HTTPError as exc:
         raw = exc.read().decode("utf-8", "ignore")
         detail = ""
@@ -42,7 +53,13 @@ def request_json(url, headers, method="GET", payload=None, timeout=18):
 
 
 def strip_html(value):
-    text = re.sub(r"<script[\s\S]*?</script>|<style[\s\S]*?</style>", " ", str(value or ""), flags=re.I)
+    text = str(value or "")
+    for _ in range(2):
+        decoded = unescape(text)
+        if decoded == text:
+            break
+        text = decoded
+    text = re.sub(r"<script[\s\S]*?</script>|<style[\s\S]*?</style>", " ", text, flags=re.I)
     text = re.sub(r"<[^>]+>", " ", text)
     return re.sub(r"\s+", " ", text).strip()
 
@@ -55,8 +72,8 @@ def overview_text(description, short_description=""):
         re.I,
     )
     if match:
-        return strip_html(match.group(1))
-    return strip_html(short_description)
+        return clean_product_description(strip_html(match.group(1)), 1600)
+    return clean_product_description(strip_html(short_description), 1600)
 
 
 def replace_overview(description, overview):
@@ -136,11 +153,14 @@ class handler(BaseHTTPRequestHandler):
             products_url = base + "/wp-json/wc/v3/products"
 
             existing = None
-            if product_id:
-                existing = request_json(f"{products_url}/{int(product_id)}", headers)
+            needs_existing_description = "description" in data
+            if product_id and not needs_existing_description:
+                existing = {"id": int(product_id), "description": ""}
+            elif product_id:
+                existing = request_json(f"{products_url}/{int(product_id)}", headers, timeout=8)
             elif model:
                 lookup = products_url + "?" + urllib.parse.urlencode({"sku": model, "per_page": 20})
-                rows = request_json(lookup, headers) or []
+                rows = request_json(lookup, headers, timeout=8) or []
                 rows = [row for row in rows if str(row.get("sku") or "").strip().upper() == model.upper()]
                 existing = rows[0] if rows else None
             if not existing:
