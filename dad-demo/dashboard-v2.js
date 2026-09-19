@@ -21,8 +21,8 @@ function dv2Ensure(){
   const screen=document.getElementById('dashboard');if(!screen)return;
   if(!document.getElementById('dv2Dashboard')){
     const w=document.createElement('div');w.id='dv2Dashboard';w.className='dv2-dashboard';
-    w.innerHTML='<div class="dv2-head"><div><div class="eyebrow">Premier Appliance Solutions</div><h1>Inventory Dashboard</h1><p>What needs attention and how inventory is doing.</p></div><button class="dv2-refresh" id="dv2Refresh" type="button" title="Refresh dashboard">↻ <span>Refresh</span></button></div><section class="card dv2-today" id="dv2Today"></section><nav class="dv2-actions" id="dv2Actions"></nav><section class="dv2-metrics" id="dv2Metrics"></section><section class="card dv2-overview" id="dv2Overview"></section><section class="card dv2-attention" id="dv2Attention" hidden></section><section class="card dv2-recent" id="dv2Recent"></section>';
-    screen.appendChild(w);w.querySelector('#dv2Refresh').onclick=()=>loadOperationsDashboard(true);
+    w.innerHTML='<div class="dv2-head"><div><div class="eyebrow">Premier Appliance Solutions</div><h1>Inventory Dashboard</h1><p>What needs attention and how inventory is doing.</p></div></div><section class="card dv2-today" id="dv2Today"></section><nav class="dv2-actions" id="dv2Actions"></nav><section class="dv2-metrics" id="dv2Metrics"></section><section class="card dv2-overview" id="dv2Overview"></section><section class="card dv2-attention" id="dv2Attention" hidden></section><section class="card dv2-recent" id="dv2Recent"></section>';
+    screen.appendChild(w);
   }
   Array.from(screen.children).forEach(child=>{if(child.id!=='dv2Dashboard')child.classList.add('dv2-legacy');});
 }
