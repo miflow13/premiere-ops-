@@ -16,6 +16,16 @@ function manifestIdentity(snapshot=state){
   return id;
 }
 function cloneJson(value){return JSON.parse(JSON.stringify(value));}
+function historyEntryKind(rowOrSnapshot){
+  const row=rowOrSnapshot||{},snapshot=row.snapshot||row;
+  if(
+    row.entryType==='item'||
+    snapshot?.manualEntry===true||
+    /^manual item$/i.test(String(row.sourceFilename||snapshot?.sourceFilename||'').trim())
+  )return 'item';
+  return 'manifest';
+}
+function historyEntryLabel(rowOrSnapshot){return historyEntryKind(rowOrSnapshot)==='item'?'Individual Item':'Manifest';}
 function loadLocalManifestHistory(){
   try{const rows=JSON.parse(localStorage.getItem(PREMIER_HISTORY_KEY)||'[]');return Array.isArray(rows)?rows:[];}catch{return [];}
 }
@@ -49,7 +59,7 @@ function upsertManifestHistory(reason='autosave',{touch=true}={}){
   if(!state?.units?.length)return;
   if(touch||!state.savedAt)prepareManifestSave(reason);
   const id=manifestIdentity(state),snapshot=cloneJson(state),rows=loadLocalManifestHistory().filter(row=>row.id!==id);
-  rows.unshift({id,shipmentName:state.shipmentName||state.sourceFilename||'Shipment',sourceFilename:state.sourceFilename||'',importedAt:state.importedAt||state.savedAt,savedAt:state.savedAt,status:(state.workflow?.completedAt||state.workflow?.syncedAt)?'Complete':state.status||'In progress',units:state.units.length,models:new Set(state.units.map(u=>u.model)).size,totalMsrp:state.units.reduce((sum,u)=>sum+(Number(u.msrp)||0),0),progress:manifestProgress(state),snapshot});
+  rows.unshift({id,entryType:state.manualEntry?'item':'manifest',shipmentName:state.shipmentName||state.sourceFilename||'Shipment',sourceFilename:state.sourceFilename||'',importedAt:state.importedAt||state.savedAt,savedAt:state.savedAt,status:(state.workflow?.completedAt||state.workflow?.syncedAt)?'Complete':state.status||'In progress',units:state.units.length,models:new Set(state.units.map(u=>u.model)).size,totalMsrp:state.units.reduce((sum,u)=>sum+(Number(u.msrp)||0),0),progress:manifestProgress(state),snapshot});
   saveManifestHistory(rows);
 }
 window.premierRuntime?.on('state:before-save',({meta})=>{
@@ -119,8 +129,8 @@ window.premierRuntime?.on('photo:removed',async({unit,kind})=>{
 
 function ensurePersistenceScreens(){
   const main=document.querySelector('main');if(!main)return;
-  if(!document.getElementById('history')){const section=document.createElement('section');section.id='history';section.className='screen';section.innerHTML=`<div class="head"><button class="back" id="historyBack">‹</button><div><h2>Manifest History</h2><p>Open work saved for later or view completed shipments as read-only records.</p></div></div><div id="manifestHistoryList" class="mh-list"></div>`;main.appendChild(section);section.querySelector('#historyBack').onclick=()=>show('landing');}
-  if(!document.getElementById('history-record')){const section=document.createElement('section');section.id='history-record';section.className='screen';section.innerHTML=`<div class="head"><button class="back" id="historyRecordBack">‹</button><div><h2>Completed Shipment</h2><p>Read-only documentation. Customer-facing changes belong in Website Inventory.</p></div></div><div id="historyRecordBody"></div>`;main.appendChild(section);section.querySelector('#historyRecordBack').onclick=()=>show('history');}
+  if(!document.getElementById('history')){const section=document.createElement('section');section.id='history';section.className='screen';section.innerHTML=`<div class="head"><button class="back" id="historyBack">‹</button><div><h2>History</h2><p>Shipment manifests and individually added items are kept separately so past work is easier to find.</p></div></div><div id="manifestHistoryList" class="mh-list"></div>`;main.appendChild(section);section.querySelector('#historyBack').onclick=()=>show('landing');}
+  if(!document.getElementById('history-record')){const section=document.createElement('section');section.id='history-record';section.className='screen';section.innerHTML=`<div class="head"><button class="back" id="historyRecordBack">‹</button><div><h2 id="historyRecordTitle">Completed Record</h2><p id="historyRecordSubtitle">Read-only documentation. Customer-facing changes belong in Website Inventory.</p></div></div><div id="historyRecordBody"></div>`;main.appendChild(section);section.querySelector('#historyRecordBack').onclick=()=>show('history');}
 }
 function manifestRowComplete(row){
   return Boolean(
@@ -151,18 +161,21 @@ function completedRecordProducts(snapshot){
 }
 function renderCompletedManifestRecord(row){
   ensurePersistenceScreens();
-  const snapshot=row?.snapshot||{},workflow=snapshot.workflow||{},products=completedRecordProducts(snapshot);
+  const snapshot=row?.snapshot||{},workflow=snapshot.workflow||{},products=completedRecordProducts(snapshot),kind=historyEntryKind(row),isItem=kind==='item';
   const completedAt=workflow.completedAt||workflow.syncedAt||snapshot.completedAt||row.savedAt||'';
   const completionLabel=workflow.completionMode==='manual-close'?'Closed manually · Website not synced by completion':workflow.syncedAt?'Website synced':'Completed';
+  const recordTitle=document.getElementById('historyRecordTitle'),recordSubtitle=document.getElementById('historyRecordSubtitle');
+  if(recordTitle)recordTitle.textContent=isItem?'Completed Item':'Completed Manifest';
+  if(recordSubtitle)recordSubtitle.textContent=isItem?'Read-only individual-item record. Customer-facing changes belong in Website Inventory.':'Read-only manifest documentation. Customer-facing changes belong in Website Inventory.';
   const body=document.getElementById('historyRecordBody');if(!body)return;
   body.innerHTML=`
-    <div class="card mh-record-status"><span class="mh-record-check" aria-label="Completed">✓</span><strong>${escapeHtml(completionLabel)}</strong></div>
+    <div class="card mh-record-status"><span class="mh-record-check" aria-label="Completed">✓</span><strong>${escapeHtml(completionLabel)}</strong><span class="mh-type-pill ${isItem?'item':'manifest'}">${isItem?'Individual Item':'Manifest'}</span></div>
     <div class="card mh-record-summary">
-      <div><div class="eyebrow">Complete · read only</div><strong>${escapeHtml(row.shipmentName||snapshot.shipmentName||'Shipment')}</strong><span>${snapshot.units?.length||row.units||0} appliances · ${products.length||row.models||0} models · ${money(row.totalMsrp||snapshot.units?.reduce((sum,u)=>sum+(Number(u.msrp)||0),0)||0)} MSRP</span><small>${completedAt?`Completed ${new Date(completedAt).toLocaleString()}`:'Completed shipment'}</small></div>
+      <div><div class="eyebrow">Complete · read only</div><strong>${escapeHtml(row.shipmentName||snapshot.shipmentName||(isItem?'Individual Item':'Shipment'))}</strong><span>${snapshot.units?.length||row.units||0} appliance${(snapshot.units?.length||row.units||0)===1?'':'s'} · ${products.length||row.models||0} model${(products.length||row.models||0)===1?'':'s'} · ${money(row.totalMsrp||snapshot.units?.reduce((sum,u)=>sum+(Number(u.msrp)||0),0)||0)} MSRP</span><small>${completedAt?`Completed ${new Date(completedAt).toLocaleString()}`:isItem?'Completed item':'Completed manifest'}</small></div>
       <div class="mh-record-actions"><button class="btn primary" id="historyRecordWebsite">Website Inventory</button><button class="btn secondary" id="historyRecordHistory">Back to History</button></div>
     </div>
     <div class="mh-record-list">${products.map(product=>`<article class="card mh-record-product"><div><div class="eyebrow">${escapeHtml(product.brand||'Appliance')}</div><strong>${escapeHtml(product.title)}</strong><span>Model # ${escapeHtml(product.model)} · ${product.qty} unit${product.qty===1?'':'s'}</span></div><div class="mh-record-prices"><span>Retail / MSRP <b>${money(product.retail)}</b></span><span>Premier price <b>${money(product.premier)}</b></span></div></article>`).join('')}</div>
-    <div class="card mh-record-note"><strong>Shipment record locked</strong><p>This snapshot cannot be resumed, researched again, repriced, or reopened. Edit the live listing from Website Inventory instead.</p></div>`;
+    <div class="card mh-record-note"><strong>${isItem?'Item':'Manifest'} record locked</strong><p>This snapshot cannot be resumed, researched again, repriced, or reopened. Edit the live listing from Website Inventory instead.</p></div>`;
   body.querySelector('#historyRecordWebsite').onclick=()=>openInventoryBrowser('all');
   body.querySelector('#historyRecordHistory').onclick=()=>show('history');
 }
@@ -205,11 +218,19 @@ window.viewCompletedManifestRecord=viewCompletedManifestRecord;
 function renderManifestHistory({refresh=true}={}){
   ensurePersistenceScreens();const list=document.getElementById('manifestHistoryList'),rows=loadManifestHistory();
   if(!rows.length){
-    list.innerHTML='<div class="card mh-empty"><strong>No saved manifests yet</strong><p>Your current and completed shipments will appear here automatically.</p></div>';
+    list.innerHTML='<div class="card mh-empty"><strong>No saved history yet</strong><p>Shipment manifests and individually added items will appear here automatically.</p></div>';
     window.premierRuntime?.emit('render:history:after',{rows,refresh});
     return;
   }
-  list.innerHTML=rows.map(row=>{const complete=manifestRowComplete(row);return `<article class="card mh-card ${complete?'mh-complete':''}" data-manifest-id="${escAttr(row.id)}"><div class="mh-card-main">${complete?'<span class="mh-complete-check" aria-label="Completed">✓</span>':''}<div><div class="eyebrow">${escapeHtml(historyStatus(row))}</div><strong>${escapeHtml(row.shipmentName||'Shipment')}</strong><span>${row.units||0} appliances · ${row.models||0} models · ${money(row.totalMsrp||0)} MSRP</span><small>${complete?'Completed':'Last saved'} ${new Date((row.snapshot?.workflow?.completedAt||row.snapshot?.workflow?.syncedAt||row.savedAt)).toLocaleString()} · ${escapeHtml(row.progress?.label||'')}</small></div></div><div class="mh-actions">${complete?'<button class="btn secondary mh-site">Website Inventory</button>':''}<button class="btn secondary mh-open" data-id="${escAttr(row.id)}" data-complete="${complete?'1':'0'}">${complete?'View Record':'Open'}</button><button class="btn danger mh-delete" data-id="${escAttr(row.id)}" data-name="${escAttr(row.shipmentName||'Shipment')}">Delete</button></div></article>`;}).join('');
+  const renderRow=row=>{
+    const complete=manifestRowComplete(row),kind=historyEntryKind(row),isItem=kind==='item',fallback=isItem?'Individual Item':'Shipment';
+    return `<article class="card mh-card ${complete?'mh-complete':''}" data-manifest-id="${escAttr(row.id)}" data-entry-kind="${kind}"><div class="mh-card-main">${complete?'<span class="mh-complete-check" aria-label="Completed">✓</span>':''}<div><div class="mh-card-kicker"><span class="mh-type-pill ${kind}">${isItem?'Individual Item':'Manifest'}</span><span class="eyebrow">${escapeHtml(historyStatus(row))}</span></div><strong>${escapeHtml(row.shipmentName||fallback)}</strong><span>${row.units||0} appliance${Number(row.units||0)===1?'':'s'} · ${row.models||0} model${Number(row.models||0)===1?'':'s'} · ${money(row.totalMsrp||0)} MSRP</span><small>${complete?'Completed':'Last saved'} ${new Date((row.snapshot?.workflow?.completedAt||row.snapshot?.workflow?.syncedAt||row.savedAt)).toLocaleString()} · ${escapeHtml(row.progress?.label||'')}</small></div></div><div class="mh-actions">${complete?'<button class="btn secondary mh-site">Website Inventory</button>':''}<button class="btn secondary mh-open" data-id="${escAttr(row.id)}" data-complete="${complete?'1':'0'}">${complete?'View Record':'Open'}</button><button class="btn danger mh-delete" data-id="${escAttr(row.id)}" data-name="${escAttr(row.shipmentName||fallback)}">Delete</button></div></article>`;
+  };
+  const groups=[
+    {kind:'manifest',title:'Shipment Manifests',description:'Imported Excel and CSV shipment work.',rows:rows.filter(row=>historyEntryKind(row)==='manifest')},
+    {kind:'item',title:'Individual Items',description:'Appliances added one at a time without a manifest.',rows:rows.filter(row=>historyEntryKind(row)==='item')}
+  ].filter(group=>group.rows.length);
+  list.innerHTML=groups.map(group=>`<section class="mh-group" data-kind="${group.kind}"><div class="mh-group-head"><div><div class="eyebrow">${escapeHtml(group.title)}</div><p>${escapeHtml(group.description)}</p></div><span>${group.rows.length}</span></div><div class="mh-group-list">${group.rows.map(renderRow).join('')}</div></section>`).join('');
   list.querySelectorAll('.mh-site').forEach(btn=>btn.onclick=()=>openInventoryBrowser('all'));
   list.querySelectorAll('.mh-open').forEach(btn=>btn.onclick=()=>btn.dataset.complete==='1'?viewCompletedManifestRecord(btn.dataset.id):resumeManifest(btn.dataset.id));
   list.querySelectorAll('.mh-delete').forEach(btn=>btn.onclick=()=>deleteManifest(btn.dataset.id,btn.dataset.name));
@@ -219,7 +240,7 @@ async function deleteManifest(id,name='Shipment'){
   const rows=loadManifestHistory(),row=rows.find(x=>x.id===id);if(!row)return;
   const context={
     id,name,row,
-    confirmMessage:`Delete "${name}" from Manifest History?\n\nThis removes the saved manifest and its locally stored photos from this browser. It does NOT delete products already published to WooCommerce.`,
+    confirmMessage:`Delete "${name}" from History?\n\nThis removes the saved ${historyEntryKind(row)==='item'?'individual item':'manifest'} and its locally stored photos from this browser. It does NOT delete products already published to WooCommerce.`,
     handled:false,
     warning:''
   };
@@ -243,7 +264,7 @@ async function deleteManifest(id,name='Shipment'){
   refreshPersistenceControls();
   renderManifestHistory();
   if(deletingActive)show('landing');
-  toast(context.warning||'Manifest deleted');
+  toast(context.warning||`${historyEntryKind(row)==='item'?'Item':'Manifest'} deleted`);
 }
 async function resumeManifest(id){
   const existing=loadManifestHistory().find(item=>item.id===id);
@@ -287,7 +308,7 @@ async function saveFinishLater(){
   toast('Saved. You can finish this shipment later.');
 }
 async function startNewManifest(){
-  if(!confirm('Start a new manifest? Your current shipment will stay in Manifest History.'))return;
+  if(!confirm('Start a new manifest? Your current work will stay in History.'))return;
   if(state?.units?.length){
     save({reason:'new-manifest',immediate:true});
     try{await window.premierRuntime?.emitAsync('shipment:flush',{reason:'new-manifest',manifestId:state.manifestId});}
@@ -323,7 +344,7 @@ window.premierRuntime?.on('route:after',({to})=>{
 });
 
 const ppCss=document.createElement('style');ppCss.textContent=`
-.pp-top-actions{display:flex;gap:7px;align-items:center}.mh-list,.wpm-list{display:grid;gap:10px}.mh-card{display:flex;align-items:center;justify-content:space-between;gap:16px}.mh-card-main{display:flex;align-items:center;gap:12px;min-width:0}.mh-card-main>div{min-width:0}.mh-card strong,.wpm-product strong{display:block;font-size:16px;margin-top:3px}.mh-card span,.mh-card small,.wpm-product span,.wpm-product small{display:block;color:var(--muted);font-size:11px;margin-top:4px}.mh-actions{display:flex;gap:7px;align-items:center;flex-wrap:wrap}.mh-complete{border-color:#c9dfd1;background:linear-gradient(145deg,#fff,#f7fcf8)}.mh-complete-check,.mh-record-check{flex:0 0 auto;width:30px;height:30px;border-radius:999px;display:grid!important;place-items:center;background:var(--good);color:#fff!important;font-size:17px!important;font-weight:950;line-height:1;margin:0!important;box-shadow:0 5px 14px rgba(43,117,87,.16)}.mh-open,.mh-delete{min-width:92px}.mh-record-status{margin-bottom:8px;padding:10px 13px;border-color:#c9dfd1;background:#f7fcf8;display:flex;align-items:center;gap:9px}.mh-record-status strong{font-size:11px;color:var(--good)}.mh-record-summary{display:flex;align-items:center;justify-content:space-between;gap:18px;margin-bottom:12px}.mh-record-summary strong{display:block;font-size:20px;margin-top:3px}.mh-record-summary span,.mh-record-summary small{display:block;color:var(--muted);font-size:11px;margin-top:4px}.mh-record-actions{display:flex;gap:8px;flex-wrap:wrap}.mh-record-list{display:grid;gap:9px}.mh-record-product{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:18px;align-items:center}.mh-record-product strong{display:block;font-size:15px;margin-top:3px}.mh-record-product span{display:block;color:var(--muted);font-size:10px;margin-top:3px}.mh-record-prices{display:grid;grid-template-columns:repeat(2,minmax(120px,1fr));gap:8px}.mh-record-prices span{padding:9px 11px;border-radius:10px;background:#f5f7f9;font-size:9px;text-transform:uppercase;letter-spacing:.04em;font-weight:850;color:#667085}.mh-record-prices b{display:block;margin-top:3px;font-size:14px;color:var(--ink);text-transform:none;letter-spacing:0}.mh-record-note{margin-top:12px;border-color:#c9dfd1;background:#f7fcf8}.mh-record-note strong{display:block;font-size:14px}.mh-record-note p{margin:4px 0 0;color:var(--muted);font-size:11px}.btn.danger{background:#fff;color:#a12b2b;border:1px solid #e7bcbc}.btn.danger:hover{background:#fff5f5}.mh-empty{text-align:center}.mh-empty p{color:var(--muted)}.wpm-toolbar{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:12px}.wpm-toolbar strong{display:block;font-size:18px;margin-top:3px}.wpm-toolbar p{margin:4px 0 0;color:var(--muted);font-size:11px}.wpm-row{display:grid;grid-template-columns:minmax(260px,1fr) minmax(150px,190px) minmax(150px,190px) auto;gap:12px;align-items:end}.wpm-row label>span{display:block;font-size:10px;font-weight:900;color:#53606d;margin-bottom:5px}.wpm-row .money input{height:46px;font-size:17px}.wpm-sync{min-width:145px}.wpm-product small{font-weight:800}.task#websitePriceTask{border-style:dashed}@media(max-width:900px){.wpm-row{grid-template-columns:1fr 1fr}.wpm-product{grid-column:1/-1}.wpm-sync{width:100%}}@media(max-width:760px){.pp-top-actions{flex-wrap:wrap;justify-content:flex-end}.mh-card,.wpm-toolbar,.mh-record-summary{flex-direction:column;align-items:stretch}.mh-card-main{align-items:flex-start}.mh-record-product{grid-template-columns:1fr}.mh-record-prices{grid-template-columns:1fr 1fr}.mh-actions{display:grid;grid-template-columns:1fr 1fr}.wpm-row{grid-template-columns:1fr}.wpm-product{grid-column:auto}.mh-open,.mh-delete,.wpm-sync{width:100%}}`;
+.pp-top-actions{display:flex;gap:7px;align-items:center}.mh-list,.wpm-list{display:grid;gap:14px}.mh-group{display:grid;gap:8px}.mh-group-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 3px}.mh-group-head p{margin:3px 0 0;color:var(--muted);font-size:10px}.mh-group-head>span{min-width:28px;height:28px;border-radius:999px;background:#edf3f8;color:var(--navy);display:grid;place-items:center;font-size:10px;font-weight:900}.mh-group-list{display:grid;gap:10px}.mh-card{display:flex;align-items:center;justify-content:space-between;gap:16px}.mh-card-main{display:flex;align-items:center;gap:12px;min-width:0}.mh-card-main>div{min-width:0}.mh-card-kicker{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.mh-card-kicker .eyebrow{font-size:9px}.mh-type-pill{display:inline-flex!important;align-items:center;width:max-content!important;margin:0!important;padding:4px 7px;border-radius:999px;background:#edf3f8;color:var(--navy)!important;font-size:8px!important;font-weight:900;line-height:1}.mh-type-pill.item{background:#f4edf8;color:#6b3f7c!important}.mh-type-pill.manifest{background:#edf3f8;color:var(--navy)!important}.mh-card strong,.wpm-product strong{display:block;font-size:16px;margin-top:3px}.mh-card span,.mh-card small,.wpm-product span,.wpm-product small{display:block;color:var(--muted);font-size:11px;margin-top:4px}.mh-actions{display:flex;gap:7px;align-items:center;flex-wrap:wrap}.mh-complete{border-color:#c9dfd1;background:linear-gradient(145deg,#fff,#f7fcf8)}.mh-complete-check,.mh-record-check{flex:0 0 auto;width:30px;height:30px;border-radius:999px;display:grid!important;place-items:center;background:var(--good);color:#fff!important;font-size:17px!important;font-weight:950;line-height:1;margin:0!important;box-shadow:0 5px 14px rgba(43,117,87,.16)}.mh-open,.mh-delete{min-width:92px}.mh-record-status{margin-bottom:8px;padding:10px 13px;border-color:#c9dfd1;background:#f7fcf8;display:flex;align-items:center;gap:9px}.mh-record-status strong{font-size:11px;color:var(--good)}.mh-record-summary{display:flex;align-items:center;justify-content:space-between;gap:18px;margin-bottom:12px}.mh-record-summary strong{display:block;font-size:20px;margin-top:3px}.mh-record-summary span,.mh-record-summary small{display:block;color:var(--muted);font-size:11px;margin-top:4px}.mh-record-actions{display:flex;gap:8px;flex-wrap:wrap}.mh-record-list{display:grid;gap:9px}.mh-record-product{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:18px;align-items:center}.mh-record-product strong{display:block;font-size:15px;margin-top:3px}.mh-record-product span{display:block;color:var(--muted);font-size:10px;margin-top:3px}.mh-record-prices{display:grid;grid-template-columns:repeat(2,minmax(120px,1fr));gap:8px}.mh-record-prices span{padding:9px 11px;border-radius:10px;background:#f5f7f9;font-size:9px;text-transform:uppercase;letter-spacing:.04em;font-weight:850;color:#667085}.mh-record-prices b{display:block;margin-top:3px;font-size:14px;color:var(--ink);text-transform:none;letter-spacing:0}.mh-record-note{margin-top:12px;border-color:#c9dfd1;background:#f7fcf8}.mh-record-note strong{display:block;font-size:14px}.mh-record-note p{margin:4px 0 0;color:var(--muted);font-size:11px}.btn.danger{background:#fff;color:#a12b2b;border:1px solid #e7bcbc}.btn.danger:hover{background:#fff5f5}.mh-empty{text-align:center}.mh-empty p{color:var(--muted)}.wpm-toolbar{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:12px}.wpm-toolbar strong{display:block;font-size:18px;margin-top:3px}.wpm-toolbar p{margin:4px 0 0;color:var(--muted);font-size:11px}.wpm-row{display:grid;grid-template-columns:minmax(260px,1fr) minmax(150px,190px) minmax(150px,190px) auto;gap:12px;align-items:end}.wpm-row label>span{display:block;font-size:10px;font-weight:900;color:#53606d;margin-bottom:5px}.wpm-row .money input{height:46px;font-size:17px}.wpm-sync{min-width:145px}.wpm-product small{font-weight:800}.task#websitePriceTask{border-style:dashed}@media(max-width:900px){.wpm-row{grid-template-columns:1fr 1fr}.wpm-product{grid-column:1/-1}.wpm-sync{width:100%}}@media(max-width:760px){.pp-top-actions{flex-wrap:wrap;justify-content:flex-end}.mh-card,.wpm-toolbar,.mh-record-summary{flex-direction:column;align-items:stretch}.mh-card-main{align-items:flex-start}.mh-record-product{grid-template-columns:1fr}.mh-record-prices{grid-template-columns:1fr 1fr}.mh-actions{display:grid;grid-template-columns:1fr 1fr}.wpm-row{grid-template-columns:1fr}.wpm-product{grid-column:auto}.mh-open,.mh-delete,.wpm-sync{width:100%}}`;
 document.head.appendChild(ppCss);
 
 ensurePersistenceScreens();refreshPersistenceControls();
