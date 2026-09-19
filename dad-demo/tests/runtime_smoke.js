@@ -34,8 +34,10 @@ require('../runtime.js');
   assert.deepEqual(order,['shared','after']);
   assert.deepEqual(results,[true,undefined]);
 
+  window.premierRuntime.aliasRoute('live-prices','inventory-browser');
   window.premierRuntime.aliasRoute('price-manager','live-prices');
-  assert.equal(window.premierRuntime.resolveRoute('price-manager'),'live-prices');
+  assert.equal(window.premierRuntime.resolveRoute('live-prices'),'inventory-browser');
+  assert.equal(window.premierRuntime.resolveRoute('price-manager'),'inventory-browser');
   assert.equal(window.premierRuntime.resolveRoute('dashboard'),'dashboard');
 
   console.log('Premier runtime smoke test passed');

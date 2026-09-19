@@ -1,6 +1,3 @@
-const OPS_DASHBOARD_MAX_PAGES=10;
-const opsDashboardState={products:[],configured:null,loading:false,total:0,totalPages:0,lastLoaded:null,error:''};
-
 function opsWeekStart(){const d=new Date();d.setDate(d.getDate()-7);return d;}
 function opsDate(value){const d=new Date(value||0);return Number.isNaN(d.getTime())?null:d;}
 function opsHistoryRows(){return typeof loadManifestHistory==='function'?loadManifestHistory():[];}
@@ -20,7 +17,7 @@ function opsCategoryBreakdown(products){
   return [...map.values()].sort((a,b)=>b.products-a.products||a.name.localeCompare(b.name)).slice(0,8);
 }
 function opsMetrics(){
-  const products=opsDashboardState.products,history=opsHistoryThisWeek(),cutoff=opsWeekStart();
+  const products=inventoryProducts({status:'publish'}),history=opsHistoryThisWeek(),cutoff=opsWeekStart();
   const onSale=products.filter(p=>String(p.sale_price||'').trim()!=='');
   const publishedThisWeek=products.filter(p=>{const d=opsDate(p.date_created);return d&&d>=cutoff;});
   const receivedThisWeek=history.reduce((sum,row)=>sum+(Number(row.units)||0),0);
@@ -53,7 +50,7 @@ function ensureOperationsDashboard(){
   screen.querySelector('#opsRefresh').onclick=()=>loadOperationsDashboard(true);
   screen.querySelector('#opsNewShipment').onclick=()=>show('landing');
   screen.querySelector('#opsContinueShipment').onclick=()=>show('home');
-  screen.querySelector('#opsStorePrices').onclick=()=>show('live-prices');
+  screen.querySelector('#opsStorePrices').onclick=()=>openInventoryBrowser('all');
   screen.querySelector('#opsHistory').onclick=()=>show('history');
   screen.querySelector('#opsAllHistory').onclick=()=>show('history');
   return screen;
@@ -67,20 +64,20 @@ function renderOperationsDashboard(){
   const metrics=opsMetrics(),active=Boolean(state?.units?.length),continueBtn=document.getElementById('opsContinueShipment'),continueMeta=document.getElementById('opsContinueMeta');
   continueBtn.style.display=active?'grid':'none';if(active)continueMeta.textContent=`${state.shipmentName} · ${state.units.length} units · ${opsNeedsAttention()} items need attention`;
   const notice=document.getElementById('opsConnectionNotice');
-  if(opsDashboardState.configured===false)notice.innerHTML='<div class="note"><strong>WooCommerce not connected yet:</strong> shipment history still works, but live inventory and website metrics will appear after the WooCommerce API variables are added in Vercel.</div>';
-  else if(opsDashboardState.error)notice.innerHTML=`<div class="note bad-note"><strong>Website inventory could not load:</strong> ${escapeHtml(opsDashboardState.error)}</div>`;
+  if(inventoryStoreState.configured===false)notice.innerHTML='<div class="note"><strong>WooCommerce not connected yet:</strong> shipment history still works, but live inventory and website metrics will appear after the WooCommerce API variables are added in Vercel.</div>';
+  else if(inventoryStoreState.error)notice.innerHTML=`<div class="note bad-note"><strong>Website inventory could not load:</strong> ${escapeHtml(inventoryStoreState.error)}</div>`;
   else notice.innerHTML='';
 
-  const liveProducts=opsDashboardState.configured?opsDashboardState.total:'—';
+  const published=inventoryProducts({status:'publish'}),liveProducts=inventoryStoreState.configured?published.length:'—';
   document.getElementById('opsMetrics').innerHTML=
     opsMetricCard('📥',metrics.receivedThisWeek,'Received this week',`${metrics.history.length} manifest${metrics.history.length===1?'':'s'} in the last 7 days`,'')+
-    opsMetricCard('📦',liveProducts,'Website products',opsDashboardState.configured?'Current published listings':'Connect WooCommerce to calculate','')+
-    opsMetricCard('✨',opsDashboardState.configured?metrics.publishedThisWeek.length:'—','Added this week',opsDashboardState.configured?'Published in the last 7 days':'Connect WooCommerce to calculate','')+
-    opsMetricCard('🏷️',opsDashboardState.configured?metrics.onSale.length:'—','Premier sale prices',opsDashboardState.configured?'Listings currently using a sale price':'Connect WooCommerce to calculate','');
+    opsMetricCard('📦',liveProducts,'Website products',inventoryStoreState.configured?'Current published listings':'Connect WooCommerce to calculate','')+
+    opsMetricCard('✨',inventoryStoreState.configured?metrics.publishedThisWeek.length:'—','Added this week',inventoryStoreState.configured?'Published in the last 7 days':'Connect WooCommerce to calculate','')+
+    opsMetricCard('🏷️',inventoryStoreState.configured?metrics.onSale.length:'—','Premier sale prices',inventoryStoreState.configured?'Listings currently using a sale price':'Connect WooCommerce to calculate','');
 
   const breakdown=document.getElementById('opsBreakdown'),breakdownMeta=document.getElementById('opsBreakdownMeta');
-  breakdownMeta.textContent=opsDashboardState.configured?`${opsDashboardState.total} website products`:'Waiting for website connection';
-  if(!opsDashboardState.configured)breakdown.innerHTML='<div class="ops-empty">Website categories will appear here.</div>';
+  breakdownMeta.textContent=inventoryStoreState.configured?`${published.length} website products`:'Waiting for website connection';
+  if(!inventoryStoreState.configured)breakdown.innerHTML='<div class="ops-empty">Website categories will appear here.</div>';
   else if(!metrics.categories.length)breakdown.innerHTML='<div class="ops-empty">No published inventory found.</div>';
   else{
     const max=Math.max(...metrics.categories.map(x=>x.products),1);
@@ -88,7 +85,7 @@ function renderOperationsDashboard(){
   }
 
   const weekly=document.getElementById('opsWeeklyActivity');
-  weekly.innerHTML=`<div class="ops-weekly"><div><strong>${metrics.receivedThisWeek}</strong><span>physical units imported</span></div><div><strong>${opsDashboardState.configured?metrics.publishedThisWeek.length:'—'}</strong><span>website products added</span></div><div><strong>${opsDashboardState.configured?metrics.onSale.length:'—'}</strong><span>items with a sale price</span></div></div>`;
+  weekly.innerHTML=`<div class="ops-weekly"><div><strong>${metrics.receivedThisWeek}</strong><span>physical units imported</span></div><div><strong>${inventoryStoreState.configured?metrics.publishedThisWeek.length:'—'}</strong><span>website products added</span></div><div><strong>${inventoryStoreState.configured?metrics.onSale.length:'—'}</strong><span>items with a sale price</span></div></div>`;
 
   const recent=document.getElementById('opsRecentManifests'),history=opsHistoryRows().slice(0,5);
   if(!history.length)recent.innerHTML='<div class="ops-empty">No manifest history yet.</div>';
@@ -99,24 +96,9 @@ function renderOperationsDashboard(){
 
 async function loadOperationsDashboard(force=false){
   ensureOperationsDashboard();
-  const loadContext={force,handled:false,value:undefined};
-  await window.premierRuntime?.emitAsync('operations-dashboard:load:before',loadContext);
-  if(loadContext.handled)return loadContext.value;
-  if(opsDashboardState.loading)return;
-  if(opsDashboardState.lastLoaded&&!force&&Date.now()-opsDashboardState.lastLoaded<60000){renderOperationsDashboard();return;}
-  opsDashboardState.source='woocommerce-api';
-  opsDashboardState.loading=true;opsDashboardState.error='';document.getElementById('opsRefresh').disabled=true;document.getElementById('opsRefresh').textContent='Refreshing…';
-  try{
-    let page=1,all=[],configured=true,total=0,totalPages=1;
-    do{
-      const response=await fetch(`/api/products?page=${page}&per_page=100&status=publish`),result=await response.json();
-      if(!response.ok||result.error)throw new Error(result.error||`Website inventory request failed (${response.status})`);
-      configured=Boolean(result.configured);if(!configured){all=[];total=0;totalPages=0;break;}
-      all.push(...(result.products||[]));total=Number(result.total)||all.length;totalPages=Number(result.total_pages)||1;page+=1;
-    }while(page<=totalPages&&page<=OPS_DASHBOARD_MAX_PAGES);
-    opsDashboardState.products=all;opsDashboardState.configured=configured;opsDashboardState.total=total;opsDashboardState.totalPages=totalPages;opsDashboardState.lastLoaded=Date.now();
-  }catch(error){opsDashboardState.error=error.message;opsDashboardState.configured=opsDashboardState.configured??false;}
-  finally{opsDashboardState.loading=false;const btn=document.getElementById('opsRefresh');btn.disabled=false;btn.textContent='Refresh Dashboard';renderOperationsDashboard();}
+  try{await loadInventoryProducts({status:'publish',force:Boolean(force)});}
+  catch(error){inventoryStoreState.error=error.message||'Could not load inventory';}
+  finally{renderOperationsDashboard();}
 }
 
 window.premierRuntime?.on('route:after',({to})=>{
