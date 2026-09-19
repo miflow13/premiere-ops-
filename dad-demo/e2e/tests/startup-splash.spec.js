@@ -7,9 +7,26 @@ test('Premier Ops startup splash plays once then fades into Dashboard',async({br
   await installMockRoutes(context,backend);
   const page=await context.newPage();
 
+  await page.addInitScript(()=>{
+    window.__premierStartupUnlockState=null;
+    const observer=new MutationObserver(()=>{
+      const body=document.body;
+      if(!body||body.classList.contains('auth-locked')||window.__premierStartupUnlockState)return;
+      window.__premierStartupUnlockState={
+        pending:body.classList.contains('ps-splash-pending'),
+        splash:Boolean(document.getElementById('premierStartupSplash'))
+      };
+    });
+    observer.observe(document.documentElement,{subtree:true,childList:true,attributes:true,attributeFilter:['class']});
+  });
+
   await page.goto('/');
   await page.waitForFunction(()=>document.body.classList.contains('auth-locked')===false);
   await page.waitForFunction(()=>typeof window.premierRuntime==='object'&&document.getElementById('dashboard'));
+
+  const unlockState=await page.evaluate(()=>window.__premierStartupUnlockState);
+  expect(unlockState).toBeTruthy();
+  expect(unlockState.pending||unlockState.splash).toBe(true);
 
   const splash=page.locator('#premierStartupSplash');
   await expect(splash).toBeVisible();
