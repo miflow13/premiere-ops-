@@ -8,14 +8,19 @@ test('Premier Ops startup splash plays once then fades into Dashboard',async({br
   const page=await context.newPage();
 
   await page.addInitScript(()=>{
-    window.__premierStartupUnlockState=null;
+    window.__premierStartupUncovered=false;
+    window.__premierStartupSawLocked=false;
     const observer=new MutationObserver(()=>{
       const body=document.body;
-      if(!body||body.classList.contains('auth-locked')||window.__premierStartupUnlockState)return;
-      window.__premierStartupUnlockState={
-        pending:body.classList.contains('ps-splash-pending'),
-        splash:Boolean(document.getElementById('premierStartupSplash'))
-      };
+      if(!body)return;
+      if(body.classList.contains('auth-locked')){
+        window.__premierStartupSawLocked=true;
+        return;
+      }
+      if(!window.__premierStartupSawLocked)return;
+      const firstRun=sessionStorage.getItem('premier-ops-startup-seen-v1')!=='1';
+      const covered=body.classList.contains('ps-splash-pending')||Boolean(document.getElementById('premierStartupSplash'));
+      if(firstRun&&!covered)window.__premierStartupUncovered=true;
     });
     observer.observe(document,{subtree:true,childList:true,attributes:true,attributeFilter:['class']});
   });
@@ -24,16 +29,13 @@ test('Premier Ops startup splash plays once then fades into Dashboard',async({br
   await page.waitForFunction(()=>document.body.classList.contains('auth-locked')===false);
   await page.waitForFunction(()=>typeof window.premierRuntime==='object'&&document.getElementById('dashboard'));
 
-  const unlockState=await page.evaluate(()=>window.__premierStartupUnlockState);
-  expect(unlockState).toBeTruthy();
-  expect(unlockState.pending||unlockState.splash).toBe(true);
-
   const splash=page.locator('#premierStartupSplash');
   await expect(splash).toBeVisible();
   await expect(splash).toContainText('Premier Appliance Solutions');
   await expect(splash).toContainText('PREMIER');
   await expect(splash).toContainText('OPS');
   await expect(splash).toContainText('Workspace ready');
+  expect(await page.evaluate(()=>window.__premierStartupUncovered)).toBe(false);
   await expect(page.locator('#dashboard')).toHaveClass(/active/);
 
   await page.waitForFunction(()=>!document.getElementById('premierStartupSplash'),null,{timeout:5000});

@@ -160,16 +160,17 @@ async function premierStartApp(){
   premierStarted=true;
   window.PREMIER_SESSION_AUTHENTICATED=true;
 
-  // Arm the startup veil before auth unlock so the app can never paint
-  // between the login gate disappearing and the splash taking over.
+  // Keep the application hidden until every script is loaded and the startup
+  // splash has had a chance to mount. This prevents a dashboard frame from
+  // painting before the splash on slower loads.
   premierArmStartupSplash();
   document.getElementById('premierLoginGate')?.classList.remove('open');
-  document.body.classList.remove('auth-locked');
   try{
     for(const src of premierAppScripts)await premierLoadScript(src);
     premierAddLogout();
     const initialScreen=typeof currentScreen!=='undefined'?currentScreen:'landing';
     window.premierRuntime?.emit('app:ready',{screen:initialScreen});
+    document.body.classList.remove('auth-locked');
     window.premierRuntime?.emit('route:after',{from:null,to:initialScreen,requested:initialScreen,initial:true});
   }catch(error){
     premierStarted=false;
