@@ -111,7 +111,7 @@ test('Dad happy path: manifest to WooCommerce to closed documentation record',as
   await expect(page.locator('.mh-record-check')).toHaveText('✓');
   await expect(page.locator('#historyRecordBody')).toContainText('Complete · read only');
   await expect(page.locator('#historyRecordBody')).toContainText('Whirlpool WRT518SZFM');
-  await expect(page.locator('#historyRecordBody')).toContainText('Shipment record locked');
+  await expect(page.locator('#historyRecordBody')).toContainText('Manifest record locked');
   expect(await page.evaluate(()=>state)).toBeNull();
 
   await page.locator('#historyRecordWebsite').click();
