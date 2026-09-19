@@ -1,6 +1,6 @@
 # Premier Intake — Stability Audit
 
-_Last reviewed: 2026-09-18_
+_Last reviewed: 2026-09-19_
 
 Premier Intake is now a live internal operations application, not the original v0.6 browser/SQLite demo. This document describes the current production architecture and the stability work still worth doing.
 
@@ -29,7 +29,7 @@ Shared shipment writes use an optimistic revision check. A stale device receives
 ## Guardrails now in place
 
 - Signed, HttpOnly, SameSite=Strict staff session cookie.
-- Live WooCommerce writes require both authentication and `WC_WRITE_ENABLED`.
+- Live WooCommerce writes require authentication and `WC_WRITE_ENABLED`; Vercel production additionally requires `PREMIER_PRODUCTION_WRITES_ENABLED=true`.
 - Exact SKU/model matching for WooCommerce updates.
 - Conservative product-research states: found, review, not found, or error.
 - Completed shipments cannot regress back into research or active workflow steps.
@@ -90,6 +90,11 @@ Required for the production application:
 - `WC_CONSUMER_SECRET`
 - `WC_WRITE_ENABLED=true`
 
+Production write override:
+
+- `PREMIER_PRODUCTION_WRITES_ENABLED=true` only when live production mutations are intentionally enabled.
+- Leave it unset during Dad training or workflow QA so production remains read-only.
+
 Optional:
 
 - `JINA_API_KEY` for stronger product-search discovery.
@@ -99,6 +104,7 @@ Optional:
 Do not treat a production change as ready until:
 
 1. GitHub **Premier Intake code checks** is green.
-2. Vercel deployment checks are green.
-3. The affected workflow is smoke-tested in the deployed app.
-4. For changes touching shared state, test once with two signed-in devices/tabs.
+2. GitHub **Premier Intake E2E smoke** is green.
+3. Vercel deployment checks are green.
+4. The affected workflow is smoke-tested in the deployed app.
+5. For changes touching shared state, test once with two signed-in devices/tabs.

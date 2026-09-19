@@ -45,6 +45,11 @@ Website Inventory reads live WooCommerce products and supports:
 - `WC_CONSUMER_SECRET`
 - `WC_WRITE_ENABLED=true`
 
+Production write safety:
+
+- Production stays read-only unless `PREMIER_PRODUCTION_WRITES_ENABLED=true` is also set.
+- Leave `PREMIER_PRODUCTION_WRITES_ENABLED` unset during training, QA, or any session where live WooCommerce changes are not intended.
+
 Optional:
 
 - `JINA_API_KEY`
@@ -53,6 +58,13 @@ Use a dedicated least-privilege WooCommerce API key. Do not use the owner's Word
 
 ## Safety and quality
 
-Live WooCommerce mutations require both a signed-in Premier session and `WC_WRITE_ENABLED`. Product updates use exact WooCommerce SKU/model matching. Research results can be Found, Review, Not Found, or Error; weak model matches are not silently treated as exact.
+Live WooCommerce mutations require a signed-in Premier session, `WC_WRITE_ENABLED=true`, and—on Vercel production—`PREMIER_PRODUCTION_WRITES_ENABLED=true`. Product updates use exact WooCommerce SKU/model matching. Research results can be Found, Review, Not Found, or Error; weak model matches are not silently treated as exact.
 
 See [STABILITY_AUDIT.md](./STABILITY_AUDIT.md) for architecture risks and the next recommended hardening work.
+
+
+## Handoff documentation
+
+- [Dad operating guide](./DAD_HANDOFF.md)
+- [Technical handoff runbook](./TECHNICAL_RUNBOOK.md)
+- [Stability audit](./STABILITY_AUDIT.md)

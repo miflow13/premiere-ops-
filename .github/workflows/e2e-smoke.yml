@@ -3,12 +3,18 @@ name: Premier Intake E2E smoke
 on:
   push:
     branches:
+      - "main"
       - "test/e2e-*"
       - "fix/**"
       - "feat/**"
       - "refactor/**"
     paths:
-      - "dad-demo/**"
+      - "dad-demo/**/*.py"
+      - "dad-demo/**/*.js"
+      - "dad-demo/**/*.css"
+      - "dad-demo/**/*.html"
+      - "dad-demo/e2e/package.json"
+      - "dad-demo/e2e/package-lock.json"
       - ".github/workflows/e2e-smoke.yml"
   workflow_dispatch:
 
