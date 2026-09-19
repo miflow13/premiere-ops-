@@ -5,6 +5,11 @@ const root=path.resolve(__dirname,'..');
 const gate=fs.readFileSync(path.join(root,'access-gate.js'),'utf8');
 const localScripts=[...gate.matchAll(/'\.\/([^']+\.js)'/g)].map(match=>match[1]);
 const failures=[];
+const vercel=JSON.parse(fs.readFileSync(path.join(root,'vercel.json'),'utf8'));
+const mediaRewrite=(vercel.rewrites||[]).find(rule=>rule.source==='/media/:image');
+if(!mediaRewrite||mediaRewrite.destination!=='/api/images?id=:image'){
+  failures.push('vercel.json: /media/:image must rewrite to /api/images?id=:image for WooCommerce-compatible image URLs');
+}
 const imageResearchIndex=localScripts.indexOf('image-research.js');
 if(imageResearchIndex<0){
   failures.push('access-gate.js: shared image-research.js must be loaded');

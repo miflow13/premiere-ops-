@@ -233,6 +233,15 @@ class MockPremierBackend{
       const body=JSON.parse(request.postData()||'{}');
       const product=[...this.products.values()].find(p=>Number(p.id)===Number(body.product_id))||this.products.get(String(body.model||'').toUpperCase());
       if(!product)return json(route,404,{error:'Product not found'});
+      if(Array.isArray(body.images)){
+        const invalid=body.images.find(image=>{
+          const src=String(image?.src||'').trim();
+          if(!src)return false;
+          try{return !/\.(?:jpe?g|png|webp)$/i.test(new URL(src).pathname);}
+          catch{return true;}
+        });
+        if(invalid)return json(route,400,{error:'WooCommerce 400: Invalid image URL'});
+      }
       if(Object.hasOwn(body,'name'))product.name=String(body.name||'').trim();
       if(Object.hasOwn(body,'description')){product.description=String(body.description||'');product.overview=product.description;}
       if(Array.isArray(body.images))product.images=body.images.map(image=>image.src||image).filter(Boolean);
@@ -242,7 +251,7 @@ class MockPremierBackend{
     if(url.pathname==='/api/images'&&method==='POST'){
       const body=JSON.parse(request.postData()||'{}');
       this.imageImports.push(body);
-      return json(route,200,{id:'mock-image',url:'https://images.test/uploaded.jpg',content_type:'image/jpeg',bytes:128});
+      return json(route,200,{id:'0123456789abcdef0123456789abcdef',url:'https://images.test/media/0123456789abcdef0123456789abcdef.jpg',content_type:'image/jpeg',bytes:128});
     }
     if(url.pathname==='/api/images'&&method==='DELETE'){
       return json(route,200,{deleted:true,id:url.searchParams.get('id')||''});
