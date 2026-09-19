@@ -50,6 +50,7 @@ class MockPremierBackend{
     this.revision=0;
     this.productId=1000;
     this.wooCalls=[];
+    this.imageImports=[];
   }
 
   nextRevision(){
@@ -239,7 +240,12 @@ class MockPremierBackend{
     }
 
     if(url.pathname==='/api/images'&&method==='POST'){
+      const body=JSON.parse(request.postData()||'{}');
+      this.imageImports.push(body);
       return json(route,200,{id:'mock-image',url:'https://images.test/uploaded.jpg',content_type:'image/jpeg',bytes:128});
+    }
+    if(url.pathname==='/api/images'&&method==='DELETE'){
+      return json(route,200,{deleted:true,id:url.searchParams.get('id')||''});
     }
 
     if(url.pathname==='/api/public_inventory'){
