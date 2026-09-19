@@ -20,7 +20,7 @@ const PREMIER_STARTUP_SPLASH_KEY='premier-ops-startup-seen-v1';
     cleanupTimer=null;
     activeSplash?.remove();
     activeSplash=null;
-    document.body.classList.remove('ps-splash-active');
+    document.body.classList.remove('ps-splash-active','ps-splash-pending');
   }
 
   function splashMarkup(){
@@ -45,7 +45,10 @@ const PREMIER_STARTUP_SPLASH_KEY='premier-ops-startup-seen-v1';
 
   function playStartupSplash({force=false}={}){
     if(activeSplash)return;
-    if(!force&&startupSeen())return;
+    if(!force&&startupSeen()){
+      document.body.classList.remove('ps-splash-pending');
+      return;
+    }
 
     const dashboard=document.getElementById('dashboard');
     if(typeof show==='function'&&dashboard&&currentScreen!=='dashboard'){
@@ -53,9 +56,10 @@ const PREMIER_STARTUP_SPLASH_KEY='premier-ops-startup-seen-v1';
     }
 
     markStartupSeen();
+    const prearmed=document.body.classList.contains('ps-splash-pending');
     const splash=document.createElement('div');
     splash.id='premierStartupSplash';
-    splash.className='ps-splash';
+    splash.className=prearmed?'ps-splash is-prearmed':'ps-splash';
     splash.setAttribute('role','status');
     splash.setAttribute('aria-live','polite');
     splash.setAttribute('aria-label','Premier Ops workspace ready');
@@ -65,7 +69,11 @@ const PREMIER_STARTUP_SPLASH_KEY='premier-ops-startup-seen-v1';
     document.body.classList.add('ps-splash-active');
 
     requestAnimationFrame(()=>requestAnimationFrame(()=>{
-      if(activeSplash===splash)splash.classList.add('is-playing');
+      if(activeSplash!==splash)return;
+      splash.classList.add('is-playing');
+      // The mounted splash is now fully covering the app, so the pre-paint
+      // veil can be removed without exposing a dashboard frame.
+      document.body.classList.remove('ps-splash-pending');
     }));
 
     const reduced=window.matchMedia?.('(prefers-reduced-motion: reduce)').matches===true;
@@ -74,8 +82,8 @@ const PREMIER_STARTUP_SPLASH_KEY='premier-ops-startup-seen-v1';
 
     setTimeout(()=>{
       if(activeSplash!==splash)return;
+      splash.classList.remove('is-prearmed','is-playing');
       splash.classList.add('is-exiting');
-      splash.classList.remove('is-playing');
       cleanupTimer=setTimeout(removeStartupSplash,fade);
     },hold);
 
