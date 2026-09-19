@@ -90,13 +90,58 @@ function ensureInventoryBrowser(){
 
 function inventoryBrowserCard(product){
   const categories=inventoryCategoryNames(product),image=String(product?.image||product?.images?.[0]?.src||'').trim(),date=inventoryBrowserDate(product);
-  return `<article class="card ib-card" data-product-id="${Number(product?.id)||0}">
+  const canRemove=typeof lpeWriteReady==='function'&&lpeWriteReady();
+  const productId=Number(product?.id)||0;
+  return `<article class="card ib-card" data-product-id="${productId}">
+    <button type="button" class="ib-remove" data-id="${productId}" aria-label="Remove ${escAttr(product?.name||'listing')}" title="${canRemove?'Remove listing':'Live editing required to remove listing'}" ${canRemove?'':'disabled'}>×</button>
     <div class="ib-image">${image?`<img src="${escAttr(image)}" alt="${escAttr(product.name||'Appliance')}" onerror="this.closest('.ib-image').classList.add('missing');this.remove()">`:'<span>📦</span>'}</div>
     <div class="ib-copy"><div class="ib-tags"><span class="ib-status">${escapeHtml((product.status||'').toUpperCase())}</span>${categories.slice(0,2).map(category=>`<span>${escapeHtml(category)}</span>`).join('')}${date?`<time>Added ${escapeHtml(date)}</time>`:''}</div><strong>${escapeHtml(product?.name||'Untitled product')}</strong><small>Model / SKU: ${escapeHtml(product?.sku||'No SKU')}</small><small>${escapeHtml(inventoryBrowserStock(product))}</small></div>
     <div class="ib-price">${inventoryBrowserPrice(product)}</div>
     <div class="ib-actions">${product?.permalink?`<a href="${escAttr(product.permalink)}" target="_blank" rel="noopener">View site ↗</a>`:''}<button class="btn secondary compact ib-edit" data-id="${Number(product?.id)||0}">Edit Listing</button></div>
     ${typeof lpeEditorMarkup==='function'?lpeEditorMarkup(product):''}
   </article>`;
+}
+
+async function removeInventoryListing(product,button){
+  const productId=Number(product?.id)||0;
+  if(!productId)return;
+  if(typeof lpeWriteReady!=='function'||!lpeWriteReady()){
+    toast('Live WooCommerce editing must be enabled to remove a listing.');
+    return;
+  }
+  const name=String(product?.name||product?.sku||'this listing').trim();
+  const confirmed=confirm(`Remove "${name}" from the website?\n\nThis moves the listing to WooCommerce Trash. It can be restored later.`);
+  if(!confirmed)return;
+  if(window.premierRuntime?.check('website:product-write:guard',{button,product,productId,action:'trash'})===false)return;
+
+  const previousLabel=button?.textContent||'×';
+  if(button){
+    button.disabled=true;
+    button.textContent='…';
+    button.setAttribute('aria-busy','true');
+  }
+  try{
+    const response=await fetch('/api/product',{
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({action:'trash',product_id:productId,model:product?.sku||''})
+    });
+    const result=await response.json();
+    if(!response.ok||result.error)throw new Error(result.error||`Remove failed (${response.status})`);
+    if(typeof inventoryRemoveProduct==='function')inventoryRemoveProduct(productId);
+    if(typeof lpeDrafts!=='undefined')lpeDrafts.delete(productId);
+    if(typeof lpeOpenEditors!=='undefined')lpeOpenEditors.delete(productId);
+    window.premierRuntime?.emit('website:product-remove:after',{product,productId,result});
+    renderInventoryBrowser();
+    toast('Listing moved to Trash');
+  }catch(error){
+    if(button){
+      button.disabled=false;
+      button.textContent=previousLabel;
+      button.removeAttribute('aria-busy');
+    }
+    toast(error.message||'Could not remove listing');
+  }
 }
 
 function renderInventoryBrowser(){
@@ -120,6 +165,10 @@ function renderInventoryBrowser(){
   grid.querySelectorAll('.ib-edit').forEach(button=>button.onclick=()=>{
     const id=Number(button.dataset.id);lpeOpenEditors.clear();lpeOpenEditors.add(id);renderInventoryBrowser();
     screen.querySelector(`.ib-card[data-product-id="${id}"] .lpe-editor`)?.scrollIntoView({block:'nearest'});
+  });
+  grid.querySelectorAll('.ib-remove').forEach(button=>button.onclick=()=>{
+    const product=inventoryProductById(button.dataset.id);
+    if(product)removeInventoryListing(product,button);
   });
   grid.querySelectorAll('.ib-card').forEach(row=>{
     const product=inventoryProductById(row.dataset.productId);
