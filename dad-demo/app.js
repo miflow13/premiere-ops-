@@ -6,6 +6,8 @@ let selectedManifest=null;
 let priceIndex=0;
 let unitIndex=0;
 let currentScreen='landing';
+let premierHistoryReady=false;
+let premierHistoryApplying=false;
 const sessionPhotos=new Map();
 let bgRemovalModulePromise=null;
 let researchRunning=false;
@@ -101,7 +103,27 @@ function groups(){
   return [...map.values()];
 }
 function totalMsrp(){return state?.units?.reduce((sum,u)=>sum+(Number(u.msrp)||0),0)||0;}
-function show(id){
+function premierHistoryDepth(value=history.state){
+  const depth=Number(value?.premierDepth);
+  return Number.isFinite(depth)&&depth>=0?depth:0;
+}
+function premierRouteState(screen,depth=premierHistoryDepth()){
+  const existing=history.state&&typeof history.state==='object'?history.state:{};
+  return {...existing,premierRoute:true,premierScreen:String(screen||'landing'),premierDepth:depth};
+}
+function premierInitBrowserHistory(){
+  if(premierHistoryReady)return;
+  premierHistoryReady=true;
+  const existing=history.state&&typeof history.state==='object'?history.state:{};
+  const depth=existing.premierRoute?premierHistoryDepth(existing):0;
+  history.replaceState({...existing,premierRoute:true,premierScreen:currentScreen,premierDepth:depth},document.title);
+}
+function premierPushRouteHistory(screen,from,options={}){
+  if(!premierHistoryReady||premierHistoryApplying||options.history===false||screen===from)return;
+  history.pushState(premierRouteState(screen,premierHistoryDepth()+1),document.title);
+}
+function show(id,options={}){
+  options=options&&typeof options==='object'?options:{};
   const requested=id;
   id=window.premierRuntime?.resolveRoute(id)||id;
   if(['home','review','catalog','prices','photos','customer'].includes(id)&&!state?.units?.length)id='upload';
@@ -109,7 +131,7 @@ function show(id){
   window.premierRuntime?.emit('route:before',{from,to:id,requested});
   currentScreen=id;
   document.querySelectorAll('.screen').forEach(el=>el.classList.toggle('active',el.id===id));
-  window.scrollTo({top:0,behavior:'smooth'});
+  window.scrollTo({top:0,behavior:options.history===false?'auto':'smooth'});
   if(id==='landing')renderLanding();
   if(id==='home')updateStats();
   if(id==='review')renderReview();
@@ -117,8 +139,27 @@ function show(id){
   if(id==='prices'){priceIndex=0;renderPrice();}
   if(id==='photos'){unitIndex=Math.min(unitIndex,Math.max(0,state.units.length-1));renderUnit();}
   if(id==='customer')renderCustomerPreview();
-  window.premierRuntime?.emit('route:after',{from,to:id,requested});
+  premierPushRouteHistory(id,from,options);
+  window.premierRuntime?.emit('route:after',{from,to:id,requested,browserHistory:options.history===false});
 }
+window.addEventListener('popstate',event=>{
+  if(!premierHistoryReady)return;
+  const entry=event.state;
+  if(!entry?.premierRoute||!entry.premierScreen)return;
+  premierHistoryApplying=true;
+  try{show(entry.premierScreen,{history:false,source:'browser'});}
+  finally{premierHistoryApplying=false;}
+});
+document.addEventListener('click',event=>{
+  const button=event.target?.closest?.('button.back');
+  if(!button||!premierHistoryReady||premierHistoryApplying)return;
+  const entry=history.state;
+  if(!entry?.premierRoute||premierHistoryDepth(entry)<=0)return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  history.back();
+},true);
+window.premierRuntime?.on('app:ready',()=>premierInitBrowserHistory());
 document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>show(b.dataset.go));
 document.getElementById('brandHome').onclick=()=>show('landing');
 document.getElementById('continueShipment').onclick=()=>show('home');
