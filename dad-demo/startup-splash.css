@@ -1,3 +1,17 @@
+body.ps-splash-pending{
+  overflow:hidden;
+}
+body.ps-splash-pending::before{
+  content:"";
+  position:fixed;
+  inset:0;
+  z-index:9997;
+  background:
+    radial-gradient(circle at 50% 40%,rgba(81,174,171,.18),transparent 34%),
+    radial-gradient(circle at 15% 10%,rgba(78,139,168,.14),transparent 26%),
+    linear-gradient(145deg,#102836 0%,#183b53 48%,#102b3d 100%);
+}
+
 .ps-splash{
   position:fixed;
   inset:0;
@@ -39,6 +53,7 @@
   filter:blur(8px);
   transform:translateY(-3%);
 }
+.ps-splash.is-prearmed{opacity:1;pointer-events:auto}
 .ps-splash.is-playing{opacity:1;pointer-events:auto}
 .ps-splash.is-exiting{opacity:0}
 .ps-splash.is-exiting .ps-splash-content{
