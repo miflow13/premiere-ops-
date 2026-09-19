@@ -38,10 +38,24 @@ function diActiveManifestStats(){
   });
   return {active:true,unresolved,unpriced,missingPhoto,pricedUnits,potentialProfit:premierValue-cost,cost,premierValue};
 }
-function diIncompleteHistoryCount(){
-  if(typeof loadManifestHistory!=='function')return 0;
-  return loadManifestHistory().filter(row=>!row.snapshot?.workflow?.syncedAt&&!row.snapshot?.workflow?.completedAt).length;
+function diHistoryStats(){
+  if(typeof loadManifestHistory!=='function')return {total:0,complete:0,inProgress:0};
+  const rows=loadManifestHistory().filter(row=>{
+    if(typeof historyEntryKind==='function')return historyEntryKind(row)==='manifest';
+    return !(row?.snapshot?.manualEntry===true||/^manual item$/i.test(String(row?.sourceFilename||'')));
+  });
+  const complete=rows.filter(row=>{
+    if(typeof manifestRowComplete==='function')return manifestRowComplete(row);
+    return Boolean(
+      row?.snapshot?.workflow?.completedAt||
+      row?.snapshot?.workflow?.syncedAt||
+      String(row?.status||'').toLowerCase()==='complete'||
+      String(row?.progress?.label||'').toLowerCase()==='complete'
+    );
+  }).length;
+  return {total:rows.length,complete,inProgress:Math.max(0,rows.length-complete)};
 }
+function diIncompleteHistoryCount(){return diHistoryStats().inProgress;}
 function diGreeting(){const h=new Date().getHours();return h<12?'Good morning':h<17?'Good afternoon':'Good evening';}
 function diAttentionItems(){
   const active=diActiveManifestStats(),items=[];
