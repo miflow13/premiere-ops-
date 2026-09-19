@@ -39,15 +39,18 @@ function dv2Today(){
 }
 function dv2Actions(){
   const w=document.getElementById('dv2Actions');if(!w)return;const complete=typeof shipmentIsComplete==='function'&&shipmentIsComplete(),active=Boolean(state?.units?.length)&&!complete;
+  const historyRows=typeof loadManifestHistory==='function'?loadManifestHistory():[];
+  const completedHistory=historyRows.filter(row=>typeof manifestRowComplete==='function'?manifestRowComplete(row):String(row?.status||'').toLowerCase()==='complete').length;
   const items=[
-    active?['▶','Continue Shipment','Return to current work','home',1,'go']:['📦','New Shipment','Import a manifest','landing',1,'go'],
-    ['＋','Add Individual Item','One appliance · no manifest needed','manual-item',0,'action'],
-    ['🏷️','Website Inventory','Edit listings, descriptions & photos','live-prices',0,'go'],
-    ['🗂️','History','Saved & completed shipments','history',0,'go']
+    active?['▶','Continue Shipment','Return to current work','home',1,'go',0]:['📦','New Shipment','Import a manifest','landing',1,'go',0],
+    ['＋','Add Individual Item','One appliance · no manifest needed','manual-item',0,'action',0],
+    ['🏷️','Website Inventory','Edit listings, descriptions & photos','live-prices',0,'go',0],
+    ['🗂️','History',completedHistory?`${completedHistory} completed shipment${completedHistory===1?'':'s'}`:'Saved & completed shipments','history',0,'go',completedHistory]
   ];
   w.innerHTML=items.map(x=>{
     const attr=x[5]==='action'?'data-action="'+x[3]+'"':'data-go="'+x[3]+'"';
-    return '<button class="dv2-action '+(x[4]?'primary-action':'')+'" '+attr+'><span>'+x[0]+'</span><div><strong>'+x[1]+'</strong><small>'+x[2]+'</small></div><b>›</b></button>';
+    const check=x[6]?'<i class="dv2-action-check" aria-label="Completed manifests">✓</i>':'';
+    return '<button class="dv2-action '+(x[4]?'primary-action':'')+'" '+attr+'><span class="dv2-action-icon">'+x[0]+check+'</span><div><strong>'+x[1]+'</strong><small>'+x[2]+'</small></div><b>›</b></button>';
   }).join('');
   w.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>show(b.dataset.go));
   w.querySelector('[data-action="manual-item"]')?.addEventListener('click',()=>{
