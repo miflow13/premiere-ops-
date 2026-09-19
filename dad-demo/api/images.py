@@ -87,12 +87,28 @@ def _download_source_image(source_url):
 
 
 
-def public_url(headers, image_id):
+def _image_extension(content_type):
+    return {
+        "image/jpeg": "jpg",
+        "image/png": "png",
+        "image/webp": "webp",
+    }.get(str(content_type or "").lower(), "jpg")
+
+
+def _image_id(value):
+    raw = urllib.parse.unquote(str(value or "").strip()).split("/")[-1]
+    raw = re.sub(r"\.(?:jpe?g|png|webp)$", "", raw, flags=re.I)
+    return raw if re.fullmatch(r"[a-f0-9]{32}", raw, flags=re.I) else ""
+
+
+def public_url(headers, image_id, content_type="image/jpeg"):
     proto = str(headers.get("X-Forwarded-Proto") or "https").split(",")[0].strip()
     host = str(headers.get("X-Forwarded-Host") or headers.get("Host") or "").split(",")[0].strip()
-    if not host:
+    image_id = _image_id(image_id)
+    if not host or not image_id:
         return ""
-    return f"{proto}://{host}/api/images?id={urllib.parse.quote(image_id)}"
+    ext = _image_extension(content_type)
+    return f"{proto}://{host}/media/{urllib.parse.quote(image_id)}.{ext}"
 
 
 class handler(BaseHTTPRequestHandler):
@@ -138,14 +154,14 @@ class handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-        image_id = str((query.get("id") or [""])[0]).strip()
+        image_id = _image_id((query.get("id") or [""])[0])
         if not image_id:
             return self._json(400, {"error": "Missing image id."})
         return self._read_image(image_id, True)
 
     def do_HEAD(self):
         query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-        image_id = str((query.get("id") or [""])[0]).strip()
+        image_id = _image_id((query.get("id") or [""])[0])
         if not image_id:
             self.send_response(400)
             self.end_headers()
@@ -193,7 +209,7 @@ class handler(BaseHTTPRequestHandler):
                 conn.commit()
             return self._json(200, {
                 "id": image_id,
-                "url": public_url(self.headers, image_id),
+                "url": public_url(self.headers, image_id, content_type),
                 "content_type": content_type,
                 "bytes": len(raw),
             })
@@ -212,7 +228,7 @@ class handler(BaseHTTPRequestHandler):
         if not write_enabled():
             return self._json(403, {"error": "Live WooCommerce editing is locked."})
         query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-        image_id = str((query.get("id") or [""])[0]).strip()
+        image_id = _image_id((query.get("id") or [""])[0])
         if not image_id:
             return self._json(400, {"error": "Missing image id."})
         try:
