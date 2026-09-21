@@ -233,6 +233,72 @@ async function syncOneProduct(g){
   }
   throw lastError||new Error('WooCommerce sync failed');
 }
+
+function normalizedSku(value){
+  return String(value||'').trim().toUpperCase();
+}
+async function verifyWooProduct(g){
+  const params=new URLSearchParams({sku:g.model,status:'any',per_page:'20'});
+  const response=await fetch('/api/products?'+params.toString(),{cache:'no-store'});
+  let result={};
+  try{result=await response.json();}catch{}
+  if(!response.ok)throw new Error(result.error||`Website verification failed (${response.status})`);
+  const matches=(Array.isArray(result.products)?result.products:[])
+    .filter(product=>normalizedSku(product.sku)===normalizedSku(g.model));
+  if(!matches.length){
+    return {ok:false,model:g.model,reason:'missing',expectedQuantity:g.qty};
+  }
+  if(matches.length>1){
+    return {ok:false,model:g.model,reason:'duplicate-sku',expectedQuantity:g.qty,productIds:matches.map(product=>product.id)};
+  }
+  const product=matches[0];
+  const actualQuantity=product.stock_quantity==null?null:Number(product.stock_quantity);
+  const expectedQuantity=Number(g.qty);
+  if(!product.manage_stock||actualQuantity!==expectedQuantity){
+    return {
+      ok:false,
+      model:g.model,
+      reason:'quantity-mismatch',
+      expectedQuantity,
+      actualQuantity,
+      productId:product.id,
+      manageStock:Boolean(product.manage_stock)
+    };
+  }
+  if(String(product.status||'').toLowerCase()!=='publish'){
+    return {ok:false,model:g.model,reason:'not-published',expectedQuantity,productId:product.id,status:product.status||''};
+  }
+  return {
+    ok:true,
+    model:g.model,
+    productId:product.id,
+    quantity:actualQuantity,
+    status:product.status||''
+  };
+}
+async function verifyShipmentInWoo(gs){
+  // Re-read WooCommerce after writes instead of trusting only the POST
+  // response. This catches acknowledged writes that never became readable.
+  await new Promise(resolve=>setTimeout(resolve,450));
+  const checks=[];
+  let cursor=0;
+  async function worker(){
+    while(cursor<gs.length){
+      const g=gs[cursor++];
+      try{checks.push(await verifyWooProduct(g));}
+      catch(error){checks.push({ok:false,model:g.model,reason:'verification-error',error:error.message});}
+    }
+  }
+  await Promise.all(Array.from({length:Math.min(4,gs.length)},()=>worker()));
+  const byModel=new Map(checks.map(check=>[check.model,check]));
+  const ordered=gs.map(g=>byModel.get(g.model)||{ok:false,model:g.model,reason:'verification-missing-result'});
+  return {
+    checks:ordered,
+    verified:ordered.filter(check=>check.ok),
+    failures:ordered.filter(check=>!check.ok),
+    at:new Date().toISOString()
+  };
+}
 async function flushCompletedShipment(reason){
   try{
     const results=await window.premierRuntime?.emitAsync('shipment:flush',{
@@ -321,6 +387,46 @@ async function syncShipmentToWoo(){
     renderGuidedDashboard();
     return;
   }
+
+  if(btn)btn.textContent='Verifying website…';
+  let verification=await verifyShipmentInWoo(gs);
+
+  // Repair only the models WooCommerce failed to read back correctly.
+  // syncOneProduct is an SKU upsert, so successful models are not recreated.
+  if(verification.failures.length){
+    if(btn)btn.textContent=`Repairing ${verification.failures.length} item${verification.failures.length===1?'':'s'}…`;
+    const repairErrors=[];
+    for(const failure of verification.failures){
+      const g=gs.find(group=>normalizedSku(group.model)===normalizedSku(failure.model));
+      if(!g)continue;
+      try{
+        const result=await syncOneProduct(g);
+        results.push({model:g.model,repair:true,...result});
+        state.websiteDrafts[g.model]=result;
+      }catch(error){
+        repairErrors.push({model:g.model,error:error.message});
+      }
+    }
+    if(repairErrors.length)errors.push(...repairErrors);
+    if(btn)btn.textContent='Verifying repaired items…';
+    verification=await verifyShipmentInWoo(gs);
+  }
+
+  w.syncResults={results,errors,verification,at:new Date().toISOString()};
+  if(errors.length||verification.failures.length){
+    save();
+    const failures=[
+      ...errors.map(item=>({model:item.model,reason:item.error||'sync-error'})),
+      ...verification.failures
+    ];
+    const unique=[...new Map(failures.map(item=>[item.model,item])).values()];
+    const first=unique[0],more=unique.length>1?` · +${unique.length-1} more`:'';
+    const reason=first?.reason||first?.error||'not verified';
+    toast(`Website verification failed · ${first?.model||'item'}: ${reason}${more}`);
+    renderGuidedDashboard();
+    return;
+  }
+
   w.syncedAt=new Date().toISOString();
   w.completedAt=w.syncedAt;
   w.completionMode='woocommerce-sync';
