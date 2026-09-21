@@ -233,6 +233,69 @@ async function syncOneProduct(g){
   }
   throw lastError||new Error('WooCommerce sync failed');
 }
+
+function normalizedSku(value){
+  return String(value||'').trim().toUpperCase();
+}
+function verifyWooProductFromInventory(g,products){
+  const matches=(products||[]).filter(product=>normalizedSku(product.sku)===normalizedSku(g.model));
+  if(!matches.length){
+    return {ok:false,model:g.model,reason:'missing',expectedQuantity:g.qty};
+  }
+  if(matches.length>1){
+    return {ok:false,model:g.model,reason:'duplicate-sku',expectedQuantity:g.qty,productIds:matches.map(product=>product.id)};
+  }
+  const product=matches[0];
+  const actualQuantity=product.stock_quantity==null?null:Number(product.stock_quantity);
+  const expectedQuantity=Number(g.qty);
+  if(!product.manage_stock||actualQuantity!==expectedQuantity){
+    return {
+      ok:false,
+      model:g.model,
+      reason:'quantity-mismatch',
+      expectedQuantity,
+      actualQuantity,
+      productId:product.id,
+      manageStock:Boolean(product.manage_stock)
+    };
+  }
+  if(String(product.status||'').toLowerCase()!=='publish'){
+    return {ok:false,model:g.model,reason:'not-published',expectedQuantity,productId:product.id,status:product.status||''};
+  }
+  return {
+    ok:true,
+    model:g.model,
+    productId:product.id,
+    quantity:actualQuantity,
+    status:product.status||''
+  };
+}
+async function verifyShipmentInWoo(gs){
+  // Inventory reads are owned by site-prices.js. Force one fresh WooCommerce
+  // read after writes, then verify the whole shipment from that single snapshot.
+  await new Promise(resolve=>setTimeout(resolve,450));
+  if(typeof window.loadInventoryProducts!=='function'){
+    return {
+      checks:gs.map(g=>({ok:false,model:g.model,reason:'inventory-reader-unavailable'})),
+      verified:[],
+      failures:gs.map(g=>({ok:false,model:g.model,reason:'inventory-reader-unavailable'})),
+      at:new Date().toISOString()
+    };
+  }
+  try{
+    const products=await window.loadInventoryProducts({status:'publish',force:true});
+    const checks=gs.map(g=>verifyWooProductFromInventory(g,products));
+    return {
+      checks,
+      verified:checks.filter(check=>check.ok),
+      failures:checks.filter(check=>!check.ok),
+      at:new Date().toISOString()
+    };
+  }catch(error){
+    const failures=gs.map(g=>({ok:false,model:g.model,reason:'verification-error',error:error.message}));
+    return {checks:failures,verified:[],failures,at:new Date().toISOString()};
+  }
+}
 async function flushCompletedShipment(reason){
   try{
     const results=await window.premierRuntime?.emitAsync('shipment:flush',{
@@ -321,6 +384,46 @@ async function syncShipmentToWoo(){
     renderGuidedDashboard();
     return;
   }
+
+  if(btn)btn.textContent='Verifying website…';
+  let verification=await verifyShipmentInWoo(gs);
+
+  // Repair only the models WooCommerce failed to read back correctly.
+  // syncOneProduct is an SKU upsert, so successful models are not recreated.
+  if(verification.failures.length){
+    if(btn)btn.textContent=`Repairing ${verification.failures.length} item${verification.failures.length===1?'':'s'}…`;
+    const repairErrors=[];
+    for(const failure of verification.failures){
+      const g=gs.find(group=>normalizedSku(group.model)===normalizedSku(failure.model));
+      if(!g)continue;
+      try{
+        const result=await syncOneProduct(g);
+        results.push({model:g.model,repair:true,...result});
+        state.websiteDrafts[g.model]=result;
+      }catch(error){
+        repairErrors.push({model:g.model,error:error.message});
+      }
+    }
+    if(repairErrors.length)errors.push(...repairErrors);
+    if(btn)btn.textContent='Verifying repaired items…';
+    verification=await verifyShipmentInWoo(gs);
+  }
+
+  w.syncResults={results,errors,verification,at:new Date().toISOString()};
+  if(errors.length||verification.failures.length){
+    save();
+    const failures=[
+      ...errors.map(item=>({model:item.model,reason:item.error||'sync-error'})),
+      ...verification.failures
+    ];
+    const unique=[...new Map(failures.map(item=>[item.model,item])).values()];
+    const first=unique[0],more=unique.length>1?` · +${unique.length-1} more`:'';
+    const reason=first?.reason||first?.error||'not verified';
+    toast(`Website verification failed · ${first?.model||'item'}: ${reason}${more}`);
+    renderGuidedDashboard();
+    return;
+  }
+
   w.syncedAt=new Date().toISOString();
   w.completedAt=w.syncedAt;
   w.completionMode='woocommerce-sync';
@@ -342,6 +445,195 @@ async function syncShipmentToWoo(){
   }
   if(typeof loadOperationsDashboard==='function')setTimeout(()=>loadOperationsDashboard(true),0);
 }
+
+
+function snapshotModelGroups(snapshot){
+  const byModel=new Map();
+  for(const unit of snapshot?.units||[]){
+    const model=String(unit?.model||'').trim();
+    if(!model)continue;
+    if(!byModel.has(model))byModel.set(model,{model,qty:0,units:[]});
+    const group=byModel.get(model);
+    group.qty+=1;
+    group.units.push(unit);
+  }
+  return [...byModel.values()];
+}
+function snapshotWooPayload(snapshot,group){
+  const first=group.units[0]||{};
+  const enrichment=snapshot?.enrichment?.[group.model]||{};
+  const titleOverride=snapshot?.titleOverrides?.[group.model];
+  const brand=String(first.resolvedBrand||enrichment.brand||first.brand||'').trim();
+  const item=String(first.item||'Appliance').trim();
+  const title=String(
+    titleOverride||
+    first.resolvedTitle||
+    first.displayName||
+    enrichment.title||
+    first.description||
+    [brand,group.model].filter(Boolean).join(' ')||
+    group.model
+  ).trim();
+  const description=String(
+    enrichment.about_product||
+    enrichment.description||
+    first.description||
+    `${item} ${group.model}`
+  ).replace(/\s+/g,' ').trim();
+  const images=[
+    enrichment.selected_image,
+    enrichment.image_url,
+    enrichment.image,
+    ...(Array.isArray(enrichment.images)?enrichment.images:[])
+  ].filter((src,index,all)=>src&&all.indexOf(src)===index).slice(0,8);
+  return {
+    model:group.model,
+    brand,
+    item,
+    title,
+    description,
+    features:Array.isArray(enrichment.features)?enrichment.features:[],
+    specs:enrichment.specs&&typeof enrichment.specs==='object'?enrichment.specs:{},
+    source_url:enrichment.source_url||'',
+    confidence:enrichment.confidence||'',
+    quantity:group.qty,
+    regular_price:first.retail??first.msrp??null,
+    sale_price:first.premier??null,
+    image_url:images[0]||'',
+    images,
+    status:'publish'
+  };
+}
+async function syncSnapshotProduct(snapshot,group){
+  const response=await fetch('/api/woo',{
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify(snapshotWooPayload(snapshot,group))
+  });
+  let result={};
+  try{result=await response.json();}catch{}
+  if(!response.ok||result.error)throw new Error(result.error||`WooCommerce error ${response.status}`);
+  return result;
+}
+function possibleLegacyMatches(model,products){
+  const needle=normalizedSku(model);
+  if(!needle)return [];
+  return (products||[]).filter(product=>{
+    if(normalizedSku(product.sku)===needle)return false;
+    const text=[
+      product.name,
+      product.description,
+      product.short_description,
+      product.overview,
+      product.permalink
+    ].filter(Boolean).join(' ').toUpperCase();
+    return text.includes(needle);
+  });
+}
+async function verifyCompletedRecordWebsite(row,button){
+  const snapshot=row?.snapshot;
+  if(!snapshot?.units?.length){
+    toast('This completed record does not contain a shipment snapshot');
+    return;
+  }
+  if(typeof window.loadInventoryProducts!=='function'){
+    toast('Website inventory is not ready yet');
+    return;
+  }
+  const originalText=button?.textContent||'Verify / Repair Website';
+  if(button){button.disabled=true;button.textContent='Checking website…';}
+  try{
+    const groups=snapshotModelGroups(snapshot);
+    const products=await window.loadInventoryProducts({status:'publish',force:true});
+    const checks=groups.map(group=>verifyWooProductFromInventory(group,products));
+    const missing=checks.filter(check=>check.reason==='missing');
+    const ambiguous=missing
+      .map(check=>({check,matches:possibleLegacyMatches(check.model,products)}))
+      .filter(item=>item.matches.length);
+    const ambiguousModels=new Set(ambiguous.map(item=>normalizedSku(item.check.model)));
+    const safeMissing=missing.filter(check=>!ambiguousModels.has(normalizedSku(check.model)));
+    const otherFailures=checks.filter(check=>!check.ok&&check.reason!=='missing');
+
+    if(!missing.length){
+      if(otherFailures.length){
+        const first=otherFailures[0];
+        toast(`Website checked · no missing SKUs, but ${otherFailures.length} listing${otherFailures.length===1?' needs':'s need'} review (${first.model}: ${first.reason})`);
+      }else{
+        toast(`Website verified · all ${groups.length} SKUs are present with matching quantities`);
+      }
+      return;
+    }
+
+    if(!safeMissing.length){
+      const names=ambiguous.map(item=>item.check.model).slice(0,5).join(', ');
+      toast(`No safe auto-repairs · ${ambiguous.length} missing SKU${ambiguous.length===1?' has':'s have'} possible legacy listing matches: ${names}`);
+      return;
+    }
+
+    const missingModels=safeMissing.map(item=>item.model);
+    const preview=missingModels.slice(0,8).join(', ')+(missingModels.length>8?` +${missingModels.length-8} more`:'');
+    const legacyNote=ambiguous.length
+      ? `\n\n${ambiguous.length} additional missing SKU${ambiguous.length===1?' was':'s were'} NOT auto-created because a possible legacy no-SKU listing was found.`
+      : '';
+    const approved=confirm(
+      `Repair ${missingModels.length} safely missing website item${missingModels.length===1?'':'s'}?\n\n`+
+      `${preview}\n\nOnly exact SKUs that are absent and have no obvious legacy model-number match will be created. Existing SKU listings will not be updated or overwritten.`+
+      legacyNote
+    );
+    if(!approved)return;
+
+    if(button)button.textContent=`Repairing 0/${missingModels.length}…`;
+    const errors=[];
+    let finished=0;
+    for(const model of missingModels){
+      const group=groups.find(item=>normalizedSku(item.model)===normalizedSku(model));
+      try{
+        if(group)await syncSnapshotProduct(snapshot,group);
+      }catch(error){
+        errors.push({model,error:error.message});
+      }
+      finished+=1;
+      if(button)button.textContent=`Repairing ${finished}/${missingModels.length}…`;
+    }
+
+    if(button)button.textContent='Verifying repair…';
+    await new Promise(resolve=>setTimeout(resolve,450));
+    const refreshed=await window.loadInventoryProducts({status:'publish',force:true});
+    const after=groups.map(group=>verifyWooProductFromInventory(group,refreshed));
+    const stillMissing=after.filter(check=>check.reason==='missing');
+
+    if(errors.length||stillMissing.length){
+      const combined=[...new Set([...errors.map(item=>item.model),...stillMissing.map(item=>item.model)])];
+      toast(`Repair incomplete · ${combined.length} SKU${combined.length===1?'':'s'} still need attention: ${combined.slice(0,4).join(', ')}${combined.length>4?'…':''}`);
+      return;
+    }
+
+    const remaining=after.filter(check=>!check.ok);
+    toast(
+      remaining.length
+        ? `Repaired ${missingModels.length} missing item${missingModels.length===1?'':'s'} · ${remaining.length} existing listing${remaining.length===1?' needs':'s need'} review`
+        : `Repaired ${missingModels.length} missing item${missingModels.length===1?'':'s'} · website verified`
+    );
+  }catch(error){
+    console.warn('Completed shipment website verification failed',error);
+    toast(error.message||'Could not verify completed shipment against website inventory');
+  }finally{
+    if(button){button.disabled=false;button.textContent=originalText;}
+  }
+}
+
+window.premierRuntime?.on('render:history-record:after',({row,body})=>{
+  if(!row?.snapshot?.units?.length||!body)return;
+  const actions=body.querySelector('.mh-record-actions');
+  if(!actions||actions.querySelector('#historyRecordVerifyWebsite'))return;
+  const button=document.createElement('button');
+  button.type='button';
+  button.id='historyRecordVerifyWebsite';
+  button.className='btn secondary';
+  button.textContent='Verify / Repair Website';
+  button.onclick=()=>verifyCompletedRecordWebsite(row,button);
+  actions.insertBefore(button,actions.querySelector('#historyRecordHistory'));
+});
 
 window.premierRuntime?.on('render:guided-dashboard:guard',({dash})=>{
   if(!shipmentIsComplete())return true;
