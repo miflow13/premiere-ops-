@@ -62,6 +62,18 @@ class AuthBoundaryTests(unittest.TestCase):
             self.assertTrue(auth_guard.listing_write_enabled())
             self.assertFalse(auth_guard.write_enabled())
 
+    def test_woo_manifest_endpoint_uses_same_live_write_gate_as_inventory(self):
+        with open(os.path.join(API, "woo.py"), encoding="utf-8") as handle:
+            source = handle.read()
+        self.assertIn(
+            "from auth_guard import session_valid, listing_write_enabled as live_write_enabled",
+            source,
+        )
+        self.assertNotIn(
+            "from auth_guard import session_valid, write_enabled as live_write_enabled",
+            source,
+        )
+
     def test_listing_edits_respect_wc_write_flag(self):
         env = {
             "VERCEL_ENV": "production",
