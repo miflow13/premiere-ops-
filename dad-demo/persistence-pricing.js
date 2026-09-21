@@ -178,6 +178,7 @@ function renderCompletedManifestRecord(row){
     <div class="card mh-record-note"><strong>${isItem?'Item':'Manifest'} record locked</strong><p>This snapshot cannot be resumed, researched again, repriced, or reopened. Edit the live listing from Website Inventory instead.</p></div>`;
   body.querySelector('#historyRecordWebsite').onclick=()=>openInventoryBrowser('all');
   body.querySelector('#historyRecordHistory').onclick=()=>show('history');
+  window.premierRuntime?.emit('render:history-record:after',{row,body,products});
 }
 async function viewCompletedManifestRecord(id){
   let row=loadManifestHistory().find(item=>item.id===id);
