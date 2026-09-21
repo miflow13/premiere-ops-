@@ -97,6 +97,54 @@ class AuthBoundaryTests(unittest.TestCase):
         self.assertIn("images", request.call_args_list[0].kwargs["payload"])
         self.assertNotIn("images", request.call_args_list[1].kwargs["payload"])
 
+    def test_woo_timeout_checks_sku_before_retrying_create(self):
+        product = {
+            "name": "Test appliance",
+            "sku": "MODEL123",
+            "images": [{"src": "https://example.com/slow-image.jpg"}],
+        }
+        created = {"id": 123, "sku": "MODEL123", "status": "publish"}
+        with patch.object(
+            woo,
+            "request_json",
+            side_effect=[woo.WooRequestTimeout("timed out"), [created]],
+        ) as request:
+            result, warning = woo.write_product_with_image_fallback(
+                "https://example.com/wp-json/wc/v3/products",
+                {"Authorization": "Basic test"},
+                product,
+            )
+        self.assertEqual(result, created)
+        self.assertIn("response timed out", warning)
+        self.assertEqual(request.call_count, 2)
+        self.assertEqual(request.call_args_list[0].kwargs["method"], "POST")
+        self.assertEqual(request.call_args_list[1].kwargs["method"], "GET")
+
+    def test_woo_timeout_retries_missing_sku_without_images(self):
+        product = {
+            "name": "Test appliance",
+            "sku": "MODEL123",
+            "images": [{"src": "https://example.com/slow-image.jpg"}],
+        }
+        created = {"id": 123, "sku": "MODEL123", "status": "publish"}
+        with patch.object(
+            woo,
+            "request_json",
+            side_effect=[woo.WooRequestTimeout("timed out"), [], created],
+        ) as request:
+            result, warning = woo.write_product_with_image_fallback(
+                "https://example.com/wp-json/wc/v3/products",
+                {"Authorization": "Basic test"},
+                product,
+            )
+        self.assertEqual(result, created)
+        self.assertIn("timed out", warning)
+        self.assertEqual(request.call_count, 3)
+        self.assertIn("images", request.call_args_list[0].kwargs["payload"])
+        self.assertEqual(request.call_args_list[1].kwargs["method"], "GET")
+        self.assertNotIn("images", request.call_args_list[2].kwargs["payload"])
+        self.assertEqual(request.call_args_list[2].kwargs["timeout"], 12)
+
     def test_listing_edits_respect_wc_write_flag(self):
         env = {
             "VERCEL_ENV": "production",

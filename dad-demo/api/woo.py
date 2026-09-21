@@ -8,6 +8,7 @@ import json
 import os
 import sys
 import re
+import socket
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -120,6 +121,10 @@ def auth_headers(ck, cs):
     }
 
 
+class WooRequestTimeout(RuntimeError):
+    pass
+
+
 def request_json(url, headers, method="GET", payload=None, timeout=15):
     body = None if payload is None else json.dumps(payload).encode()
     req = urllib.request.Request(url, data=body, method=method, headers=headers)
@@ -139,22 +144,90 @@ def request_json(url, headers, method="GET", payload=None, timeout=15):
         if detail:
             message += f": {detail}"
         raise RuntimeError(message) from exc
+    except (TimeoutError, socket.timeout) as exc:
+        raise WooRequestTimeout(
+            "WooCommerce timed out while processing this product."
+        ) from exc
+    except urllib.error.URLError as exc:
+        if isinstance(getattr(exc, "reason", None), (TimeoutError, socket.timeout)):
+            raise WooRequestTimeout(
+                "WooCommerce timed out while processing this product."
+            ) from exc
+        raise
+
+
+def product_by_sku(products_url, headers, sku, timeout=4):
+    sku = str(sku or "").strip()
+    if not sku:
+        return None
+    lookup_url = products_url + "?" + urllib.parse.urlencode(
+        {"sku": sku, "per_page": 20}
+    )
+    rows = request_json(lookup_url, headers, method="GET", timeout=timeout) or []
+    exact = [
+        row for row in rows
+        if str(row.get("sku") or "").strip().upper() == sku.upper()
+    ]
+    return exact[0] if exact else None
 
 
 def write_product_with_image_fallback(products_url, headers, product, existing_id=None):
-    """Write a product, retrying once without remote images if Woo rejects them."""
+    """Write safely, recovering from slow remote-image imports without duplicate creates."""
     method = "PUT" if existing_id else "POST"
     url = f"{products_url}/{existing_id}" if existing_id else products_url
+    sku = str(product.get("sku") or "").strip()
+    has_images = bool(product.get("images"))
+    first_timeout = 6 if has_images else 15
+
     try:
-        result = request_json(url, headers, method=method, payload=product)
+        result = request_json(
+            url,
+            headers,
+            method=method,
+            payload=product,
+            timeout=first_timeout,
+        )
         return result, None
-    except RuntimeError as exc:
-        if not product.get("images"):
+    except WooRequestTimeout as exc:
+        # A POST can finish in WooCommerce even if our client times out waiting
+        # for the response. Re-read by SKU before retrying to avoid duplicates.
+        if not existing_id and sku:
+            recovered = product_by_sku(products_url, headers, sku, timeout=4)
+            if recovered:
+                return recovered, (
+                    "WooCommerce finished creating the product after the response timed out."
+                )
+        if not has_images:
             raise
-        retry_product = dict(product)
-        retry_product.pop("images", None)
-        result = request_json(url, headers, method=method, payload=retry_product)
-        return result, str(exc)
+        first_error = str(exc)
+    except RuntimeError as exc:
+        if not has_images:
+            raise
+        first_error = str(exc)
+
+    retry_product = dict(product)
+    retry_product.pop("images", None)
+    try:
+        result = request_json(
+            url,
+            headers,
+            method=method,
+            payload=retry_product,
+            timeout=12,
+        )
+        return result, first_error
+    except WooRequestTimeout as exc:
+        # Same duplicate-safety check after the no-image retry.
+        if not existing_id and sku:
+            recovered = product_by_sku(products_url, headers, sku, timeout=4)
+            if recovered:
+                return recovered, (
+                    first_error
+                    + " Retried without images; WooCommerce finished after the response timed out."
+                )
+        raise WooRequestTimeout(
+            "WooCommerce timed out twice while creating this product, including a retry without remote images."
+        ) from exc
 
 
 class handler(BaseHTTPRequestHandler):
