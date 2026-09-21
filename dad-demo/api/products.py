@@ -146,6 +146,7 @@ class handler(BaseHTTPRequestHandler):
             page = max(1, int((query.get("page") or ["1"])[0]))
             per_page = min(100, max(1, int((query.get("per_page") or ["50"])[0])))
             search = str((query.get("search") or [""])[0]).strip()[:120]
+            sku = str((query.get("sku") or [""])[0]).strip()[:120]
             status = str((query.get("status") or ["publish"])[0]).strip().lower()
             if status not in {"publish", "draft", "pending", "private", "any"}:
                 status = "publish"
@@ -159,6 +160,11 @@ class handler(BaseHTTPRequestHandler):
             }
             if search:
                 params["search"] = search
+            if sku:
+                # WooCommerce supports filtering products by SKU. Premier uses
+                # this for post-sync verification so shipment completion is
+                # based on what WooCommerce can actually read back.
+                params["sku"] = sku
 
             url = base + "/wp-json/wc/v3/products?" + urllib.parse.urlencode(params)
             req = urllib.request.Request(url, headers=auth_headers(ck, cs))
@@ -179,6 +185,7 @@ class handler(BaseHTTPRequestHandler):
                     "total_pages": total_pages,
                     "status": status,
                     "search": search,
+                    "sku": sku,
                 },
             )
         except urllib.error.HTTPError as exc:
