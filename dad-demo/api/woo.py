@@ -13,7 +13,7 @@ import urllib.parse
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
-from auth_guard import session_valid, write_enabled as live_write_enabled
+from auth_guard import session_valid, listing_write_enabled as live_write_enabled
 from product_text import clean_product_title
 
 
