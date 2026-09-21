@@ -283,7 +283,7 @@ async function verifyShipmentInWoo(gs){
     };
   }
   try{
-    const products=await window.loadInventoryProducts({status:'any',force:true});
+    const products=await window.loadInventoryProducts({status:'publish',force:true});
     const checks=gs.map(g=>verifyWooProductFromInventory(g,products));
     return {
       checks,
@@ -529,7 +529,7 @@ async function verifyCompletedRecordWebsite(row,button){
   if(button){button.disabled=true;button.textContent='Checking website…';}
   try{
     const groups=snapshotModelGroups(snapshot);
-    const products=await window.loadInventoryProducts({status:'any',force:true});
+    const products=await window.loadInventoryProducts({status:'publish',force:true});
     const checks=groups.map(group=>verifyWooProductFromInventory(group,products));
     const missing=checks.filter(check=>check.reason==='missing');
     const otherFailures=checks.filter(check=>!check.ok&&check.reason!=='missing');
@@ -568,7 +568,7 @@ async function verifyCompletedRecordWebsite(row,button){
 
     if(button)button.textContent='Verifying repair…';
     await new Promise(resolve=>setTimeout(resolve,450));
-    const refreshed=await window.loadInventoryProducts({status:'any',force:true});
+    const refreshed=await window.loadInventoryProducts({status:'publish',force:true});
     const after=groups.map(group=>verifyWooProductFromInventory(group,refreshed));
     const stillMissing=after.filter(check=>check.reason==='missing');
 
