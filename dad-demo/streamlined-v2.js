@@ -515,6 +515,21 @@ async function syncSnapshotProduct(snapshot,group){
   if(!response.ok||result.error)throw new Error(result.error||`WooCommerce error ${response.status}`);
   return result;
 }
+function possibleLegacyMatches(model,products){
+  const needle=normalizedSku(model);
+  if(!needle)return [];
+  return (products||[]).filter(product=>{
+    if(normalizedSku(product.sku)===needle)return false;
+    const text=[
+      product.name,
+      product.description,
+      product.short_description,
+      product.overview,
+      product.permalink
+    ].filter(Boolean).join(' ').toUpperCase();
+    return text.includes(needle);
+  });
+}
 async function verifyCompletedRecordWebsite(row,button){
   const snapshot=row?.snapshot;
   if(!snapshot?.units?.length){
@@ -532,6 +547,11 @@ async function verifyCompletedRecordWebsite(row,button){
     const products=await window.loadInventoryProducts({status:'publish',force:true});
     const checks=groups.map(group=>verifyWooProductFromInventory(group,products));
     const missing=checks.filter(check=>check.reason==='missing');
+    const ambiguous=missing
+      .map(check=>({check,matches:possibleLegacyMatches(check.model,products)}))
+      .filter(item=>item.matches.length);
+    const ambiguousModels=new Set(ambiguous.map(item=>normalizedSku(item.check.model)));
+    const safeMissing=missing.filter(check=>!ambiguousModels.has(normalizedSku(check.model)));
     const otherFailures=checks.filter(check=>!check.ok&&check.reason!=='missing');
 
     if(!missing.length){
@@ -544,11 +564,21 @@ async function verifyCompletedRecordWebsite(row,button){
       return;
     }
 
-    const missingModels=missing.map(item=>item.model);
+    if(!safeMissing.length){
+      const names=ambiguous.map(item=>item.check.model).slice(0,5).join(', ');
+      toast(`No safe auto-repairs · ${ambiguous.length} missing SKU${ambiguous.length===1?' has':'s have'} possible legacy listing matches: ${names}`);
+      return;
+    }
+
+    const missingModels=safeMissing.map(item=>item.model);
     const preview=missingModels.slice(0,8).join(', ')+(missingModels.length>8?` +${missingModels.length-8} more`:'');
+    const legacyNote=ambiguous.length
+      ? `\n\n${ambiguous.length} additional missing SKU${ambiguous.length===1?' was':'s were'} NOT auto-created because a possible legacy no-SKU listing was found.`
+      : '';
     const approved=confirm(
-      `Repair ${missingModels.length} missing website item${missingModels.length===1?'':'s'}?\n\n`+
-      `${preview}\n\nOnly exact SKUs that are absent from WooCommerce will be created. Existing SKU listings will not be updated or overwritten.`
+      `Repair ${missingModels.length} safely missing website item${missingModels.length===1?'':'s'}?\n\n`+
+      `${preview}\n\nOnly exact SKUs that are absent and have no obvious legacy model-number match will be created. Existing SKU listings will not be updated or overwritten.`+
+      legacyNote
     );
     if(!approved)return;
 
