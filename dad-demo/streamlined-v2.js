@@ -512,7 +512,12 @@ async function syncSnapshotProduct(snapshot,group){
   });
   let result={};
   try{result=await response.json();}catch{}
-  if(!response.ok||result.error)throw new Error(result.error||`WooCommerce error ${response.status}`);
+  if(!response.ok||result.error){
+    const error=new Error(result.error||`WooCommerce error ${response.status}`);
+    error.status=response.status;
+    error.details=result;
+    throw error;
+  }
   return result;
 }
 function possibleLegacyMatches(model,products){
@@ -529,6 +534,35 @@ function possibleLegacyMatches(model,products){
     ].filter(Boolean).join(' ').toUpperCase();
     return text.includes(needle);
   });
+}
+function renderHistoryRepairStatus(body,{errors=[],missing=[],warnings=[]}={}){
+  if(!body)return;
+  let card=body.querySelector('#historyRepairStatus');
+  if(!card){
+    card=document.createElement('div');
+    card.id='historyRepairStatus';
+    card.className='card sf-repair-status';
+    const summary=body.querySelector('.mh-record-summary');
+    if(summary)summary.insertAdjacentElement('afterend',card);
+    else body.prepend(card);
+  }
+  const rows=[];
+  for(const item of errors){
+    rows.push(`<li><strong>${escapeHtml(item.model)}</strong><span>${escapeHtml(item.error||'WooCommerce write failed')}</span></li>`);
+  }
+  const errorModels=new Set(errors.map(item=>normalizedSku(item.model)));
+  for(const item of missing){
+    if(errorModels.has(normalizedSku(item.model)))continue;
+    rows.push(`<li><strong>${escapeHtml(item.model)}</strong><span>WooCommerce did not return this SKU after repair.</span></li>`);
+  }
+  const warningRows=warnings.map(item=>`<li><strong>${escapeHtml(item.model)}</strong><span>Product was created without the saved remote image because WooCommerce could not import it.</span></li>`);
+  const hasFailures=rows.length>0;
+  card.innerHTML=`
+    <div class="eyebrow">${hasFailures?'Repair needs attention':'Repair result'}</div>
+    <strong>${hasFailures?'Some products could not be repaired':'Website repair completed'}</strong>
+    ${rows.length?`<ul class="sf-repair-errors">${rows.join('')}</ul>`:''}
+    ${warningRows.length?`<div class="sf-repair-warnings"><b>Image note</b><ul>${warningRows.join('')}</ul></div>`:''}
+    <p>${hasFailures?'These details are the actual WooCommerce response from the repair attempt.':'All repaired SKUs were found in Website Inventory after the write.'}</p>`;
 }
 async function verifyCompletedRecordWebsite(row,button){
   const snapshot=row?.snapshot;
@@ -583,14 +617,17 @@ async function verifyCompletedRecordWebsite(row,button){
     if(!approved)return;
 
     if(button)button.textContent=`Repairing 0/${missingModels.length}…`;
-    const errors=[];
+    const errors=[],warnings=[];
     let finished=0;
     for(const model of missingModels){
       const group=groups.find(item=>normalizedSku(item.model)===normalizedSku(model));
       try{
-        if(group)await syncSnapshotProduct(snapshot,group);
+        if(group){
+          const result=await syncSnapshotProduct(snapshot,group);
+          if(result?.image_warning)warnings.push({model,error:result.image_warning});
+        }
       }catch(error){
-        errors.push({model,error:error.message});
+        errors.push({model,error:error.message,status:error.status||0});
       }
       finished+=1;
       if(button)button.textContent=`Repairing ${finished}/${missingModels.length}…`;
@@ -604,11 +641,26 @@ async function verifyCompletedRecordWebsite(row,button){
 
     if(errors.length||stillMissing.length){
       const combined=[...new Set([...errors.map(item=>item.model),...stillMissing.map(item=>item.model)])];
-      toast(`Repair incomplete · ${combined.length} SKU${combined.length===1?'':'s'} still need attention: ${combined.slice(0,4).join(', ')}${combined.length>4?'…':''}`);
+      renderHistoryRepairStatus(button?.closest('#historyRecordBody')||document.getElementById('historyRecordBody'),{
+        errors,
+        missing:stillMissing,
+        warnings
+      });
+      const firstError=errors[0];
+      toast(
+        firstError
+          ? `Repair incomplete · ${firstError.model}: ${firstError.error}`
+          : `Repair incomplete · ${combined.length} SKU${combined.length===1?'':'s'} still missing after WooCommerce write`
+      );
       return;
     }
 
     const remaining=after.filter(check=>!check.ok);
+    renderHistoryRepairStatus(button?.closest('#historyRecordBody')||document.getElementById('historyRecordBody'),{
+      errors:[],
+      missing:remaining,
+      warnings
+    });
     toast(
       remaining.length
         ? `Repaired ${missingModels.length} missing item${missingModels.length===1?'':'s'} · ${remaining.length} existing listing${remaining.length===1?' needs':'s need'} review`
@@ -716,6 +768,6 @@ ensureFixesScreen();
 if(state?.units?.length){streamlinedWorkflow();renderGuidedDashboard();}
 
 const sfCompleteCss=document.createElement('style');sfCompleteCss.textContent=`
-.sf-complete-record{align-items:center}.sf-active-actions{display:grid;gap:7px;min-width:245px}.sf-active-actions .btn{width:100%;min-width:0}.sf-complete-actions{display:flex;gap:8px;flex-wrap:wrap}.sf-complete-actions .btn{min-width:160px}.sf-complete-note{padding:16px 18px}.sf-complete-note strong{display:block;font-size:15px;margin-top:3px}.sf-complete-note p{margin:5px 0 0;color:var(--muted);font-size:11px;line-height:1.5}
+.sf-complete-record{align-items:center}.sf-active-actions{display:grid;gap:7px;min-width:245px}.sf-active-actions .btn{width:100%;min-width:0}.sf-complete-actions{display:flex;gap:8px;flex-wrap:wrap}.sf-complete-actions .btn{min-width:160px}.sf-complete-note{padding:16px 18px}.sf-complete-note strong{display:block;font-size:15px;margin-top:3px}.sf-complete-note p{margin:5px 0 0;color:var(--muted);font-size:11px;line-height:1.5}.sf-repair-status{margin:0 0 12px;padding:16px 18px}.sf-repair-status>strong{display:block;font-size:15px;margin:3px 0 8px}.sf-repair-status>p{margin:9px 0 0;color:var(--muted);font-size:10px}.sf-repair-errors,.sf-repair-warnings ul{margin:8px 0 0;padding:0;list-style:none;display:grid;gap:7px}.sf-repair-errors li,.sf-repair-warnings li{display:grid;gap:2px;padding:9px 10px;border-radius:10px;background:#fff6f4;border:1px solid #f1d0ca}.sf-repair-errors li strong,.sf-repair-warnings li strong{font-size:11px}.sf-repair-errors li span,.sf-repair-warnings li span{font-size:10px;color:var(--muted);line-height:1.4}.sf-repair-warnings{margin-top:12px}.sf-repair-warnings>b{font-size:10px}
 @media(max-width:760px){.sf-complete-actions{display:grid;grid-template-columns:1fr}.sf-complete-actions .btn{width:100%;min-width:0}}
 `;document.head.appendChild(sfCompleteCss);
