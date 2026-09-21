@@ -141,6 +141,22 @@ def request_json(url, headers, method="GET", payload=None, timeout=15):
         raise RuntimeError(message) from exc
 
 
+def write_product_with_image_fallback(products_url, headers, product, existing_id=None):
+    """Write a product, retrying once without remote images if Woo rejects them."""
+    method = "PUT" if existing_id else "POST"
+    url = f"{products_url}/{existing_id}" if existing_id else products_url
+    try:
+        result = request_json(url, headers, method=method, payload=product)
+        return result, None
+    except RuntimeError as exc:
+        if not product.get("images"):
+            raise
+        retry_product = dict(product)
+        retry_product.pop("images", None)
+        result = request_json(url, headers, method=method, payload=retry_product)
+        return result, str(exc)
+
+
 class handler(BaseHTTPRequestHandler):
     def _json(self, status, payload):
         body = json.dumps(payload).encode()
@@ -258,10 +274,14 @@ class handler(BaseHTTPRequestHandler):
 
             if existing:
                 product_id = existing[0].get("id")
-                result = request_json(f"{products_url}/{product_id}", headers, method="PUT", payload=product)
+                result, image_warning = write_product_with_image_fallback(
+                    products_url, headers, product, existing_id=product_id
+                )
                 action = "updated"
             else:
-                result = request_json(products_url, headers, method="POST", payload=product)
+                result, image_warning = write_product_with_image_fallback(
+                    products_url, headers, product
+                )
                 action = "created"
 
             return self._json(
@@ -276,6 +296,7 @@ class handler(BaseHTTPRequestHandler):
                     "name": result.get("name") if isinstance(result, dict) else product["name"],
                     "sku": result.get("sku") if isinstance(result, dict) else model,
                     "stock_quantity": result.get("stock_quantity") if isinstance(result, dict) else product["stock_quantity"],
+                    "image_warning": image_warning or "",
                 },
             )
         except Exception as e:
