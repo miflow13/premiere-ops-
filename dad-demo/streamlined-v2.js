@@ -237,14 +237,8 @@ async function syncOneProduct(g){
 function normalizedSku(value){
   return String(value||'').trim().toUpperCase();
 }
-async function verifyWooProduct(g){
-  const params=new URLSearchParams({sku:g.model,status:'any',per_page:'20'});
-  const response=await fetch('/api/products?'+params.toString(),{cache:'no-store'});
-  let result={};
-  try{result=await response.json();}catch{}
-  if(!response.ok)throw new Error(result.error||`Website verification failed (${response.status})`);
-  const matches=(Array.isArray(result.products)?result.products:[])
-    .filter(product=>normalizedSku(product.sku)===normalizedSku(g.model));
+function verifyWooProductFromInventory(g,products){
+  const matches=(products||[]).filter(product=>normalizedSku(product.sku)===normalizedSku(g.model));
   if(!matches.length){
     return {ok:false,model:g.model,reason:'missing',expectedQuantity:g.qty};
   }
@@ -277,27 +271,30 @@ async function verifyWooProduct(g){
   };
 }
 async function verifyShipmentInWoo(gs){
-  // Re-read WooCommerce after writes instead of trusting only the POST
-  // response. This catches acknowledged writes that never became readable.
+  // Inventory reads are owned by site-prices.js. Force one fresh WooCommerce
+  // read after writes, then verify the whole shipment from that single snapshot.
   await new Promise(resolve=>setTimeout(resolve,450));
-  const checks=[];
-  let cursor=0;
-  async function worker(){
-    while(cursor<gs.length){
-      const g=gs[cursor++];
-      try{checks.push(await verifyWooProduct(g));}
-      catch(error){checks.push({ok:false,model:g.model,reason:'verification-error',error:error.message});}
-    }
+  if(typeof window.loadInventoryProducts!=='function'){
+    return {
+      checks:gs.map(g=>({ok:false,model:g.model,reason:'inventory-reader-unavailable'})),
+      verified:[],
+      failures:gs.map(g=>({ok:false,model:g.model,reason:'inventory-reader-unavailable'})),
+      at:new Date().toISOString()
+    };
   }
-  await Promise.all(Array.from({length:Math.min(4,gs.length)},()=>worker()));
-  const byModel=new Map(checks.map(check=>[check.model,check]));
-  const ordered=gs.map(g=>byModel.get(g.model)||{ok:false,model:g.model,reason:'verification-missing-result'});
-  return {
-    checks:ordered,
-    verified:ordered.filter(check=>check.ok),
-    failures:ordered.filter(check=>!check.ok),
-    at:new Date().toISOString()
-  };
+  try{
+    const products=await window.loadInventoryProducts({status:'any',force:true});
+    const checks=gs.map(g=>verifyWooProductFromInventory(g,products));
+    return {
+      checks,
+      verified:checks.filter(check=>check.ok),
+      failures:checks.filter(check=>!check.ok),
+      at:new Date().toISOString()
+    };
+  }catch(error){
+    const failures=gs.map(g=>({ok:false,model:g.model,reason:'verification-error',error:error.message}));
+    return {checks:failures,verified:[],failures,at:new Date().toISOString()};
+  }
 }
 async function flushCompletedShipment(reason){
   try{
