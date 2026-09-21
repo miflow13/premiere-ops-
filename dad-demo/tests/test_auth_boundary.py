@@ -15,6 +15,7 @@ def load_module(name, filename):
 
 
 products = load_module("premier_products_auth_contract", "products.py")
+woo = load_module("premier_woo_auth_contract", "woo.py")
 
 guard_spec = importlib.util.spec_from_file_location(
     "premier_auth_guard_contract",
@@ -73,6 +74,28 @@ class AuthBoundaryTests(unittest.TestCase):
             "from auth_guard import session_valid, write_enabled as live_write_enabled",
             source,
         )
+
+    def test_woo_product_write_retries_without_remote_images(self):
+        product = {
+            "name": "Test appliance",
+            "sku": "MODEL123",
+            "images": [{"src": "https://example.com/bad-image.jpg"}],
+        }
+        created = {"id": 123, "sku": "MODEL123", "status": "publish"}
+        with patch.object(
+            woo,
+            "request_json",
+            side_effect=[RuntimeError("WooCommerce 400: Error getting remote image"), created],
+        ) as request:
+            result, warning = woo.write_product_with_image_fallback(
+                "https://example.com/wp-json/wc/v3/products",
+                {"Authorization": "Basic test"},
+                product,
+            )
+        self.assertEqual(result, created)
+        self.assertIn("remote image", warning)
+        self.assertIn("images", request.call_args_list[0].kwargs["payload"])
+        self.assertNotIn("images", request.call_args_list[1].kwargs["payload"])
 
     def test_listing_edits_respect_wc_write_flag(self):
         env = {
