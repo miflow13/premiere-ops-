@@ -12,6 +12,7 @@ import urllib.request
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from auth_guard import session_valid, listing_write_enabled
 from product_text import clean_product_description
+from woo_category_taxonomy import infer_product_taxonomy
 
 
 def auth_headers(consumer_key, consumer_secret):
