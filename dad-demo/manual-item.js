@@ -44,8 +44,12 @@ function miEnsureModal(){
           </label>
 
           <label class="mi-field">
-            <span>Inventory category</span>
-            <input value="New Appliances" readonly aria-label="Inventory category">
+            <span>Condition category</span>
+            <select id="miCondition">
+              <option value="new">New Appliance</option>
+              <option value="used">Used Appliance</option>
+              <option value="scratch">Scratch & Dent</option>
+            </select>
           </label>
 
           <label class="mi-field">
@@ -102,6 +106,7 @@ function openIndividualItem(){
   const form=modal.querySelector('#miForm');
   form.reset();
   modal.querySelector('#miQty').value='1';
+  modal.querySelector('#miCondition').value='new';
   modal.querySelector('#miError').textContent='';
   const notice=modal.querySelector('#miCurrentNotice');
   if(notice)notice.hidden=!Boolean(state?.units?.length);
@@ -152,7 +157,7 @@ async function miSubmit(event){
     modal.querySelector('#miItem').focus();
     return;
   }
-  const condition='new';
+  const condition=String(modal.querySelector('#miCondition').value||'new').trim()||'new';
   const description=String(modal.querySelector('#miDescription').value||'').trim();
   const qty=Math.max(1,Math.min(50,Number(modal.querySelector('#miQty').value)||1));
   const msrp=miMoney(modal.querySelector('#miMsrp').value);
