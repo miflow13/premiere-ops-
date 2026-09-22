@@ -380,7 +380,7 @@ document.getElementById('createWebsiteDrafts').onclick=async()=>{
       const response=await fetch('/api/woo',{
         method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({
-          model:g.model,brand:data.brand||g.brand||'',item:g.item||'',title:data.title,
+          model:g.model,brand:data.brand||g.brand||'',item:g.item||'',condition:state.units[g.indexes[0]]?.condition||'new',title:data.title,
           description:data.description,features:data.features||[],specs:data.specs,
           source_url:data.source_url||'',confidence:data.confidence||'',
           image_url:data.image_url||'',images:data.images||[],
