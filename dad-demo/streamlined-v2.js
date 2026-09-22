@@ -490,7 +490,7 @@ function snapshotWooPayload(snapshot,group){
     model:group.model,
     brand,
     item,
-    condition:first.condition||'new',
+    condition:'new',
     title,
     description,
     features:Array.isArray(enrichment.features)?enrichment.features:[],
