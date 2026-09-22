@@ -254,6 +254,7 @@ class handler(BaseHTTPRequestHandler):
             needs_existing = (
                 "description" in data
                 or "stock_quantity" in data
+                or "condition" in data
                 or "brand" in data
                 or "appliance_category" in data
             )
@@ -285,8 +286,14 @@ class handler(BaseHTTPRequestHandler):
 
             update = build_update(data, existing)
 
-            if "brand" in data or "appliance_category" in data:
+            if any(
+                key in data
+                for key in ("condition", "brand", "appliance_category")
+            ):
                 inferred = infer_product_taxonomy(existing)
+                condition = normalize_condition(
+                    data.get("condition", inferred["condition"] or "new")
+                )
                 brand = str(
                     data.get("brand") if "brand" in data else inferred["brand"]
                 ).strip()
@@ -307,7 +314,7 @@ class handler(BaseHTTPRequestHandler):
                     products_url + "/categories",
                     headers,
                     request_json,
-                    condition="new",
+                    condition=condition,
                     brand=brand,
                     appliance_category=appliance_category,
                 )
