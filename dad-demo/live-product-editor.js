@@ -20,6 +20,7 @@ function lpeDraft(product){
     lpeDrafts.set(id,{
       name:String(product.name||''),
       description:String(product.overview||''),
+      condition:String(product.condition||'new'),
       brand:String(product.brand||''),
       applianceCategory:String(product.appliance_category||''),
       regularPrice:String(product.regular_price??''),
