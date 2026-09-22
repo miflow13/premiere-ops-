@@ -1,6 +1,7 @@
 import importlib.util
 import os
 import unittest
+import urllib.parse
 from unittest.mock import patch
 
 ROOT = os.path.dirname(os.path.dirname(__file__))
@@ -145,16 +146,29 @@ class AuthBoundaryTests(unittest.TestCase):
         self.assertNotIn("images", request.call_args_list[2].kwargs["payload"])
         self.assertEqual(request.call_args_list[2].kwargs["timeout"], 12)
 
-    def test_new_appliances_payload_replaces_used_condition_category(self):
-        new_category = {"id": 11, "name": "New Appliances", "slug": "new-appliances"}
-        existing = [
-            {"id": 22, "name": "Used Appliances", "slug": "used-appliances"},
-            {"id": 33, "name": "Refrigerators", "slug": "refrigerators"},
-        ]
-        self.assertEqual(
-            woo.new_appliances_category_payload(existing, new_category),
-            [{"id": 33}, {"id": 11}],
+    def test_taxonomy_payload_always_uses_new_brand_and_appliance_category(self):
+        categories = {
+            "new-appliance": [{"id": 11, "name": "New Appliances", "slug": "new-appliances"}],
+            "whirlpool": [{"id": 22, "name": "Whirlpool", "slug": "whirlpool"}],
+            "refrigerator": [{"id": 33, "name": "Refrigerator", "slug": "refrigerator"}],
+        }
+
+        def fake_request(url, headers, method="GET", payload=None, timeout=15):
+            if method == "POST":
+                self.fail(f"Unexpected category create: {payload}")
+            parsed = urllib.parse.urlparse(url)
+            slug = (urllib.parse.parse_qs(parsed.query).get("slug") or [""])[0]
+            return categories.get(slug, [])
+
+        payload = woo.taxonomy_payload(
+            "https://example.com/wp-json/wc/v3/products/categories",
+            {"Authorization": "Basic test"},
+            fake_request,
+            condition="used",
+            brand="Whirlpool",
+            appliance_category="Refrigerator",
         )
+        self.assertEqual(payload, [{"id": 11}, {"id": 22}, {"id": 33}])
 
     def test_premier_managed_marker_is_required_for_bulk_category_repair(self):
         self.assertTrue(
