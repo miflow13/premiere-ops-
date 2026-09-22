@@ -182,6 +182,27 @@ def validated_stock_quantity(value):
     return quantity
 
 
+def premier_taxonomy_meta(existing, condition, brand):
+    wanted = {
+        "_premier_intake_managed": "1",
+        "_premier_listing_condition": normalize_condition(condition),
+        "_premier_researched_brand": str(brand or "").strip(),
+    }
+    rows = []
+    existing_by_key = {}
+    for row in (existing or {}).get("meta_data") or []:
+        key = str((row or {}).get("key") or "")
+        if key in wanted and key not in existing_by_key:
+            existing_by_key[key] = row
+    for key, value in wanted.items():
+        row = {"key": key, "value": value}
+        current = existing_by_key.get(key) or {}
+        if current.get("id"):
+            row["id"] = int(current["id"])
+        rows.append(row)
+    return rows
+
+
 def build_update(data, existing):
     update = {}
     if "name" in data:
@@ -320,6 +341,9 @@ class handler(BaseHTTPRequestHandler):
                 )
                 update["attributes"] = merge_taxonomy_attributes(
                     existing, brand=brand, appliance_category=appliance_category
+                )
+                update["meta_data"] = premier_taxonomy_meta(
+                    existing, condition=condition, brand=brand
                 )
 
             if not update:
