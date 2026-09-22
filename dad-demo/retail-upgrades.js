@@ -235,7 +235,7 @@ if(draftButton2)draftButton2.onclick=async()=>{
     const data=listingData(g);if(!['found','review'].includes(data.status))continue;
     const first=state.units[g.indexes[0]],uploaded=getPhoto(first.unitId,'front');
     try{
-      const response=await fetch('/api/woo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:g.model,title:data.title,description:data.description,features:data.features,specs:data.specs,quantity:g.qty,regular_price:data.retail,sale_price:data.premier,image_url:uploaded?'':data.image_url,images:uploaded?[]:data.images})});
+      const response=await fetch('/api/woo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:g.model,brand:data.brand||g.brand||'',item:g.item||'',condition:first.condition||'new',title:data.title,description:data.description,features:data.features,specs:data.specs,quantity:g.qty,regular_price:data.retail,sale_price:data.premier,image_url:uploaded?'':data.image_url,images:uploaded?[]:data.images})});
       const result=await response.json();state.websiteDrafts[g.model]=result;live=live||Boolean(result.live);created++;
     }catch(err){state.websiteDrafts[g.model]={demo:true,status:'draft',error:err.message};created++;}
   }
