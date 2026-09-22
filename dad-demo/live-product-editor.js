@@ -348,7 +348,6 @@ function lpeUpdatePayload(product,draft){
     const original=product.stock_quantity===null||product.stock_quantity===undefined?'':String(product.stock_quantity);
     if(String(draft.quantity).trim()!==original)payload.stock_quantity=lpeQuantityValue(draft.quantity);
   }
-  if(String(draft.condition||'new')!==String(product.condition||'new'))payload.condition=String(draft.condition||'new');
   if(brand!==String(product.brand||'').trim())payload.brand=brand;
   if(applianceCategory!==String(product.appliance_category||'').trim())payload.appliance_category=applianceCategory;
   if(lpeHasUnsavedPhotoChanges(product,draft))payload.images=draft.images.map(image=>image.id?{id:image.id}:{src:image.src});
@@ -366,7 +365,6 @@ function lpeWireEditor(row,product){
   regular?.addEventListener('input',()=>{draft.regularPrice=regular.value;lpeMarkDirty(product.id);});
   sale?.addEventListener('input',()=>{draft.salePrice=sale.value;lpeMarkDirty(product.id);});
   quantity?.addEventListener('input',()=>{draft.quantity=quantity.value;lpeMarkDirty(product.id);});
-  condition?.addEventListener('change',()=>{draft.condition=condition.value;lpeMarkDirty(product.id);});
   brand?.addEventListener('input',()=>{draft.brand=brand.value;lpeMarkDirty(product.id);});
   applianceCategory?.addEventListener('input',()=>{draft.applianceCategory=applianceCategory.value;lpeMarkDirty(product.id);});
 
