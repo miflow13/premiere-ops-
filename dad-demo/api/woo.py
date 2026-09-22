@@ -177,8 +177,21 @@ NEW_APPLIANCES_NAME = "New Appliances"
 _CATEGORY_CACHE = {}
 
 
-def resolve_product_category(products_url, headers, slug=NEW_APPLIANCES_SLUG, name=NEW_APPLIANCES_NAME):
-    cache_key = (products_url, slug)
+def product_category_slug(value):
+    slug = re.sub(r"[^a-z0-9]+", "-", str(value or "").strip().lower()).strip("-")
+    return slug[:180]
+
+
+def resolve_product_category(
+    products_url,
+    headers,
+    slug=NEW_APPLIANCES_SLUG,
+    name=NEW_APPLIANCES_NAME,
+    create=False,
+):
+    name = re.sub(r"\s+", " ", str(name or "").strip())
+    slug = product_category_slug(slug or name)
+    cache_key = (products_url, slug, name.lower())
     cached = _CATEGORY_CACHE.get(cache_key)
     if cached:
         return cached
@@ -197,7 +210,7 @@ def resolve_product_category(products_url, headers, slug=NEW_APPLIANCES_SLUG, na
         None,
     )
 
-    if not category:
+    if not category and name:
         lookup_url = categories_url + "?" + urllib.parse.urlencode(
             {"search": name, "per_page": 100}
         )
@@ -210,6 +223,15 @@ def resolve_product_category(products_url, headers, slug=NEW_APPLIANCES_SLUG, na
             ),
             None,
         )
+
+    if not category and create and name:
+        category = request_json(
+            categories_url,
+            headers,
+            method="POST",
+            payload={"name": name, "slug": slug},
+            timeout=12,
+        ) or {}
 
     category_id = int((category or {}).get("id") or 0)
     if not category_id:
@@ -224,6 +246,48 @@ def resolve_product_category(products_url, headers, slug=NEW_APPLIANCES_SLUG, na
     }
     _CATEGORY_CACHE[cache_key] = resolved
     return resolved
+
+
+def product_attribute_value(product, name):
+    target = str(name or "").strip().lower()
+    for attribute in (product or {}).get("attributes") or []:
+        if str(attribute.get("name") or "").strip().lower() != target:
+            continue
+        options = attribute.get("options") or []
+        return str(options[0] if options else "").strip()
+    return ""
+
+
+def product_meta_value(product, key):
+    for row in (product or {}).get("meta_data") or []:
+        if str(row.get("key") or "") == key:
+            return str(row.get("value") or "").strip()
+    return ""
+
+
+def required_premier_categories(products_url, headers, brand, appliance_category):
+    names = [
+        (NEW_APPLIANCES_NAME, NEW_APPLIANCES_SLUG, False),
+        (str(brand or "").strip(), "", True),
+        (str(appliance_category or "").strip(), "", True),
+    ]
+    rows = []
+    seen = set()
+    for name, slug, create in names:
+        if not name or name.lower() == "appliance":
+            continue
+        category = resolve_product_category(
+            products_url,
+            headers,
+            slug=slug or product_category_slug(name),
+            name=name,
+            create=create,
+        )
+        if category["id"] in seen:
+            continue
+        rows.append({"id": category["id"]})
+        seen.add(category["id"])
+    return rows
 
 
 def category_is_inventory_condition(category):
@@ -304,7 +368,17 @@ def repair_premier_categories(products_url, headers):
             managed += 1
 
             categories = product.get("categories") or []
-            desired = new_appliances_category_payload(categories, new_category)
+            brand = (
+                product_attribute_value(product, "Brand")
+                or product_meta_value(product, "_premier_researched_brand")
+            )
+            appliance_category = product_attribute_value(product, "Appliance Type")
+            if brand and appliance_category:
+                desired = required_premier_categories(
+                    products_url, headers, brand, appliance_category
+                )
+            else:
+                desired = new_appliances_category_payload(categories, new_category)
             current_ids = {
                 int(category.get("id") or 0)
                 for category in categories
@@ -551,10 +625,11 @@ class handler(BaseHTTPRequestHandler):
                 existing = request_json(lookup_url, headers, method="GET") or []
                 existing = [p for p in existing if str(p.get("sku") or "").strip().upper() == model.upper()]
 
-            new_category = resolve_product_category(products_url, headers)
-            product["categories"] = new_appliances_category_payload(
-                existing[0].get("categories") if existing else [],
-                new_category,
+            product["categories"] = required_premier_categories(
+                products_url,
+                headers,
+                brand,
+                item,
             )
 
             if existing:
