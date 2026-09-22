@@ -32,6 +32,16 @@ def client_status_for_woo_error(status):
     return 502 if status in (401, 403) else status
 
 
+def _product_attribute_value(item, name):
+    target = str(name or "").strip().lower()
+    for attribute in item.get("attributes") or []:
+        if str(attribute.get("name") or "").strip().lower() != target:
+            continue
+        options = attribute.get("options") or []
+        return str(options[0] if options else "").strip()
+    return ""
+
+
 def _strip_html(value):
     text = str(value or "")
     for _ in range(2):
@@ -74,7 +84,13 @@ def product_view(item):
     categories = []
     for category in item.get("categories") or []:
         if isinstance(category, dict) and category.get("name"):
-            categories.append({"id": category.get("id"), "name": category.get("name")})
+            categories.append({
+                "id": category.get("id"),
+                "name": category.get("name"),
+                "slug": category.get("slug") or "",
+            })
+    brand = _product_attribute_value(item, "Brand")
+    appliance_category = _product_attribute_value(item, "Appliance Type")
     return {
         "id": item.get("id"),
         "name": item.get("name") or "Untitled product",
@@ -89,6 +105,9 @@ def product_view(item):
         "stock_quantity": item.get("stock_quantity"),
         "manage_stock": bool(item.get("manage_stock")),
         "categories": categories,
+        "attributes": item.get("attributes") or [],
+        "brand": brand,
+        "appliance_category": appliance_category,
         "description": item.get("description") or "",
         "short_description": item.get("short_description") or "",
         "overview": _overview(item),
