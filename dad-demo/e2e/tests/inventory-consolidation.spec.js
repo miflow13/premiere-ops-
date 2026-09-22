@@ -100,6 +100,9 @@ test('one dirty-field update saves copy, prices and quantity and trusts Woo resp
   await editor.locator('.lpe-regular').fill('999.99');
   await editor.locator('.lpe-sale').fill('799.99');
   await editor.locator('.lpe-quantity').fill('3');
+  await editor.locator('.lpe-condition').selectOption('used');
+  await editor.locator('.lpe-brand').fill('Whirlpool');
+  await editor.locator('.lpe-appliance-category').fill('Refrigerator');
   await editor.locator('.lpe-save').evaluate(button=>{button.click();button.click();});
   await expect(page.locator('#toast')).toContainText('Listing updated');
 
@@ -111,8 +114,16 @@ test('one dirty-field update saves copy, prices and quantity and trusts Woo resp
     description:'A revised, safe customer overview.',
     regular_price:'999.99',
     sale_price:'799.99',
-    stock_quantity:3
+    stock_quantity:3,
+    condition:'used',
+    brand:'Whirlpool',
+    appliance_category:'Refrigerator'
   });
+  expect(backend.products.get('NEW-1').categories.map(category=>category.name)).toEqual([
+    'Used Appliance',
+    'Whirlpool',
+    'Refrigerator'
+  ]);
   await expect(card).toContainText('Woo normalized title');
   await expect(editor.locator('.lpe-regular')).toHaveValue('1000.00');
   await expect(editor.locator('.lpe-sale')).toHaveValue('800.00');
