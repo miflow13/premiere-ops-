@@ -82,7 +82,7 @@ test('Dad happy path: manifest to WooCommerce to closed documentation record',as
   const syncedProduct=backend.products.get('WRT518SZFM');
   expect(syncedProduct.condition).toBe('new');
   expect(syncedProduct.categories.map(category=>category.name)).toEqual(expect.arrayContaining([
-    'New Appliance',
+    'New Appliances',
     'Whirlpool',
     'Refrigerator'
   ]));
