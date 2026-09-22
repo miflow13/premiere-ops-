@@ -18,7 +18,6 @@ from auth_guard import session_valid, listing_write_enabled as live_write_enable
 from product_text import clean_product_title
 from woo_category_taxonomy import (
     infer_product_taxonomy,
-    normalize_condition,
     taxonomy_payload,
 )
 
@@ -358,7 +357,7 @@ class handler(BaseHTTPRequestHandler):
             sale_price = data.get("sale_price")
             brand = str(data.get("brand") or "").strip()
             item = str(data.get("item") or data.get("appliance_category") or "").strip()
-            condition = normalize_condition(data.get("condition") or "new")
+            condition = "new"
             source_url = str(data.get("source_url") or "").strip()
             confidence = str(data.get("confidence") or "").strip()
             features = data.get("features") or []
