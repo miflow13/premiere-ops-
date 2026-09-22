@@ -172,7 +172,10 @@ def taxonomy_categories(
     appliance_category="",
 ):
     rows = []
-    config = CONDITION_TAXONOMY[normalize_condition(condition)]
+    # Premier Ops currently publishes every managed appliance as new inventory.
+    # Keep the parameter for backwards-compatible callers, but do not let stale
+    # condition state route products into Used or Scratch & Dent.
+    config = CONDITION_TAXONOMY["new"]
     condition_row = resolve_or_create_category(
         categories_url,
         headers,
@@ -253,7 +256,7 @@ def infer_product_taxonomy(product):
     brand = _meta_value(product, "_premier_researched_brand") or _attribute_value(product, "Brand")
     appliance_category = _attribute_value(product, "Appliance Type")
     return {
-        "condition": normalize_condition(condition),
+        "condition": "new",
         "brand": clean_category_name(brand),
         "appliance_category": clean_category_name(appliance_category),
     }
