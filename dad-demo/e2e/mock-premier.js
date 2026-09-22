@@ -38,6 +38,7 @@ function productView(product){
     stock_quantity:product.stock_quantity??1,
     manage_stock:product.manage_stock!==false,
     categories:product.categories||[{id:1,name:'New Appliances',slug:'new-appliances'}],
+    condition:product.condition||'new',
     attributes,
     brand,
     appliance_category:applianceCategory,
@@ -219,10 +220,15 @@ class MockPremierBackend{
         status:'publish',
         images:(body.images||[]).filter(Boolean),
         stock_quantity:Number(body.quantity)||1,
+        condition:String(body.condition||'new'),
         brand:String(body.brand||'').trim(),
         appliance_category:String(body.item||body.appliance_category||'').trim(),
         categories:[
-          {id:1,name:'New Appliances',slug:'new-appliances'},
+          String(body.condition||'new')==='used'
+            ?{id:1,name:'Used Appliance',slug:'used-appliance'}
+            :String(body.condition||'new')==='scratch'
+              ?{id:1,name:'Scratch & Dent',slug:'scratch-and-dent'}
+              :{id:1,name:'New Appliance',slug:'new-appliance'},
           ...(body.brand?[{id:2,name:String(body.brand).trim(),slug:String(body.brand).trim().toLowerCase().replace(/[^a-z0-9]+/g,'-')}]:[]),
           ...((body.item||body.appliance_category)?[{id:3,name:String(body.item||body.appliance_category).trim(),slug:String(body.item||body.appliance_category).trim().toLowerCase().replace(/[^a-z0-9]+/g,'-')}]:[])
         ],
@@ -281,11 +287,16 @@ class MockPremierBackend{
       if(Object.hasOwn(body,'regular_price'))product.regular_price=String(body.regular_price??'');
       if(Object.hasOwn(body,'sale_price'))product.sale_price=String(body.sale_price??'');
       if(Object.hasOwn(body,'stock_quantity'))product.stock_quantity=body.stock_quantity;
-      if(Object.hasOwn(body,'brand')||Object.hasOwn(body,'appliance_category')){
+      if(Object.hasOwn(body,'condition')||Object.hasOwn(body,'brand')||Object.hasOwn(body,'appliance_category')){
+        if(Object.hasOwn(body,'condition'))product.condition=String(body.condition||'new');
         if(Object.hasOwn(body,'brand'))product.brand=String(body.brand||'').trim();
         if(Object.hasOwn(body,'appliance_category'))product.appliance_category=String(body.appliance_category||'').trim();
         product.categories=[
-          {id:1,name:'New Appliances',slug:'new-appliances'},
+          product.condition==='used'
+            ?{id:1,name:'Used Appliance',slug:'used-appliance'}
+            :product.condition==='scratch'
+              ?{id:1,name:'Scratch & Dent',slug:'scratch-and-dent'}
+              :{id:1,name:'New Appliance',slug:'new-appliance'},
           ...(product.brand?[{id:2,name:product.brand,slug:product.brand.toLowerCase().replace(/[^a-z0-9]+/g,'-')}]:[]),
           ...(product.appliance_category?[{id:3,name:product.appliance_category,slug:product.appliance_category.toLowerCase().replace(/[^a-z0-9]+/g,'-')}]:[])
         ];
