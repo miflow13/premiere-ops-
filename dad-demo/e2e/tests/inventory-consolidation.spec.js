@@ -120,7 +120,7 @@ test('one dirty-field update saves copy, prices and quantity and trusts Woo resp
     appliance_category:'Refrigerator'
   });
   expect(backend.products.get('NEW-1').categories.map(category=>category.name)).toEqual([
-    'Used Appliance',
+    'Used Appliances',
     'Whirlpool',
     'Refrigerator'
   ]);
