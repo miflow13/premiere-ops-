@@ -34,22 +34,18 @@ function miEnsureModal(){
           </label>
 
           <label class="mi-field">
-            <span>Brand</span>
-            <input id="miBrand" autocomplete="off" placeholder="Whirlpool">
+            <span>Brand <b>Required</b></span>
+            <input id="miBrand" autocomplete="off" placeholder="Whirlpool" required>
           </label>
 
           <label class="mi-field">
-            <span>Appliance category</span>
-            <input id="miItem" autocomplete="off" placeholder="Refrigerator">
+            <span>Appliance category <b>Required</b></span>
+            <input id="miItem" autocomplete="off" placeholder="Refrigerator" required>
           </label>
 
           <label class="mi-field">
-            <span>Condition category</span>
-            <select id="miCondition">
-              <option value="new">New Appliance</option>
-              <option value="used">Used Appliance</option>
-              <option value="scratch">Scratch & Dent</option>
-            </select>
+            <span>Inventory category</span>
+            <input value="New Appliances" readonly aria-label="Inventory category">
           </label>
 
           <label class="mi-field">
@@ -106,7 +102,6 @@ function openIndividualItem(){
   const form=modal.querySelector('#miForm');
   form.reset();
   modal.querySelector('#miQty').value='1';
-  modal.querySelector('#miCondition').value='new';
   modal.querySelector('#miError').textContent='';
   const notice=modal.querySelector('#miCurrentNotice');
   if(notice)notice.hidden=!Boolean(state?.units?.length);
@@ -146,8 +141,18 @@ async function miSubmit(event){
   }
 
   const brand=String(modal.querySelector('#miBrand').value||'').trim();
-  const item=String(modal.querySelector('#miItem').value||'').trim()||'Appliance';
-  const condition=String(modal.querySelector('#miCondition').value||'new').trim()||'new';
+  const item=String(modal.querySelector('#miItem').value||'').trim();
+  if(!brand){
+    error.textContent='Enter the appliance brand so WooCommerce can assign the brand category.';
+    modal.querySelector('#miBrand').focus();
+    return;
+  }
+  if(!item){
+    error.textContent='Enter the appliance category so WooCommerce can categorize the listing.';
+    modal.querySelector('#miItem').focus();
+    return;
+  }
+  const condition='new';
   const description=String(modal.querySelector('#miDescription').value||'').trim();
   const qty=Math.max(1,Math.min(50,Number(modal.querySelector('#miQty').value)||1));
   const msrp=miMoney(modal.querySelector('#miMsrp').value);
