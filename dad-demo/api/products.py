@@ -90,8 +90,9 @@ def product_view(item):
                 "name": category.get("name"),
                 "slug": category.get("slug") or "",
             })
-    brand = _product_attribute_value(item, "Brand")
-    appliance_category = _product_attribute_value(item, "Appliance Type")
+    taxonomy = infer_product_taxonomy(item)
+    brand = taxonomy["brand"] or _product_attribute_value(item, "Brand")
+    appliance_category = taxonomy["appliance_category"] or _product_attribute_value(item, "Appliance Type")
     return {
         "id": item.get("id"),
         "name": item.get("name") or "Untitled product",
@@ -106,6 +107,7 @@ def product_view(item):
         "stock_quantity": item.get("stock_quantity"),
         "manage_stock": bool(item.get("manage_stock")),
         "categories": categories,
+        "condition": taxonomy["condition"],
         "attributes": item.get("attributes") or [],
         "brand": brand,
         "appliance_category": appliance_category,
