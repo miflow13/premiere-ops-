@@ -16,6 +16,11 @@ import urllib.request
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from auth_guard import session_valid, listing_write_enabled as live_write_enabled
 from product_text import clean_product_title
+from woo_category_taxonomy import (
+    infer_product_taxonomy,
+    normalize_condition,
+    taxonomy_payload,
+)
 
 
 def html_description(description, features, specs, brand="", model="", item=""):
@@ -346,16 +351,16 @@ def premier_intake_managed(product):
 
 
 def repair_premier_categories(products_url, headers):
-    new_category = resolve_product_category(products_url, headers)
     checked = 0
     managed = 0
     moved = 0
     unchanged = 0
     errors = []
+    categories_url = products_url + "/categories"
 
     for page in range(1, 51):
         list_url = products_url + "?" + urllib.parse.urlencode(
-            {"status": "publish", "per_page": 100, "page": page}
+            {"status": "any", "per_page": 100, "page": page}
         )
         rows = request_json(list_url, headers, method="GET", timeout=15) or []
         if not rows:
@@ -367,32 +372,26 @@ def repair_premier_categories(products_url, headers):
                 continue
             managed += 1
 
-            categories = product.get("categories") or []
-            brand = (
-                product_attribute_value(product, "Brand")
-                or product_meta_value(product, "_premier_researched_brand")
+            inferred = infer_product_taxonomy(product)
+            desired = taxonomy_payload(
+                categories_url,
+                headers,
+                request_json,
+                condition=inferred["condition"] or "new",
+                brand=inferred["brand"],
+                appliance_category=inferred["appliance_category"],
             )
-            appliance_category = product_attribute_value(product, "Appliance Type")
-            if brand and appliance_category:
-                desired = required_premier_categories(
-                    products_url, headers, brand, appliance_category
-                )
-            else:
-                desired = new_appliances_category_payload(categories, new_category)
+            if not desired:
+                unchanged += 1
+                continue
+
             current_ids = {
                 int(category.get("id") or 0)
-                for category in categories
+                for category in (product.get("categories") or [])
                 if int(category.get("id") or 0)
             }
-            desired_ids = {category["id"] for category in desired}
-            has_new = new_category["id"] in current_ids
-            has_wrong_condition = any(
-                category_is_inventory_condition(category)
-                and int(category.get("id") or 0) != new_category["id"]
-                for category in categories
-            )
-
-            if current_ids == desired_ids and has_new and not has_wrong_condition:
+            desired_ids = {int(category.get("id") or 0) for category in desired}
+            if current_ids == desired_ids:
                 unchanged += 1
                 continue
 
@@ -405,6 +404,7 @@ def repair_premier_categories(products_url, headers):
                     }
                 )
                 continue
+
             try:
                 request_json(
                     f"{products_url}/{product_id}",
@@ -432,9 +432,7 @@ def repair_premier_categories(products_url, headers):
         "moved": moved,
         "unchanged": unchanged,
         "errors": errors,
-        "category": new_category,
     }
-
 
 def write_product_with_image_fallback(products_url, headers, product, existing_id=None):
     """Write safely, recovering from slow remote-image imports without duplicate creates."""
@@ -520,7 +518,8 @@ class handler(BaseHTTPRequestHandler):
             regular_price = data.get("regular_price")
             sale_price = data.get("sale_price")
             brand = str(data.get("brand") or "").strip()
-            item = str(data.get("item") or "").strip()
+            item = str(data.get("item") or data.get("appliance_category") or "").strip()
+            condition = normalize_condition(data.get("condition") or "new")
             source_url = str(data.get("source_url") or "").strip()
             confidence = str(data.get("confidence") or "").strip()
             features = data.get("features") or []
@@ -554,7 +553,7 @@ class handler(BaseHTTPRequestHandler):
                     {"key": "_premier_research_source", "value": source_url},
                     {"key": "_premier_research_confidence", "value": confidence},
                     {"key": "_premier_researched_brand", "value": brand},
-                    {"key": "_premier_listing_condition", "value": "new"},
+                    {"key": "_premier_listing_condition", "value": condition},
                 ],
             }
             if sale_price not in (None, ""):
@@ -625,11 +624,13 @@ class handler(BaseHTTPRequestHandler):
                 existing = request_json(lookup_url, headers, method="GET") or []
                 existing = [p for p in existing if str(p.get("sku") or "").strip().upper() == model.upper()]
 
-            product["categories"] = required_premier_categories(
-                products_url,
+            product["categories"] = taxonomy_payload(
+                products_url + "/categories",
                 headers,
-                brand,
-                item,
+                request_json,
+                condition=condition,
+                brand=brand,
+                appliance_category=item,
             )
 
             if existing:
