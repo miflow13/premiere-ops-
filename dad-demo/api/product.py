@@ -65,99 +65,6 @@ def request_json(url, headers, method="GET", payload=None, timeout=18):
         raise
 
 
-NEW_APPLIANCES_NAME = "New Appliances"
-NEW_APPLIANCES_SLUG = "new-appliances"
-
-
-def product_category_slug(value):
-    return re.sub(r"[^a-z0-9]+", "-", str(value or "").strip().lower()).strip("-")[:180]
-
-
-def product_attribute_value(product, name):
-    target = str(name or "").strip().lower()
-    for attribute in (product or {}).get("attributes") or []:
-        if str(attribute.get("name") or "").strip().lower() != target:
-            continue
-        options = attribute.get("options") or []
-        return str(options[0] if options else "").strip()
-    return ""
-
-
-def resolve_or_create_category(products_url, headers, name, slug="", create=True):
-    name = re.sub(r"\s+", " ", str(name or "").strip())
-    slug = product_category_slug(slug or name)
-    categories_url = products_url + "/categories"
-
-    lookup = categories_url + "?" + urllib.parse.urlencode({"slug": slug, "per_page": 100})
-    rows = request_json(lookup, headers, timeout=8) or []
-    category = next(
-        (row for row in rows if str(row.get("slug") or "").strip().lower() == slug),
-        None,
-    )
-
-    if not category and name:
-        lookup = categories_url + "?" + urllib.parse.urlencode({"search": name, "per_page": 100})
-        rows = request_json(lookup, headers, timeout=8) or []
-        category = next(
-            (row for row in rows if str(row.get("name") or "").strip().lower() == name.lower()),
-            None,
-        )
-
-    if not category and create and name:
-        category = request_json(
-            categories_url,
-            headers,
-            method="POST",
-            payload={"name": name, "slug": slug},
-            timeout=12,
-        ) or {}
-
-    category_id = int((category or {}).get("id") or 0)
-    if not category_id:
-        raise ProductUpdateError(400, f'WooCommerce category "{name}" could not be found.')
-    return {"id": category_id, "name": str(category.get("name") or name), "slug": str(category.get("slug") or slug)}
-
-
-def required_premier_categories(products_url, headers, brand, appliance_category):
-    brand = re.sub(r"\s+", " ", str(brand or "").strip())
-    appliance_category = re.sub(r"\s+", " ", str(appliance_category or "").strip())
-    if not brand:
-        raise ProductUpdateError(400, "Brand is required for Premier website categories.")
-    if not appliance_category or appliance_category.lower() == "appliance":
-        raise ProductUpdateError(400, "Appliance category is required for Premier website categories.")
-
-    rows = [
-        resolve_or_create_category(products_url, headers, NEW_APPLIANCES_NAME, NEW_APPLIANCES_SLUG, create=False),
-        resolve_or_create_category(products_url, headers, brand, create=True),
-        resolve_or_create_category(products_url, headers, appliance_category, create=True),
-    ]
-    result = []
-    seen = set()
-    for category in rows:
-        if category["id"] in seen:
-            continue
-        result.append({"id": category["id"]})
-        seen.add(category["id"])
-    return result
-
-
-def taxonomy_attributes(existing, brand, appliance_category):
-    rows = []
-    replaced = {"brand", "appliance type"}
-    for attribute in (existing or {}).get("attributes") or []:
-        name = str(attribute.get("name") or "").strip()
-        if name.lower() in replaced:
-            continue
-        clean = dict(attribute)
-        clean.pop("id", None)
-        rows.append(clean)
-    rows.extend([
-        {"name": "Brand", "visible": True, "variation": False, "options": [brand]},
-        {"name": "Appliance Type", "visible": True, "variation": False, "options": [appliance_category]},
-    ])
-    return rows
-
-
 def strip_html(value):
     text = str(value or "")
     for _ in range(2):
@@ -217,8 +124,9 @@ def product_view(item):
                 "name": category.get("name"),
                 "slug": category.get("slug") or "",
             })
-    brand = product_attribute_value(item, "Brand")
-    appliance_category = product_attribute_value(item, "Appliance Type")
+    taxonomy = infer_product_taxonomy(item)
+    brand = taxonomy["brand"]
+    appliance_category = taxonomy["appliance_category"]
     return {
         "id": item.get("id"),
         "name": item.get("name") or "Untitled product",
@@ -377,21 +285,33 @@ class handler(BaseHTTPRequestHandler):
             update = build_update(data, existing)
 
             if "brand" in data or "appliance_category" in data:
+                inferred = infer_product_taxonomy(existing)
                 brand = str(
-                    data.get("brand")
-                    if "brand" in data
-                    else product_attribute_value(existing, "Brand")
+                    data.get("brand") if "brand" in data else inferred["brand"]
                 ).strip()
                 appliance_category = str(
                     data.get("appliance_category")
                     if "appliance_category" in data
-                    else product_attribute_value(existing, "Appliance Type")
+                    else inferred["appliance_category"]
                 ).strip()
-                update["categories"] = required_premier_categories(
-                    products_url, headers, brand, appliance_category
+                if not brand:
+                    raise ProductUpdateError(
+                        400, "Brand is required for Premier website categories."
+                    )
+                if not appliance_category or appliance_category.lower() == "appliance":
+                    raise ProductUpdateError(
+                        400, "Appliance category is required for Premier website categories."
+                    )
+                update["categories"] = taxonomy_payload(
+                    products_url + "/categories",
+                    headers,
+                    request_json,
+                    condition="new",
+                    brand=brand,
+                    appliance_category=appliance_category,
                 )
-                update["attributes"] = taxonomy_attributes(
-                    existing, brand, appliance_category
+                update["attributes"] = merge_taxonomy_attributes(
+                    existing, brand=brand, appliance_category=appliance_category
                 )
 
             if not update:
