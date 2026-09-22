@@ -17,7 +17,6 @@ from product_text import clean_product_title, clean_product_description
 from woo_category_taxonomy import (
     infer_product_taxonomy,
     merge_taxonomy_attributes,
-    normalize_condition,
     taxonomy_payload,
 )
 
@@ -275,7 +274,6 @@ class handler(BaseHTTPRequestHandler):
             needs_existing = (
                 "description" in data
                 or "stock_quantity" in data
-                or "condition" in data
                 or "brand" in data
                 or "appliance_category" in data
             )
@@ -307,14 +305,9 @@ class handler(BaseHTTPRequestHandler):
 
             update = build_update(data, existing)
 
-            if any(
-                key in data
-                for key in ("condition", "brand", "appliance_category")
-            ):
+            if "brand" in data or "appliance_category" in data:
                 inferred = infer_product_taxonomy(existing)
-                condition = normalize_condition(
-                    data.get("condition", inferred["condition"] or "new")
-                )
+                condition = "new"
                 brand = str(
                     data.get("brand") if "brand" in data else inferred["brand"]
                 ).strip()
