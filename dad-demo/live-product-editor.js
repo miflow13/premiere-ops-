@@ -20,6 +20,8 @@ function lpeDraft(product){
     lpeDrafts.set(id,{
       name:String(product.name||''),
       description:String(product.overview||''),
+      brand:String(product.brand||''),
+      applianceCategory:String(product.appliance_category||''),
       regularPrice:String(product.regular_price??''),
       salePrice:String(product.sale_price??''),
       quantity:product.stock_quantity===null||product.stock_quantity===undefined?'':String(product.stock_quantity),
@@ -276,10 +278,16 @@ function lpeImageMarkup(image,index){
 function lpeEditorMarkup(product){
   const draft=lpeDraft(product),canWrite=lpeWriteReady();
   return `<details class="lpe-editor">
-    <summary><span>Edit listing</span><small>Title · description · quantity · prices · photos</small><b>＋</b></summary>
+    <summary><span>Edit listing</span><small>Title · categories · description · quantity · prices · photos</small><b>＋</b></summary>
     <div class="lpe-body">
       <div class="lpe-fields">
         <label><span>Website title</span><input class="lpe-title" value="${escAttr(draft.name)}" ${canWrite?'':'readonly'}></label>
+        <div class="lpe-commerce-fields lpe-taxonomy-fields">
+          <label><span>Brand category</span><input class="lpe-brand" value="${escAttr(draft.brand)}" ${canWrite?'':'readonly'} placeholder="Whirlpool"></label>
+          <label><span>Appliance category</span><input class="lpe-appliance-category" value="${escAttr(draft.applianceCategory)}" ${canWrite?'':'readonly'} placeholder="Refrigerator"></label>
+          <label><span>Inventory category</span><input value="New Appliances" readonly aria-label="Inventory category"></label>
+        </div>
+        <div class="note"><strong>WooCommerce categories:</strong> Premier keeps every managed listing in New Appliances and also syncs its brand and appliance category.</div>
         <label><span>Description</span><textarea class="lpe-description" rows="5" ${canWrite?'':'readonly'} placeholder="Add a customer-facing product description">${escapeHtml(draft.description)}</textarea></label>
         <div class="lpe-description-actions">
           <button type="button" class="btn secondary lpe-autofill-description" ${canWrite?'':'disabled'}>✨ Find Description</button>
@@ -330,8 +338,11 @@ function lpeQuantityValue(value){
 function lpeUpdatePayload(product,draft){
   const payload={product_id:product.id,model:product.sku||''};
   const name=draft.name.trim(),description=draft.description.trim();
+  const brand=draft.brand.trim(),applianceCategory=draft.applianceCategory.trim();
   if(name!==String(product.name||'').trim())payload.name=name;
   if(description!==String(product.overview||'').trim())payload.description=description;
+  if(brand!==String(product.brand||'').trim())payload.brand=brand;
+  if(applianceCategory!==String(product.appliance_category||'').trim())payload.appliance_category=applianceCategory;
   const regular=lpePriceValue(draft.regularPrice,'retail price'),sale=lpePriceValue(draft.salePrice,'Premier price');
   if(regular!==String(product.regular_price??'').trim())payload.regular_price=regular;
   if(sale!==String(product.sale_price??'').trim())payload.sale_price=sale;
@@ -345,12 +356,14 @@ function lpeUpdatePayload(product,draft){
 function lpeWireEditor(row,product){
   const editor=row.querySelector('.lpe-editor');if(!editor)return;
   const draft=lpeDraft(product);
-  const title=editor.querySelector('.lpe-title'),description=editor.querySelector('.lpe-description'),regular=editor.querySelector('.lpe-regular'),sale=editor.querySelector('.lpe-sale'),quantity=editor.querySelector('.lpe-quantity'),status=editor.querySelector('.lpe-save-status');
+  const title=editor.querySelector('.lpe-title'),description=editor.querySelector('.lpe-description'),brand=editor.querySelector('.lpe-brand'),applianceCategory=editor.querySelector('.lpe-appliance-category'),regular=editor.querySelector('.lpe-regular'),sale=editor.querySelector('.lpe-sale'),quantity=editor.querySelector('.lpe-quantity'),status=editor.querySelector('.lpe-save-status');
   const productId=Number(product.id);
   editor.open=lpeOpenEditors.has(productId);
   editor.addEventListener('toggle',()=>{if(editor.open)lpeOpenEditors.add(productId);else lpeOpenEditors.delete(productId);});
   title?.addEventListener('input',()=>{draft.name=title.value;lpeMarkDirty(product.id);});
   description?.addEventListener('input',()=>{draft.description=description.value;lpeMarkDirty(product.id);});
+  brand?.addEventListener('input',()=>{draft.brand=brand.value;lpeMarkDirty(product.id);});
+  applianceCategory?.addEventListener('input',()=>{draft.applianceCategory=applianceCategory.value;lpeMarkDirty(product.id);});
   regular?.addEventListener('input',()=>{draft.regularPrice=regular.value;lpeMarkDirty(product.id);});
   sale?.addEventListener('input',()=>{draft.salePrice=sale.value;lpeMarkDirty(product.id);});
   quantity?.addEventListener('input',()=>{draft.quantity=quantity.value;lpeMarkDirty(product.id);});
