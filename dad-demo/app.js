@@ -214,7 +214,8 @@ async function readManifest(file){
   const headers=(rows[headerRow]||[]).map(v=>String(v??'').trim());
   const modelI=layout.modelI>=0?layout.modelI:headerIndex(headers,['Model#','Model','Model Number','Mfr Model','Manufacturer Model','Model No','Model No.','SKU']);
   const brandI=headerIndex(headers,['Brand','Manufacturer','Mfr','MFG','Make','Manufacturer Name']);
-  const itemI=headerIndex(headers,['Item','Category','Type','Product Type','Appliance']);
+  const categoryI=headerIndex(headers,['Appliance Category','Product Category','Category']);
+  const itemI=headerIndex(headers,['Item','Appliance Type','Type','Product Type','Appliance']);
   const descI=headerIndex(headers,['Description','Desc','Product Description','Item Description']);
   const msrpI=headerIndex(headers,['MSRP','Retail','Retail Price','List Price']);
   const costI=headerIndex(headers,['YOUR COST','Your Cost','Cost','Unit Cost','Dealer Cost']);
@@ -231,7 +232,10 @@ async function readManifest(file){
       continue;
     }
     const brand=brandI>=0?String(row[brandI]??'').trim():'';
-    const item=itemI>=0?String(row[itemI]??'').trim():'';
+    const rawCategory=categoryI>=0?String(row[categoryI]??'').trim():'';
+    const rawItem=itemI>=0?String(row[itemI]??'').trim():'';
+    const categoryLooksLikeCondition=/^(?:new|used|scratch(?:\s*(?:&|and)\s*)?dent)(?:\s+appliances?)?$/i.test(rawCategory);
+    const item=(rawCategory&&!categoryLooksLikeCondition?rawCategory:rawItem).trim();
     const description=descI>=0?String(row[descI]??'').trim():'';
     const msrp=msrpI>=0?parseMoney(row[msrpI]):null;
     const cost=costI>=0?parseMoney(row[costI]):null;
