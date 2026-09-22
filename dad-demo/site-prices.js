@@ -135,6 +135,43 @@ async function loadInventoryProducts({status='publish',force=false}={}){
   return inventoryStoreState.pending;
 }
 
+let inventoryCategoryRepairStarted=false;
+let inventoryCategoryRepairComplete=false;
+
+async function repairPremierManagedCategories(){
+  if(inventoryCategoryRepairComplete||inventoryCategoryRepairStarted)return null;
+  if(inventoryStoreState.source!=='woocommerce-api'||!inventoryStoreState.writable)return null;
+  if(!window.PREMIER_SESSION_AUTHENTICATED)return null;
+  inventoryCategoryRepairStarted=true;
+  try{
+    const response=await fetch('/api/woo',{
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({action:'repair_managed_categories'})
+    });
+    let result={};
+    try{result=await response.json();}catch{}
+    if(!response.ok||result.error)throw new Error(result.error||('Category repair failed ('+response.status+')'));
+    inventoryCategoryRepairComplete=true;
+    const repaired=Number(result.repaired)||0;
+    if(repaired>0){
+      inventoryStoreState.loadedAt.clear();
+      await loadInventoryProducts({status:'publish',force:true});
+      window.premierRuntime?.emit('inventory:categories:repaired',{repaired,checked:Number(result.checked)||0});
+    }
+    return result;
+  }catch(error){
+    inventoryCategoryRepairStarted=false;
+    console.warn('Premier category repair could not complete',error);
+    return null;
+  }
+}
+
+window.premierRuntime?.on('inventory:load:after',({status,error})=>{
+  if(error||status!=='publish')return;
+  setTimeout(()=>repairPremierManagedCategories(),0);
+});
+
 window.inventoryStoreState=inventoryStoreState;
 window.inventoryIndexProducts=inventoryIndexProducts;
 window.inventoryProducts=inventoryProducts;
