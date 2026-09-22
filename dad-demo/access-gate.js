@@ -27,7 +27,6 @@ const premierAppScripts=[
   './photo-flow-v2.js',
   './manual-item.js',
   './write-auth.js',
-  './category-repair.js',
   './inventory-browser.js',
   './dashboard-v2.js',
   './startup-splash.js'
