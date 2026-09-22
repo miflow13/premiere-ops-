@@ -281,6 +281,197 @@ def product_by_sku(products_url, headers, sku, timeout=4):
     return exact[0] if exact else None
 
 
+
+NEW_APPLIANCES_SLUG = "new-appliances"
+NEW_APPLIANCES_NAME = "New Appliances"
+_CATEGORY_CACHE = {}
+
+
+def resolve_product_category(products_url, headers, slug=NEW_APPLIANCES_SLUG, name=NEW_APPLIANCES_NAME):
+    cache_key = (products_url, slug)
+    cached = _CATEGORY_CACHE.get(cache_key)
+    if cached:
+        return cached
+
+    categories_url = products_url + "/categories"
+    lookup_url = categories_url + "?" + urllib.parse.urlencode(
+        {"slug": slug, "per_page": 100}
+    )
+    rows = request_json(lookup_url, headers, method="GET", timeout=8) or []
+    category = next(
+        (
+            row
+            for row in rows
+            if str(row.get("slug") or "").strip().lower() == slug.lower()
+        ),
+        None,
+    )
+
+    if not category:
+        lookup_url = categories_url + "?" + urllib.parse.urlencode(
+            {"search": name, "per_page": 100}
+        )
+        rows = request_json(lookup_url, headers, method="GET", timeout=8) or []
+        category = next(
+            (
+                row
+                for row in rows
+                if str(row.get("name") or "").strip().lower() == name.lower()
+            ),
+            None,
+        )
+
+    category_id = int((category or {}).get("id") or 0)
+    if not category_id:
+        raise RuntimeError(
+            f'WooCommerce category "{name}" ({slug}) could not be found.'
+        )
+
+    resolved = {
+        "id": category_id,
+        "name": str(category.get("name") or name),
+        "slug": str(category.get("slug") or slug),
+    }
+    _CATEGORY_CACHE[cache_key] = resolved
+    return resolved
+
+
+def category_is_inventory_condition(category):
+    slug = str((category or {}).get("slug") or "").strip().lower()
+    name = re.sub(
+        r"\s+",
+        " ",
+        str((category or {}).get("name") or "").strip().lower(),
+    )
+    if slug in {
+        "new-appliances",
+        "used-appliances",
+        "scratch-and-dent-appliances",
+        "scratch-dent-appliances",
+    }:
+        return True
+    return name in {
+        "new appliance",
+        "new appliances",
+        "used appliance",
+        "used appliances",
+        "scratch & dent",
+        "scratch & dent appliance",
+        "scratch & dent appliances",
+        "scratch and dent",
+        "scratch and dent appliance",
+        "scratch and dent appliances",
+    }
+
+
+def new_appliances_category_payload(existing_categories, new_category):
+    rows = []
+    seen = set()
+    for category in existing_categories or []:
+        if category_is_inventory_condition(category):
+            continue
+        category_id = int((category or {}).get("id") or 0)
+        if category_id and category_id not in seen:
+            rows.append({"id": category_id})
+            seen.add(category_id)
+    if new_category["id"] not in seen:
+        rows.append({"id": new_category["id"]})
+    return rows
+
+
+def premier_intake_managed(product):
+    for row in (product or {}).get("meta_data") or []:
+        if str(row.get("key") or "") != "_premier_intake_managed":
+            continue
+        return str(row.get("value") or "").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+        }
+    return False
+
+
+def repair_premier_categories(products_url, headers):
+    new_category = resolve_product_category(products_url, headers)
+    checked = 0
+    managed = 0
+    moved = 0
+    unchanged = 0
+    errors = []
+
+    for page in range(1, 51):
+        list_url = products_url + "?" + urllib.parse.urlencode(
+            {"status": "publish", "per_page": 100, "page": page}
+        )
+        rows = request_json(list_url, headers, method="GET", timeout=15) or []
+        if not rows:
+            break
+
+        for product in rows:
+            checked += 1
+            if not premier_intake_managed(product):
+                continue
+            managed += 1
+
+            categories = product.get("categories") or []
+            desired = new_appliances_category_payload(categories, new_category)
+            current_ids = {
+                int(category.get("id") or 0)
+                for category in categories
+                if int(category.get("id") or 0)
+            }
+            desired_ids = {category["id"] for category in desired}
+            has_new = new_category["id"] in current_ids
+            has_wrong_condition = any(
+                category_is_inventory_condition(category)
+                and int(category.get("id") or 0) != new_category["id"]
+                for category in categories
+            )
+
+            if current_ids == desired_ids and has_new and not has_wrong_condition:
+                unchanged += 1
+                continue
+
+            product_id = int(product.get("id") or 0)
+            if not product_id:
+                errors.append(
+                    {
+                        "sku": str(product.get("sku") or ""),
+                        "error": "Missing WooCommerce product id",
+                    }
+                )
+                continue
+            try:
+                request_json(
+                    f"{products_url}/{product_id}",
+                    headers,
+                    method="PUT",
+                    payload={"categories": desired},
+                    timeout=15,
+                )
+                moved += 1
+            except Exception as exc:
+                errors.append(
+                    {
+                        "id": product_id,
+                        "sku": str(product.get("sku") or ""),
+                        "error": str(exc),
+                    }
+                )
+
+        if len(rows) < 100:
+            break
+
+    return {
+        "checked": checked,
+        "managed": managed,
+        "moved": moved,
+        "unchanged": unchanged,
+        "errors": errors,
+        "category": new_category,
+    }
+
+
 def write_product_with_image_fallback(products_url, headers, product, existing_id=None):
     """Write safely, recovering from slow remote-image imports without duplicate creates."""
     method = "PUT" if existing_id else "POST"
@@ -357,6 +548,7 @@ class handler(BaseHTTPRequestHandler):
             ck = os.getenv("WC_CONSUMER_KEY", "")
             cs = os.getenv("WC_CONSUMER_SECRET", "")
             live_writes_allowed = live_write_enabled()
+            action = str(data.get("action") or "").strip().lower()
 
             model = str(data.get("model") or "").strip()
             requested_status = str(data.get("status") or "draft").lower()
@@ -398,6 +590,7 @@ class handler(BaseHTTPRequestHandler):
                     {"key": "_premier_research_source", "value": source_url},
                     {"key": "_premier_research_confidence", "value": confidence},
                     {"key": "_premier_researched_brand", "value": brand},
+                    {"key": "_premier_listing_condition", "value": "new"},
                 ],
             }
             if sale_price not in (None, ""):
