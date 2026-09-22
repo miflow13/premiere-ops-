@@ -191,6 +191,9 @@ class MockPremierBackend{
 
     if(url.pathname==='/api/woo'&&method==='POST'){
       const body=JSON.parse(request.postData()||'{}');
+      if(body.action==='repair_categories'){
+        return json(route,200,{live:true,action:'repair_categories',checked:this.products.size,managed:0,moved:0,unchanged:0,errors:[],category:{id:1,name:'New Appliances',slug:'new-appliances'}});
+      }
       const sku=String(body.model||'').toUpperCase();
       this.wooCalls.push(structuredClone(body));
       let product=this.products.get(sku);
@@ -207,6 +210,7 @@ class MockPremierBackend{
         status:'publish',
         images:(body.images||[]).filter(Boolean),
         stock_quantity:Number(body.quantity)||1,
+        categories:[{id:1,name:'New Appliances',slug:'new-appliances'}],
         permalink:`https://store.test/product/${sku.toLowerCase()}`
       };
       this.products.set(sku,product);
