@@ -341,8 +341,6 @@ function lpeUpdatePayload(product,draft){
   const brand=draft.brand.trim(),applianceCategory=draft.applianceCategory.trim();
   if(name!==String(product.name||'').trim())payload.name=name;
   if(description!==String(product.overview||'').trim())payload.description=description;
-  if(brand!==String(product.brand||'').trim())payload.brand=brand;
-  if(applianceCategory!==String(product.appliance_category||'').trim())payload.appliance_category=applianceCategory;
   const regular=lpePriceValue(draft.regularPrice,'retail price'),sale=lpePriceValue(draft.salePrice,'Premier price');
   if(regular!==String(product.regular_price??'').trim())payload.regular_price=regular;
   if(sale!==String(product.sale_price??'').trim())payload.sale_price=sale;
@@ -356,14 +354,12 @@ function lpeUpdatePayload(product,draft){
 function lpeWireEditor(row,product){
   const editor=row.querySelector('.lpe-editor');if(!editor)return;
   const draft=lpeDraft(product);
-  const title=editor.querySelector('.lpe-title'),description=editor.querySelector('.lpe-description'),brand=editor.querySelector('.lpe-brand'),applianceCategory=editor.querySelector('.lpe-appliance-category'),regular=editor.querySelector('.lpe-regular'),sale=editor.querySelector('.lpe-sale'),quantity=editor.querySelector('.lpe-quantity'),status=editor.querySelector('.lpe-save-status');
+  const title=editor.querySelector('.lpe-title'),description=editor.querySelector('.lpe-description'),condition=editor.querySelector('.lpe-condition'),brand=editor.querySelector('.lpe-brand'),applianceCategory=editor.querySelector('.lpe-appliance-category'),regular=editor.querySelector('.lpe-regular'),sale=editor.querySelector('.lpe-sale'),quantity=editor.querySelector('.lpe-quantity'),status=editor.querySelector('.lpe-save-status');
   const productId=Number(product.id);
   editor.open=lpeOpenEditors.has(productId);
   editor.addEventListener('toggle',()=>{if(editor.open)lpeOpenEditors.add(productId);else lpeOpenEditors.delete(productId);});
   title?.addEventListener('input',()=>{draft.name=title.value;lpeMarkDirty(product.id);});
   description?.addEventListener('input',()=>{draft.description=description.value;lpeMarkDirty(product.id);});
-  brand?.addEventListener('input',()=>{draft.brand=brand.value;lpeMarkDirty(product.id);});
-  applianceCategory?.addEventListener('input',()=>{draft.applianceCategory=applianceCategory.value;lpeMarkDirty(product.id);});
   regular?.addEventListener('input',()=>{draft.regularPrice=regular.value;lpeMarkDirty(product.id);});
   sale?.addEventListener('input',()=>{draft.salePrice=sale.value;lpeMarkDirty(product.id);});
   quantity?.addEventListener('input',()=>{draft.quantity=quantity.value;lpeMarkDirty(product.id);});
