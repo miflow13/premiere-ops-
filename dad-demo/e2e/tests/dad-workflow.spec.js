@@ -104,6 +104,11 @@ test('Dad happy path: manifest to WooCommerce to closed documentation record',as
   expect(liveProduct.name).toContain('Whirlpool WRT518SZFM');
   expect(liveProduct.name).not.toMatch(/Plesser|AJ Madison|Home Depot|Lowes|Best Buy/i);
   expect(liveProduct.description.length).toBeGreaterThan(40);
+  expect(liveProduct.categories.map(category=>category.name)).toEqual([
+    'New Appliances',
+    'Whirlpool',
+    'Refrigerator'
+  ]);
   expect(backend.wooCalls).toHaveLength(1);
 
   await page.locator('.mh-open').click();
@@ -120,12 +125,22 @@ test('Dad happy path: manifest to WooCommerce to closed documentation record',as
 
   const editor=page.locator('.lpe-editor');
   await editor.locator('summary').click();
+  await expect(editor.locator('.lpe-brand')).toHaveValue('Whirlpool');
+  await expect(editor.locator('.lpe-appliance-category')).toHaveValue('Refrigerator');
+  await expect(editor.locator('input[aria-label="Inventory category"]')).toHaveValue('New Appliances');
   await editor.locator('.lpe-title').fill('Whirlpool WRT518SZFM Top Freezer Refrigerator');
+  await editor.locator('.lpe-brand').fill('Whirlpool Test');
+  await editor.locator('.lpe-appliance-category').fill('Top Freezer Refrigerator');
   await editor.locator('.lpe-description').fill('Updated customer-facing description for the exact Whirlpool WRT518SZFM refrigerator.');
   await editor.locator('.lpe-save').click();
   await expect(page.locator('#toast')).toContainText('Listing updated');
 
   expect(backend.products.get('WRT518SZFM').name).toBe('Whirlpool WRT518SZFM Top Freezer Refrigerator');
+  expect(backend.products.get('WRT518SZFM').categories.map(category=>category.name)).toEqual([
+    'New Appliances',
+    'Whirlpool Test',
+    'Top Freezer Refrigerator'
+  ]);
   expect(await page.evaluate(()=>state)).toBeNull();
   expect([...backend.shipments.values()][0]?.snapshot?.status).toBe('Complete');
 
@@ -184,6 +199,8 @@ test('History separates individual items from shipment manifests',async({browser
 
   await waitForApp(page);
   await page.locator('#dv2Actions [data-action="manual-item"]').click();
+  await expect(page.locator('#miCondition')).toHaveCount(0);
+  await expect(page.locator('#miModal input[aria-label="Inventory category"]')).toHaveValue('New Appliances');
   await page.locator('#miModel').fill('WRT518SZFM');
   await page.locator('#miBrand').fill('Whirlpool');
   await page.locator('#miItem').fill('Refrigerator');
