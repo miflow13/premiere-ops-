@@ -172,6 +172,18 @@ window.premierRuntime?.on('inventory:load:after',({status,error})=>{
   setTimeout(()=>repairPremierManagedCategories(),0);
 });
 
+window.premierRuntime?.on('app:ready',()=>{
+  if(!window.PREMIER_SESSION_AUTHENTICATED)return;
+  setTimeout(async()=>{
+    try{
+      await loadInventoryProducts({status:'publish',force:true});
+      await repairPremierManagedCategories();
+    }catch(error){
+      console.warn('Premier startup category repair deferred',error);
+    }
+  },0);
+});
+
 window.inventoryStoreState=inventoryStoreState;
 window.inventoryIndexProducts=inventoryIndexProducts;
 window.inventoryProducts=inventoryProducts;
