@@ -146,6 +146,7 @@ def product_view(item):
         "stock_quantity": item.get("stock_quantity"),
         "manage_stock": bool(item.get("manage_stock")),
         "categories": categories,
+        "condition": taxonomy["condition"],
         "attributes": item.get("attributes") or [],
         "brand": brand,
         "appliance_category": appliance_category,
