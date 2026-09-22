@@ -206,6 +206,31 @@ class AuthBoundaryTests(unittest.TestCase):
         self.assertTrue(writes[0][0].endswith("/101"))
         self.assertEqual(writes[0][1]["categories"], [{"id": 1}])
 
+
+    def test_new_appliances_payload_replaces_used_condition_category(self):
+        new_category = {"id": 11, "name": "New Appliances", "slug": "new-appliances"}
+        existing = [
+            {"id": 22, "name": "Used Appliances", "slug": "used-appliances"},
+            {"id": 33, "name": "Refrigerators", "slug": "refrigerators"},
+        ]
+        self.assertEqual(
+            woo.new_appliances_category_payload(existing, new_category),
+            [{"id": 33}, {"id": 11}],
+        )
+
+    def test_premier_managed_marker_is_required_for_bulk_category_repair(self):
+        self.assertTrue(
+            woo.premier_intake_managed(
+                {"meta_data": [{"key": "_premier_intake_managed", "value": "1"}]}
+            )
+        )
+        self.assertFalse(
+            woo.premier_intake_managed(
+                {"meta_data": [{"key": "_premier_intake_managed", "value": "0"}]}
+            )
+        )
+        self.assertFalse(woo.premier_intake_managed({"meta_data": []}))
+
     def test_listing_edits_respect_wc_write_flag(self):
         env = {
             "VERCEL_ENV": "production",
