@@ -225,10 +225,10 @@ class MockPremierBackend{
         appliance_category:String(body.item||body.appliance_category||'').trim(),
         categories:[
           String(body.condition||'new')==='used'
-            ?{id:1,name:'Used Appliance',slug:'used-appliance'}
+            ?{id:1,name:'Used Appliances',slug:'used-appliances'}
             :String(body.condition||'new')==='scratch'
               ?{id:1,name:'Scratch & Dent',slug:'scratch-and-dent'}
-              :{id:1,name:'New Appliance',slug:'new-appliance'},
+              :{id:1,name:'New Appliances',slug:'new-appliances'},
           ...(body.brand?[{id:2,name:String(body.brand).trim(),slug:String(body.brand).trim().toLowerCase().replace(/[^a-z0-9]+/g,'-')}]:[]),
           ...((body.item||body.appliance_category)?[{id:3,name:String(body.item||body.appliance_category).trim(),slug:String(body.item||body.appliance_category).trim().toLowerCase().replace(/[^a-z0-9]+/g,'-')}]:[])
         ],
