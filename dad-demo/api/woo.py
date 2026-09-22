@@ -18,6 +18,116 @@ from auth_guard import session_valid, listing_write_enabled as live_write_enable
 from product_text import clean_product_title
 
 
+NEW_APPLIANCE_CATEGORY = {"name": "New Appliances", "slug": "new-appliances"}
+PREMIER_CONDITION_CATEGORY_NAMES = {
+    "new appliances",
+    "used appliances",
+    "scratch & dent",
+    "scratch & dent appliances",
+}
+PREMIER_CONDITION_CATEGORY_SLUGS = {
+    "new-appliances",
+    "used-appliances",
+    "scratch-and-dent-appliances",
+}
+
+
+def category_by_slug(categories_url, headers, slug):
+    lookup_url = categories_url + "?" + urllib.parse.urlencode(
+        {"slug": slug, "per_page": 100}
+    )
+    rows = request_json(lookup_url, headers, method="GET", timeout=8) or []
+    return next(
+        (row for row in rows if str(row.get("slug") or "").strip().lower() == slug),
+        rows[0] if rows else None,
+    )
+
+
+def apply_new_appliance_category(product, existing_product, category_id):
+    preserved = []
+    for category in (existing_product or {}).get("categories") or []:
+        name = str(category.get("name") or "").strip().lower()
+        slug = str(category.get("slug") or "").strip().lower()
+        if name in PREMIER_CONDITION_CATEGORY_NAMES or slug in PREMIER_CONDITION_CATEGORY_SLUGS:
+            continue
+        current_id = category.get("id")
+        if current_id:
+            preserved.append({"id": current_id})
+    product["categories"] = preserved + [{"id": category_id}]
+    return product
+
+
+def is_premier_managed_product(product):
+    for item in product.get("meta_data") or []:
+        if str(item.get("key") or "") != "_premier_intake_managed":
+            continue
+        return str(item.get("value") or "").strip().lower() in {"1", "true", "yes"}
+    return False
+
+
+def product_has_condition_category(product, names=None, slugs=None):
+    names = {str(value).lower() for value in (names or set())}
+    slugs = {str(value).lower() for value in (slugs or set())}
+    for category in product.get("categories") or []:
+        name = str(category.get("name") or "").strip().lower()
+        slug = str(category.get("slug") or "").strip().lower()
+        if name in names or slug in slugs:
+            return True
+    return False
+
+
+def repair_premier_categories(products_url, categories_url, headers):
+    category = category_by_slug(categories_url, headers, NEW_APPLIANCE_CATEGORY["slug"])
+    if not category or not category.get("id"):
+        raise RuntimeError('WooCommerce category "New Appliances" was not found.')
+    category_id = category["id"]
+    page = 1
+    checked = 0
+    repaired = []
+    while page <= 20:
+        list_url = products_url + "?" + urllib.parse.urlencode(
+            {"per_page": 100, "page": page, "status": "any"}
+        )
+        rows = request_json(list_url, headers, method="GET", timeout=15) or []
+        if not rows:
+            break
+        for existing in rows:
+            checked += 1
+            if not is_premier_managed_product(existing):
+                continue
+            wrong_condition = product_has_condition_category(
+                existing,
+                names={"used appliances", "scratch & dent", "scratch & dent appliances"},
+                slugs={"used-appliances", "scratch-and-dent-appliances"},
+            )
+            already_new = product_has_condition_category(
+                existing,
+                names={"new appliances"},
+                slugs={"new-appliances"},
+            )
+            if already_new and not wrong_condition:
+                continue
+            payload = {}
+            apply_new_appliance_category(payload, existing, category_id)
+            product_id = existing.get("id")
+            if not product_id:
+                continue
+            request_json(
+                f"{products_url}/{product_id}",
+                headers,
+                method="PUT",
+                payload=payload,
+                timeout=12,
+            )
+            repaired.append(
+                {"id": product_id, "sku": str(existing.get("sku") or "").strip()}
+            )
+        if len(rows) < 100:
+            break
+        page += 1
+    return {"checked": checked, "repaired": repaired}
+
+
 def html_description(description, features, specs, brand="", model="", item=""):
     parts = []
 
@@ -339,11 +449,39 @@ class handler(BaseHTTPRequestHandler):
 
             headers = auth_headers(ck, cs)
             products_url = base + "/wp-json/wc/v3/products"
+            categories_url = base + "/wp-json/wc/v3/products/categories"
+
+            if str(data.get("action") or "").strip().lower() == "repair_managed_categories":
+                repair = repair_premier_categories(products_url, categories_url, headers)
+                return self._json(
+                    200,
+                    {
+                        "live": True,
+                        "repaired": len(repair["repaired"]),
+                        "checked": repair["checked"],
+                        "products": repair["repaired"],
+                        "category": NEW_APPLIANCE_CATEGORY["name"],
+                    },
+                )
+
             existing = []
             if model:
                 lookup_url = products_url + "?" + urllib.parse.urlencode({"sku": model, "per_page": 20})
                 existing = request_json(lookup_url, headers, method="GET") or []
                 existing = [p for p in existing if str(p.get("sku") or "").strip().upper() == model.upper()]
+
+            new_category = category_by_slug(
+                categories_url,
+                headers,
+                NEW_APPLIANCE_CATEGORY["slug"],
+            )
+            if not new_category or not new_category.get("id"):
+                raise RuntimeError('WooCommerce category "New Appliances" was not found.')
+            apply_new_appliance_category(
+                product,
+                existing[0] if existing else None,
+                new_category["id"],
+            )
 
             if existing:
                 product_id = existing[0].get("id")
