@@ -237,7 +237,7 @@ async function readManifest(file){
     const cost=costI>=0?parseMoney(row[costI]):null;
     units.push({
       unitId:`PRI-${String(units.length+1).padStart(6,'0')}`,
-      sourceRow:r+1,model,brand:brand||'',item:item||'Appliance',description:description||'',
+      sourceRow:r+1,model,brand:brand||'',item:item||'Appliance',condition:'new',description:description||'',
       msrp,cost,retail:null,premier:null,photos:{front:false,tag:false,damage:false}
     });
   }
