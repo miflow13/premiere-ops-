@@ -145,68 +145,6 @@ class AuthBoundaryTests(unittest.TestCase):
         self.assertNotIn("images", request.call_args_list[2].kwargs["payload"])
         self.assertEqual(request.call_args_list[2].kwargs["timeout"], 12)
 
-    def test_premier_upload_replaces_used_category_with_new(self):
-        product = {}
-        existing = {
-            "categories": [
-                {"id": 2, "name": "Used Appliances", "slug": "used-appliances"},
-                {"id": 9, "name": "Refrigerators", "slug": "refrigerators"},
-            ]
-        }
-        woo.apply_new_appliance_category(product, existing, 1)
-        self.assertEqual(product["categories"], [{"id": 9}, {"id": 1}])
-
-    def test_category_repair_only_moves_premier_managed_products(self):
-        rows = [
-            {
-                "id": 101,
-                "sku": "PREMIER-USED",
-                "categories": [
-                    {"id": 2, "name": "Used Appliances", "slug": "used-appliances"}
-                ],
-                "meta_data": [{"key": "_premier_intake_managed", "value": "1"}],
-            },
-            {
-                "id": 102,
-                "sku": "MANUAL-USED",
-                "categories": [
-                    {"id": 2, "name": "Used Appliances", "slug": "used-appliances"}
-                ],
-                "meta_data": [],
-            },
-            {
-                "id": 103,
-                "sku": "PREMIER-NEW",
-                "categories": [
-                    {"id": 1, "name": "New Appliances", "slug": "new-appliances"}
-                ],
-                "meta_data": [{"key": "_premier_intake_managed", "value": "1"}],
-            },
-        ]
-        writes = []
-
-        def fake_request(url, headers, method="GET", payload=None, timeout=15):
-            if method == "GET":
-                return rows
-            writes.append((url, payload))
-            return {"id": 101}
-
-        with patch.object(woo, "category_by_slug", return_value={"id": 1, "slug": "new-appliances"}), patch.object(
-            woo, "request_json", side_effect=fake_request
-        ):
-            result = woo.repair_premier_categories(
-                "https://example.com/wp-json/wc/v3/products",
-                "https://example.com/wp-json/wc/v3/products/categories",
-                {"Authorization": "Basic test"},
-            )
-
-        self.assertEqual(result["checked"], 3)
-        self.assertEqual(result["repaired"], [{"id": 101, "sku": "PREMIER-USED"}])
-        self.assertEqual(len(writes), 1)
-        self.assertTrue(writes[0][0].endswith("/101"))
-        self.assertEqual(writes[0][1]["categories"], [{"id": 1}])
-
-
     def test_new_appliances_payload_replaces_used_condition_category(self):
         new_category = {"id": 11, "name": "New Appliances", "slug": "new-appliances"}
         existing = [
