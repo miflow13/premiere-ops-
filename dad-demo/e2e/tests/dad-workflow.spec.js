@@ -134,7 +134,7 @@ test('Dad happy path: manifest to WooCommerce to closed documentation record',as
   await editor.locator('summary').click();
   await expect(editor.locator('.lpe-brand')).toHaveValue('Whirlpool');
   await expect(editor.locator('.lpe-appliance-category')).toHaveValue('Refrigerator');
-  await expect(editor.locator('input[aria-label="Inventory category"]')).toHaveValue('New Appliances');
+  await expect(editor.locator('.lpe-condition')).toHaveValue('new');
   await editor.locator('.lpe-title').fill('Whirlpool WRT518SZFM Top Freezer Refrigerator');
   await editor.locator('.lpe-brand').fill('Whirlpool Test');
   await editor.locator('.lpe-appliance-category').fill('Top Freezer Refrigerator');
@@ -206,8 +206,8 @@ test('History separates individual items from shipment manifests',async({browser
 
   await waitForApp(page);
   await page.locator('#dv2Actions [data-action="manual-item"]').click();
-  await expect(page.locator('#miCondition')).toHaveCount(0);
-  await expect(page.locator('#miModal input[aria-label="Inventory category"]')).toHaveValue('New Appliances');
+  await expect(page.locator('#miCondition')).toHaveCount(1);
+  await expect(page.locator('#miCondition')).toHaveValue('new');
   await page.locator('#miModel').fill('WRT518SZFM');
   await page.locator('#miBrand').fill('Whirlpool');
   await page.locator('#miItem').fill('Refrigerator');
