@@ -146,9 +146,9 @@ class AuthBoundaryTests(unittest.TestCase):
         self.assertNotIn("images", request.call_args_list[2].kwargs["payload"])
         self.assertEqual(request.call_args_list[2].kwargs["timeout"], 12)
 
-    def test_taxonomy_payload_always_uses_new_brand_and_appliance_category(self):
+    def test_taxonomy_payload_uses_condition_brand_and_appliance_category(self):
         categories = {
-            "new-appliance": [{"id": 11, "name": "New Appliances", "slug": "new-appliances"}],
+            "used-appliance": [{"id": 11, "name": "Used Appliances", "slug": "used-appliances"}],
             "whirlpool": [{"id": 22, "name": "Whirlpool", "slug": "whirlpool"}],
             "refrigerator": [{"id": 33, "name": "Refrigerator", "slug": "refrigerator"}],
         }
