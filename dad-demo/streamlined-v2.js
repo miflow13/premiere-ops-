@@ -206,7 +206,7 @@ async function syncOneProduct(g){
   }
   const enrichment=state.enrichment?.[g.model]||{};
   const syncDescription=String(enrichment.about_product||enrichment.description||data.description||g.description||'').replace(/\s+/g,' ').trim();
-  const payload={model:g.model,brand:data.brand||g.brand||'',item:g.item||'',condition:first.condition||'new',title:data.title,description:syncDescription,features:data.features,specs:data.specs,source_url:data.source_url||'',confidence:data.confidence||'',quantity:g.qty,regular_price:data.retail,sale_price:data.premier,image_url:imageUrls[0]||'',images:imageUrls,status:'publish'};
+  const payload={model:g.model,brand:data.brand||g.brand||'',item:g.item||'',condition:'new',title:data.title,description:syncDescription,features:data.features,specs:data.specs,source_url:data.source_url||'',confidence:data.confidence||'',quantity:g.qty,regular_price:data.retail,sale_price:data.premier,image_url:imageUrls[0]||'',images:imageUrls,status:'publish'};
   let lastError=null;
   for(let attempt=0;attempt<2;attempt++){
     try{
