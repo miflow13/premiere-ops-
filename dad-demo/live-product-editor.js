@@ -25,6 +25,9 @@ function lpeDraft(product){
       regularPrice:String(product.regular_price??''),
       salePrice:String(product.sale_price??''),
       quantity:product.stock_quantity===null||product.stock_quantity===undefined?'':String(product.stock_quantity),
+      condition:String(product.condition||'new'),
+      brand:String(product.brand||''),
+      applianceCategory:String(product.appliance_category||''),
       images:lpeImages(product),
       dirty:false,
       saving:false,
@@ -293,6 +296,15 @@ function lpeEditorMarkup(product){
           <button type="button" class="btn secondary lpe-autofill-description" ${canWrite?'':'disabled'}>✨ Find Description</button>
           <span>Uses the exact model-number research tool. Nothing is saved until Update Listing.</span>
         </div>
+        <div class="lpe-commerce-fields lpe-taxonomy-fields">
+          <label><span>Condition category</span><select class="lpe-condition" ${canWrite?'':'disabled'}>
+            <option value="new" ${draft.condition==='new'?'selected':''}>New Appliance</option>
+            <option value="used" ${draft.condition==='used'?'selected':''}>Used Appliance</option>
+            <option value="scratch" ${draft.condition==='scratch'?'selected':''}>Scratch & Dent</option>
+          </select></label>
+          <label><span>Brand category</span><input class="lpe-brand" value="${escAttr(draft.brand)}" ${canWrite?'':'readonly'} placeholder="Whirlpool"></label>
+          <label><span>Appliance category</span><input class="lpe-appliance-category" value="${escAttr(draft.applianceCategory)}" ${canWrite?'':'readonly'} placeholder="Refrigerator"></label>
+        </div>
         <div class="lpe-commerce-fields">
           <label><span>Retail / regular price</span><div class="money"><i>$</i><input class="lpe-regular" inputmode="decimal" value="${escAttr(draft.regularPrice)}" ${canWrite?'':'readonly'}></div></label>
           <label><span>Premier / sale price</span><div class="money"><i>$</i><input class="lpe-sale" inputmode="decimal" value="${escAttr(draft.salePrice)}" ${canWrite?'':'readonly'}></div></label>
@@ -350,6 +362,9 @@ function lpeUpdatePayload(product,draft){
     const original=product.stock_quantity===null||product.stock_quantity===undefined?'':String(product.stock_quantity);
     if(String(draft.quantity).trim()!==original)payload.stock_quantity=lpeQuantityValue(draft.quantity);
   }
+  if(String(draft.condition||'new')!==String(product.condition||'new'))payload.condition=String(draft.condition||'new');
+  if(String(draft.brand||'').trim()!==String(product.brand||'').trim())payload.brand=String(draft.brand||'').trim();
+  if(String(draft.applianceCategory||'').trim()!==String(product.appliance_category||'').trim())payload.appliance_category=String(draft.applianceCategory||'').trim();
   if(lpeHasUnsavedPhotoChanges(product,draft))payload.images=draft.images.map(image=>image.id?{id:image.id}:{src:image.src});
   return Object.keys(payload).length>2?payload:null;
 }
@@ -367,6 +382,9 @@ function lpeWireEditor(row,product){
   regular?.addEventListener('input',()=>{draft.regularPrice=regular.value;lpeMarkDirty(product.id);});
   sale?.addEventListener('input',()=>{draft.salePrice=sale.value;lpeMarkDirty(product.id);});
   quantity?.addEventListener('input',()=>{draft.quantity=quantity.value;lpeMarkDirty(product.id);});
+  condition?.addEventListener('change',()=>{draft.condition=condition.value;lpeMarkDirty(product.id);});
+  brand?.addEventListener('input',()=>{draft.brand=brand.value;lpeMarkDirty(product.id);});
+  applianceCategory?.addEventListener('input',()=>{draft.applianceCategory=applianceCategory.value;lpeMarkDirty(product.id);});
 
   editor.querySelector('.lpe-autofill-description')?.addEventListener('click',async event=>{
     const button=event.currentTarget;button.disabled=true;button.textContent='Searching…';status.textContent='Searching exact-model sources…';
