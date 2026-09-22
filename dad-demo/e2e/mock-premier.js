@@ -18,6 +18,12 @@ function json(route,status,payload){
 
 function productView(product){
   const images=(product.images||[]).map((src,index)=>typeof src==='string'?{id:null,src,name:'',alt:''}:{...src});
+  const brand=String(product.brand||'').trim();
+  const applianceCategory=String(product.appliance_category||'').trim();
+  const attributes=product.attributes||[
+    ...(brand?[{name:'Brand',visible:true,variation:false,options:[brand]}]:[]),
+    ...(applianceCategory?[{name:'Appliance Type',visible:true,variation:false,options:[applianceCategory]}]:[])
+  ];
   return {
     id:product.id,
     name:product.name,
@@ -31,7 +37,10 @@ function productView(product){
     stock_status:'instock',
     stock_quantity:product.stock_quantity??1,
     manage_stock:product.manage_stock!==false,
-    categories:product.categories||[{id:1,name:'New Appliances'}],
+    categories:product.categories||[{id:1,name:'New Appliances',slug:'new-appliances'}],
+    attributes,
+    brand,
+    appliance_category:applianceCategory,
     description:product.description||'',
     short_description:product.short_description||'',
     overview:product.overview||product.description||'',
@@ -210,7 +219,13 @@ class MockPremierBackend{
         status:'publish',
         images:(body.images||[]).filter(Boolean),
         stock_quantity:Number(body.quantity)||1,
-        categories:[{id:1,name:'New Appliances',slug:'new-appliances'}],
+        brand:String(body.brand||'').trim(),
+        appliance_category:String(body.item||body.appliance_category||'').trim(),
+        categories:[
+          {id:1,name:'New Appliances',slug:'new-appliances'},
+          ...(body.brand?[{id:2,name:String(body.brand).trim(),slug:String(body.brand).trim().toLowerCase().replace(/[^a-z0-9]+/g,'-')}]:[]),
+          ...((body.item||body.appliance_category)?[{id:3,name:String(body.item||body.appliance_category).trim(),slug:String(body.item||body.appliance_category).trim().toLowerCase().replace(/[^a-z0-9]+/g,'-')}]:[])
+        ],
         permalink:`https://store.test/product/${sku.toLowerCase()}`
       };
       this.products.set(sku,product);
@@ -266,6 +281,19 @@ class MockPremierBackend{
       if(Object.hasOwn(body,'regular_price'))product.regular_price=String(body.regular_price??'');
       if(Object.hasOwn(body,'sale_price'))product.sale_price=String(body.sale_price??'');
       if(Object.hasOwn(body,'stock_quantity'))product.stock_quantity=body.stock_quantity;
+      if(Object.hasOwn(body,'brand')||Object.hasOwn(body,'appliance_category')){
+        if(Object.hasOwn(body,'brand'))product.brand=String(body.brand||'').trim();
+        if(Object.hasOwn(body,'appliance_category'))product.appliance_category=String(body.appliance_category||'').trim();
+        product.categories=[
+          {id:1,name:'New Appliances',slug:'new-appliances'},
+          ...(product.brand?[{id:2,name:product.brand,slug:product.brand.toLowerCase().replace(/[^a-z0-9]+/g,'-')}]:[]),
+          ...(product.appliance_category?[{id:3,name:product.appliance_category,slug:product.appliance_category.toLowerCase().replace(/[^a-z0-9]+/g,'-')}]:[])
+        ];
+        product.attributes=[
+          ...(product.brand?[{name:'Brand',visible:true,variation:false,options:[product.brand]}]:[]),
+          ...(product.appliance_category?[{name:'Appliance Type',visible:true,variation:false,options:[product.appliance_category]}]:[])
+        ];
+      }
       if(Array.isArray(body.images))product.images=body.images.map(image=>image.src||image).filter(Boolean);
       if(typeof this.productUpdateTransform==='function')Object.assign(product,this.productUpdateTransform(structuredClone(body),structuredClone(product))||{});
       return json(route,200,{live:true,product:productView(product)});
