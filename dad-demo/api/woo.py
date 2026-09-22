@@ -211,20 +211,11 @@ def repair_premier_categories(products_url, headers):
             managed += 1
 
             inferred = infer_product_taxonomy(product)
-            saved_condition = ""
-            for meta in product.get("meta_data") or []:
-                if str((meta or {}).get("key") or "") == "_premier_listing_condition":
-                    saved_condition = str((meta or {}).get("value") or "").strip()
-                    break
             desired = taxonomy_payload(
                 categories_url,
                 headers,
                 request_json,
-                # Legacy Premier uploads had no explicit condition marker and
-                # inherited WooCommerce's default Used category by accident.
-                # Treat those as New. Newer intentional Used/Scratch entries
-                # persist _premier_listing_condition and keep that selection.
-                condition=normalize_condition(saved_condition or "new"),
+                condition="new",
                 brand=inferred["brand"],
                 appliance_category=inferred["appliance_category"],
             )
