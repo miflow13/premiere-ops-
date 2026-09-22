@@ -79,6 +79,13 @@ test('Dad happy path: manifest to WooCommerce to closed documentation record',as
 
   await expect(page.locator('#history')).toHaveClass(/active/);
   await page.waitForFunction(()=>state===null);
+  const syncedProduct=backend.products.get('WRT518SZFM');
+  expect(syncedProduct.condition).toBe('new');
+  expect(syncedProduct.categories.map(category=>category.name)).toEqual(expect.arrayContaining([
+    'New Appliance',
+    'Whirlpool',
+    'Refrigerator'
+  ]));
   await expect(page.locator('.mh-card')).toContainText('Complete');
   await expect(page.locator('.mh-complete-check')).toHaveText('✓');
   await expect(page.locator('.mh-open')).toHaveText('View Record');
