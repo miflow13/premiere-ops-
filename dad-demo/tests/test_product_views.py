@@ -68,7 +68,11 @@ class ProductViewParsingTests(unittest.TestCase):
         })
         self.assertEqual(view["stock_quantity"], 0)
         self.assertTrue(view["on_sale"])
-        self.assertEqual(view["categories"], [{"id": 5, "name": "Scratch & Dent"}])
+        self.assertEqual(
+            view["categories"],
+            [{"id": 5, "name": "Scratch & Dent", "slug": ""}],
+        )
+        self.assertEqual(view["condition"], "scratch")
         self.assertEqual(view["image"], "https://store.test/media/range.jpg")
         self.assertEqual(view["date_modified"], "2026-09-19T10:00:00")
 
