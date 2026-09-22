@@ -356,7 +356,7 @@ function lpeUpdatePayload(product,draft){
 function lpeWireEditor(row,product){
   const editor=row.querySelector('.lpe-editor');if(!editor)return;
   const draft=lpeDraft(product);
-  const title=editor.querySelector('.lpe-title'),description=editor.querySelector('.lpe-description'),condition=editor.querySelector('.lpe-condition'),brand=editor.querySelector('.lpe-brand'),applianceCategory=editor.querySelector('.lpe-appliance-category'),regular=editor.querySelector('.lpe-regular'),sale=editor.querySelector('.lpe-sale'),quantity=editor.querySelector('.lpe-quantity'),status=editor.querySelector('.lpe-save-status');
+  const title=editor.querySelector('.lpe-title'),description=editor.querySelector('.lpe-description'),brand=editor.querySelector('.lpe-brand'),applianceCategory=editor.querySelector('.lpe-appliance-category'),regular=editor.querySelector('.lpe-regular'),sale=editor.querySelector('.lpe-sale'),quantity=editor.querySelector('.lpe-quantity'),status=editor.querySelector('.lpe-save-status');
   const productId=Number(product.id);
   editor.open=lpeOpenEditors.has(productId);
   editor.addEventListener('toggle',()=>{if(editor.open)lpeOpenEditors.add(productId);else lpeOpenEditors.delete(productId);});
