@@ -147,13 +147,13 @@ async function repairPremierManagedCategories(){
     const response=await fetch('/api/woo',{
       method:'POST',
       headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({action:'repair_managed_categories'})
+      body:JSON.stringify({action:'repair_categories'})
     });
     let result={};
     try{result=await response.json();}catch{}
     if(!response.ok||result.error)throw new Error(result.error||('Category repair failed ('+response.status+')'));
     inventoryCategoryRepairComplete=true;
-    const repaired=Number(result.repaired)||0;
+    const repaired=Number(result.repaired??result.moved)||0;
     if(repaired>0){
       inventoryStoreState.loadedAt.clear();
       await loadInventoryProducts({status:'publish',force:true});
