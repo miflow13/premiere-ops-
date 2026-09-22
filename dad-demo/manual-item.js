@@ -39,8 +39,17 @@ function miEnsureModal(){
           </label>
 
           <label class="mi-field">
-            <span>Appliance type</span>
+            <span>Appliance category</span>
             <input id="miItem" autocomplete="off" placeholder="Refrigerator">
+          </label>
+
+          <label class="mi-field">
+            <span>Condition category</span>
+            <select id="miCondition">
+              <option value="new">New Appliance</option>
+              <option value="used">Used Appliance</option>
+              <option value="scratch">Scratch & Dent</option>
+            </select>
           </label>
 
           <label class="mi-field">
@@ -97,6 +106,7 @@ function openIndividualItem(){
   const form=modal.querySelector('#miForm');
   form.reset();
   modal.querySelector('#miQty').value='1';
+  modal.querySelector('#miCondition').value='new';
   modal.querySelector('#miError').textContent='';
   const notice=modal.querySelector('#miCurrentNotice');
   if(notice)notice.hidden=!Boolean(state?.units?.length);
@@ -137,6 +147,7 @@ async function miSubmit(event){
 
   const brand=String(modal.querySelector('#miBrand').value||'').trim();
   const item=String(modal.querySelector('#miItem').value||'').trim()||'Appliance';
+  const condition=String(modal.querySelector('#miCondition').value||'new').trim()||'new';
   const description=String(modal.querySelector('#miDescription').value||'').trim();
   const qty=Math.max(1,Math.min(50,Number(modal.querySelector('#miQty').value)||1));
   const msrp=miMoney(modal.querySelector('#miMsrp').value);
@@ -161,6 +172,7 @@ async function miSubmit(event){
       model,
       brand,
       item,
+      condition,
       description,
       msrp,
       cost,
@@ -215,9 +227,9 @@ body.mi-open{overflow:hidden}
 .mi-field.mi-wide{grid-column:1/-1}
 .mi-field>span{display:flex;justify-content:space-between;gap:8px;margin-bottom:6px;color:#53606d;font-size:10px;font-weight:900}
 .mi-field>span b{font-size:8px;text-transform:uppercase;letter-spacing:.06em;color:var(--navy)}
-.mi-field input,.mi-field textarea{width:100%;box-sizing:border-box;border:1px solid #cbd6df;border-radius:12px;background:#fff;padding:12px 13px;font:inherit;color:var(--navy);outline:none}
-.mi-field input{height:46px}.mi-field textarea{resize:vertical;min-height:72px}
-.mi-field input:focus,.mi-field textarea:focus{border-color:var(--navy);box-shadow:0 0 0 3px rgba(23,50,77,.08)}
+.mi-field input,.mi-field textarea,.mi-field select{width:100%;box-sizing:border-box;border:1px solid #cbd6df;border-radius:12px;background:#fff;padding:12px 13px;font:inherit;color:var(--navy);outline:none}
+.mi-field input,.mi-field select{height:46px}.mi-field textarea{resize:vertical;min-height:72px}
+.mi-field input:focus,.mi-field textarea:focus,.mi-field select:focus{border-color:var(--navy);box-shadow:0 0 0 3px rgba(23,50,77,.08)}
 .mi-money{position:relative}.mi-money i{position:absolute;left:13px;top:50%;transform:translateY(-50%);font-style:normal;color:var(--muted);font-weight:800}.mi-money input{padding-left:28px}
 .mi-notice{margin-top:14px;padding:11px 12px;border-radius:11px;background:#fff7e9;color:#77511f;font-size:10px;font-weight:750;line-height:1.45}
 .mi-error{min-height:20px;padding-top:7px;color:#a43a32;font-size:11px;font-weight:800}
