@@ -14,8 +14,12 @@ import uuid
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from auth_guard import session_valid, listing_write_enabled
 from db import configured, connect, ensure_schema
+from premier_log import REQUEST_ID_HEADER, log, log_exception, new_request_id
 
 MAX_BODY = 4 * 1024 * 1024
+# WooCommerce copies an image into its own media library when it imports the
+# product, so Premier's copy only needs to outlive the sync and its retries.
+DEFAULT_RETENTION_DAYS = 30
 MAX_IMAGE = 3 * 1024 * 1024
 ALLOWED_TYPES = {"image/jpeg", "image/png", "image/webp"}
 
@@ -87,6 +91,29 @@ def _download_source_image(source_url):
 
 
 
+def retention_days():
+    raw = os.getenv("PREMIER_IMAGE_RETENTION_DAYS", "").strip()
+    try:
+        days = int(raw) if raw else DEFAULT_RETENTION_DAYS
+    except ValueError:
+        days = DEFAULT_RETENTION_DAYS
+    return max(1, days)
+
+
+def purge_expired_images(cur, days=None):
+    """Delete stored images older than the retention window; returns the count."""
+    days = retention_days() if days is None else max(1, int(days))
+    cur.execute(
+        """
+        DELETE FROM premier_product_images
+        WHERE created_at < NOW() - make_interval(days => %s)
+        RETURNING id
+        """,
+        (days,),
+    )
+    return len(cur.fetchall())
+
+
 def _image_extension(content_type):
     return {
         "image/jpeg": "jpg",
@@ -112,9 +139,18 @@ def public_url(headers, image_id, content_type="image/jpeg"):
 
 
 class handler(BaseHTTPRequestHandler):
+    def _request_id(self):
+        if not getattr(self, "premier_request_id", ""):
+            self.premier_request_id = new_request_id()
+        return self.premier_request_id
+
     def _json(self, status, payload):
+        request_id = self._request_id()
+        if isinstance(payload, dict) and status >= 400 and "request_id" not in payload:
+            payload = {**payload, "request_id": request_id}
         body = json.dumps(payload).encode()
         self.send_response(status)
+        self.send_header(REQUEST_ID_HEADER, request_id)
         self.send_header("Content-Type", "application/json")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
@@ -126,6 +162,7 @@ class handler(BaseHTTPRequestHandler):
             self.send_response(404)
             self.end_headers()
             return
+        headers_sent = False
         try:
             with connect() as conn:
                 ensure_schema(conn)
@@ -140,6 +177,7 @@ class handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 return
             data = bytes(row["image_data"])
+            headers_sent = True
             self.send_response(200)
             self.send_header("Content-Type", row["content_type"])
             self.send_header("Content-Length", str(len(data)))
@@ -148,9 +186,10 @@ class handler(BaseHTTPRequestHandler):
             self.end_headers()
             if body:
                 self.wfile.write(data)
-        except Exception:
-            self.send_response(500)
-            self.end_headers()
+        except Exception as exc:
+            log_exception("images.read", exc, self._request_id(), image_id=image_id)
+            if not headers_sent:
+                self._json(500, {"error": "Could not read image."})
 
     def do_GET(self):
         query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
@@ -206,7 +245,13 @@ class handler(BaseHTTPRequestHandler):
                         """,
                         (image_id, filename, content_type, raw),
                     )
+                    try:
+                        purged = purge_expired_images(cur)
+                    except Exception as exc:  # cleanup must never fail an upload
+                        purged = 0
+                        log_exception("images.purge", exc, self._request_id())
                 conn.commit()
+            log("images.upload", request_id=self._request_id(), image_id=image_id, bytes=len(raw), source="url" if source_url else "upload", purged=purged)
             return self._json(200, {
                 "id": image_id,
                 "url": public_url(self.headers, image_id, content_type),
@@ -220,6 +265,7 @@ class handler(BaseHTTPRequestHandler):
                 return self._json(504, {"error": "The searched photo source took too long to respond. Try another photo."})
             return self._json(502, {"error": f"Could not download searched photo: {exc.reason or exc}"})
         except Exception as exc:
+            log_exception("images.upload", exc, self._request_id())
             return self._json(500, {"error": f"Could not save image: {exc}"})
 
     def do_DELETE(self):
@@ -238,6 +284,8 @@ class handler(BaseHTTPRequestHandler):
                     cur.execute("DELETE FROM premier_product_images WHERE id = %s RETURNING id", (image_id,))
                     row = cur.fetchone()
                 conn.commit()
+            log("images.delete", request_id=self._request_id(), image_id=image_id, existed=bool(row))
             return self._json(200, {"deleted": bool(row), "id": image_id})
         except Exception as exc:
+            log_exception("images.delete", exc, self._request_id(), image_id=image_id)
             return self._json(500, {"error": f"Could not delete image: {exc}"})

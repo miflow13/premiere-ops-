@@ -7,6 +7,7 @@ const inventoryStoreState={
   idsByStatus:new Map(),
   configured:null,
   writable:false,
+  shipmentWritable:false,
   source:'',
   loading:false,
   loadingStatus:'',
@@ -95,13 +96,14 @@ async function loadInventoryProducts({status='publish',force=false}={}){
     inventoryStoreState.error='';
     window.premierRuntime?.emit('inventory:load:before',{status,force});
     try{
-      let page=1,total=0,totalPages=1,configured=true,writable=false,rows=[];
+      let page=1,total=0,totalPages=1,configured=true,writable=false,shipmentWritable=false,rows=[];
       do{
         const response=await fetch(`/api/products?page=${page}&per_page=100&status=${encodeURIComponent(status)}`);
         const result=await response.json();
         if(!response.ok||result.error)throw new Error(result.error||`Website inventory request failed (${response.status})`);
         configured=Boolean(result.configured);
         writable=Boolean(result.writable);
+        shipmentWritable=Boolean(result.shipment_writable);
         if(!configured){rows=[];total=0;totalPages=0;break;}
         rows.push(...(result.products||[]));
         total=Number(result.total)||rows.length;
@@ -111,6 +113,7 @@ async function loadInventoryProducts({status='publish',force=false}={}){
 
       inventoryStoreState.configured=configured;
       inventoryStoreState.writable=writable;
+      inventoryStoreState.shipmentWritable=shipmentWritable;
       inventoryStoreState.source=configured?'woocommerce-api':'';
       inventoryStoreState.supportsStatuses=configured;
       if(configured){
@@ -135,24 +138,25 @@ async function loadInventoryProducts({status='publish',force=false}={}){
   return inventoryStoreState.pending;
 }
 
-let inventoryCategoryRepairStarted=false;
-let inventoryCategoryRepairComplete=false;
+let inventoryCategoryRepairInFlight=false;
 
-async function repairPremierManagedCategories(){
-  if(inventoryCategoryRepairComplete||inventoryCategoryRepairStarted)return null;
+// Category repair is a manual maintenance action started from the Inventory
+// tools. It must never run automatically: it rewrites the category set of every
+// Premier-managed product on the live store.
+async function repairPremierManagedCategories({page=1}={}){
+  if(inventoryCategoryRepairInFlight)return null;
   if(inventoryStoreState.source!=='woocommerce-api'||!inventoryStoreState.writable)return null;
   if(!window.PREMIER_SESSION_AUTHENTICATED)return null;
-  inventoryCategoryRepairStarted=true;
+  inventoryCategoryRepairInFlight=true;
   try{
     const response=await fetch('/api/woo',{
       method:'POST',
       headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({action:'repair_categories'})
+      body:JSON.stringify({action:'repair_categories',page})
     });
     let result={};
     try{result=await response.json();}catch{}
     if(!response.ok||result.error)throw new Error(result.error||('Category repair failed ('+response.status+')'));
-    inventoryCategoryRepairComplete=true;
     const repaired=Number(result.repaired??result.moved)||0;
     if(repaired>0){
       inventoryStoreState.loadedAt.clear();
@@ -160,27 +164,16 @@ async function repairPremierManagedCategories(){
       window.premierRuntime?.emit('inventory:categories:repaired',{repaired,checked:Number(result.checked)||0});
     }
     return result;
-  }catch(error){
-    inventoryCategoryRepairStarted=false;
-    console.warn('Premier category repair could not complete',error);
-    return null;
+  }finally{
+    inventoryCategoryRepairInFlight=false;
   }
 }
-
-window.premierRuntime?.on('inventory:load:after',({status,error})=>{
-  if(error||status!=='publish')return;
-  setTimeout(()=>repairPremierManagedCategories(),0);
-});
 
 window.premierRuntime?.on('app:ready',()=>{
   if(!window.PREMIER_SESSION_AUTHENTICATED)return;
   setTimeout(async()=>{
-    try{
-      await loadInventoryProducts({status:'publish',force:true});
-      await repairPremierManagedCategories();
-    }catch(error){
-      console.warn('Premier startup category repair deferred',error);
-    }
+    try{await loadInventoryProducts({status:'publish',force:true});}
+    catch(error){console.warn('Premier startup inventory preload deferred',error);}
   },0);
 });
 
@@ -191,3 +184,4 @@ window.inventoryProductById=inventoryProductById;
 window.inventoryApplyServerProduct=inventoryApplyServerProduct;
 window.inventoryRemoveProduct=inventoryRemoveProduct;
 window.loadInventoryProducts=loadInventoryProducts;
+window.repairPremierManagedCategories=repairPremierManagedCategories;

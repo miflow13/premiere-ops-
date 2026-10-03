@@ -9,13 +9,15 @@ import os
 import sys
 import re
 import socket
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
-from auth_guard import session_valid, listing_write_enabled as live_write_enabled
+from auth_guard import session_valid, write_enabled
 from product_text import clean_product_title
+from premier_log import REQUEST_ID_HEADER, log, log_exception, new_request_id
 from woo_category_taxonomy import (
     infer_product_taxonomy,
     taxonomy_payload,
@@ -188,15 +190,48 @@ def premier_intake_managed(product):
     return False
 
 
-def repair_premier_categories(products_url, headers):
+REPAIR_TIME_BUDGET_SECONDS = 20
+REPAIR_MAX_PAGES = 50
+
+
+def memoized_get(request_fn):
+    """Cache GET responses by URL for the lifetime of one repair run.
+
+    Every managed product resolves the same handful of categories; without a
+    cache each product costs three or more WooCommerce round trips and a large
+    store cannot finish inside the serverless time limit.
+    """
+    cache = {}
+
+    def wrapped(url, headers, method="GET", payload=None, timeout=15):
+        if method != "GET":
+            cache.clear()
+            return request_fn(url, headers, method=method, payload=payload, timeout=timeout)
+        if url not in cache:
+            cache[url] = request_fn(url, headers, method="GET", timeout=timeout)
+        return cache[url]
+
+    return wrapped
+
+
+def repair_premier_categories(products_url, headers, start_page=1, time_budget=REPAIR_TIME_BUDGET_SECONDS):
     checked = 0
     managed = 0
     moved = 0
     unchanged = 0
     errors = []
+    partial = False
+    next_page = None
     categories_url = products_url + "/categories"
+    cached_request = memoized_get(request_json)
+    started = time.monotonic()
 
-    for page in range(1, 51):
+    page = max(1, int(start_page or 1))
+    while page <= REPAIR_MAX_PAGES:
+        if time.monotonic() - started > time_budget:
+            partial = True
+            next_page = page
+            break
         list_url = products_url + "?" + urllib.parse.urlencode(
             {"status": "any", "per_page": 100, "page": page}
         )
@@ -214,7 +249,7 @@ def repair_premier_categories(products_url, headers):
             desired = taxonomy_payload(
                 categories_url,
                 headers,
-                request_json,
+                cached_request,
                 condition="new",
                 brand=inferred["brand"],
                 appliance_category=inferred["appliance_category"],
@@ -263,6 +298,7 @@ def repair_premier_categories(products_url, headers):
 
         if len(rows) < 100:
             break
+        page += 1
 
     return {
         "checked": checked,
@@ -270,7 +306,51 @@ def repair_premier_categories(products_url, headers):
         "moved": moved,
         "unchanged": unchanged,
         "errors": errors,
+        "partial": partial,
+        "next_page": next_page,
     }
+
+STOCK_SYNC_META_KEY = "_premier_last_stock_sync"
+
+
+def stock_sync_token(product):
+    for row in (product or {}).get("meta_data") or []:
+        if str((row or {}).get("key") or "") == STOCK_SYNC_META_KEY:
+            return str((row or {}).get("value") or "").strip()
+    return ""
+
+
+def restock_update(existing, added_quantity, sync_token=""):
+    """Build the minimal PUT for a SKU that already exists on the website.
+
+    A shipment that contains a model Premier already sells is a restock, not a
+    new listing. Only stock changes: the title, description, prices, images,
+    categories and attributes stay exactly as they are on the website, because
+    Website Inventory may have edited them since the product was first
+    published. Stock is added to the current quantity, never replaced.
+    """
+    existing = existing or {}
+    added = max(0, int(added_quantity or 0))
+    manage_stock = bool(existing.get("manage_stock"))
+    previous = None
+    if manage_stock:
+        try:
+            previous = int(existing.get("stock_quantity") or 0)
+        except (TypeError, ValueError):
+            previous = 0
+    new_quantity = (previous or 0) + added
+    update = {
+        "manage_stock": True,
+        "stock_quantity": new_quantity,
+        "stock_status": "instock" if new_quantity > 0 else "outofstock",
+    }
+    status = str(existing.get("status") or "").lower()
+    if status in {"draft", "pending"}:
+        update["status"] = "publish"
+    if sync_token:
+        update["meta_data"] = [{"key": STOCK_SYNC_META_KEY, "value": sync_token}]
+    return update, previous, added
+
 
 def write_product_with_image_fallback(products_url, headers, product, existing_id=None):
     """Write safely, recovering from slow remote-image imports without duplicate creates."""
@@ -332,22 +412,34 @@ def write_product_with_image_fallback(products_url, headers, product, existing_i
 
 
 class handler(BaseHTTPRequestHandler):
+    def _request_id(self):
+        if not getattr(self, "premier_request_id", ""):
+            self.premier_request_id = new_request_id()
+        return self.premier_request_id
+
     def _json(self, status, payload):
+        request_id = self._request_id()
+        if isinstance(payload, dict) and status >= 400 and "request_id" not in payload:
+            payload = {**payload, "request_id": request_id}
         body = json.dumps(payload).encode()
         self.send_response(status)
+        self.send_header(REQUEST_ID_HEADER, request_id)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
 
     def do_POST(self):
+        data = {}
         try:
             length = int(self.headers.get("content-length", "0"))
             data = json.loads(self.rfile.read(length) or b"{}")
+            if not isinstance(data, dict):
+                data = {}
             base = os.getenv("WC_BASE_URL", "").rstrip("/")
             ck = os.getenv("WC_CONSUMER_KEY", "")
             cs = os.getenv("WC_CONSUMER_SECRET", "")
-            live_writes_allowed = live_write_enabled()
+            live_writes_allowed = write_enabled()
             action = str(data.get("action") or "").strip().lower()
 
             model = str(data.get("model") or "").strip()
@@ -427,7 +519,8 @@ class handler(BaseHTTPRequestHandler):
                         "live": False,
                         "demo": False,
                         "write_enabled": False,
-                        "error": "Live WooCommerce writes are locked.",
+                        "shipment_write_enabled": False,
+                        "error": "Live WooCommerce shipment publishing is locked on this deployment.",
                     },
                 )
             if not session_valid(self.headers):
@@ -445,7 +538,21 @@ class handler(BaseHTTPRequestHandler):
             products_url = base + "/wp-json/wc/v3/products"
 
             if action in {"repair_categories", "repair_managed_categories"}:
-                repair = repair_premier_categories(products_url, headers)
+                try:
+                    start_page = int(data.get("page") or 1)
+                except (TypeError, ValueError):
+                    start_page = 1
+                repair = repair_premier_categories(products_url, headers, start_page=start_page)
+                log(
+                    "woo.repair_categories",
+                    request_id=self._request_id(),
+                    start_page=start_page,
+                    checked=repair["checked"],
+                    managed=repair["managed"],
+                    moved=repair["moved"],
+                    errors=len(repair["errors"]),
+                    partial=repair["partial"],
+                )
                 return self._json(
                     200,
                     {
@@ -462,27 +569,57 @@ class handler(BaseHTTPRequestHandler):
                 existing = request_json(lookup_url, headers, method="GET") or []
                 existing = [p for p in existing if str(p.get("sku") or "").strip().upper() == model.upper()]
 
-            product["categories"] = taxonomy_payload(
-                products_url + "/categories",
-                headers,
-                request_json,
-                condition=condition,
-                brand=brand,
-                appliance_category=item,
-            )
-
+            sync_token = str(data.get("sync_token") or "").strip()[:200]
+            previous_stock = None
+            added_quantity = 0
             if existing:
-                product_id = existing[0].get("id")
-                result, image_warning = write_product_with_image_fallback(
-                    products_url, headers, product, existing_id=product_id
-                )
-                action = "updated"
+                current = existing[0]
+                product_id = current.get("id")
+                if sync_token and stock_sync_token(current) == sync_token:
+                    # This exact shipment already restocked the product. A client
+                    # retry, a double-started sync, or a second device must not
+                    # add the units again.
+                    result = current
+                    image_warning = None
+                    action = "already-synced"
+                else:
+                    update, previous_stock, added_quantity = restock_update(
+                        current, product["stock_quantity"], sync_token
+                    )
+                    result = request_json(
+                        f"{products_url}/{product_id}",
+                        headers,
+                        method="PUT",
+                        payload=update,
+                        timeout=15,
+                    )
+                    image_warning = None
+                    action = "restocked"
             else:
+                product["categories"] = taxonomy_payload(
+                    products_url + "/categories",
+                    headers,
+                    request_json,
+                    condition=condition,
+                    brand=brand,
+                    appliance_category=item,
+                )
                 result, image_warning = write_product_with_image_fallback(
                     products_url, headers, product
                 )
                 action = "created"
+                added_quantity = product["stock_quantity"]
 
+            log(
+                "woo.upsert",
+                request_id=self._request_id(),
+                sku=model,
+                action=action,
+                product_id=result.get("id") if isinstance(result, dict) else None,
+                previous_stock=previous_stock,
+                added=added_quantity,
+                image_warning=bool(image_warning),
+            )
             return self._json(
                 200,
                 {
@@ -495,8 +632,11 @@ class handler(BaseHTTPRequestHandler):
                     "name": result.get("name") if isinstance(result, dict) else product["name"],
                     "sku": result.get("sku") if isinstance(result, dict) else model,
                     "stock_quantity": result.get("stock_quantity") if isinstance(result, dict) else product["stock_quantity"],
+                    "previous_stock_quantity": previous_stock,
+                    "added_quantity": added_quantity,
                     "image_warning": image_warning or "",
                 },
             )
         except Exception as e:
+            log_exception("woo.upsert", e, self._request_id(), sku=str(data.get("model") or "")[:80])
             return self._json(500, {"live": False, "error": str(e)})

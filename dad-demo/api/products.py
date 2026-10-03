@@ -10,9 +10,10 @@ import urllib.parse
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
-from auth_guard import session_valid, listing_write_enabled
+from auth_guard import session_valid, listing_write_enabled, write_enabled
 from product_text import clean_product_description
 from woo_category_taxonomy import infer_product_taxonomy
+from premier_log import REQUEST_ID_HEADER, log, log_exception, new_request_id
 
 
 def auth_headers(consumer_key, consumer_secret):
@@ -122,9 +123,18 @@ def product_view(item):
 
 
 class handler(BaseHTTPRequestHandler):
+    def _request_id(self):
+        if not getattr(self, "premier_request_id", ""):
+            self.premier_request_id = new_request_id()
+        return self.premier_request_id
+
     def _json(self, status, payload):
+        request_id = self._request_id()
+        if isinstance(payload, dict) and status >= 400 and "request_id" not in payload:
+            payload = {**payload, "request_id": request_id}
         body = json.dumps(payload).encode()
         self.send_response(status)
+        self.send_header(REQUEST_ID_HEADER, request_id)
         self.send_header("Content-Type", "application/json")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
@@ -148,6 +158,7 @@ class handler(BaseHTTPRequestHandler):
             ck = os.getenv("WC_CONSUMER_KEY", "")
             cs = os.getenv("WC_CONSUMER_SECRET", "")
             writable = listing_write_enabled()
+            shipment_writable = write_enabled()
 
             if not (base and ck and cs):
                 return self._json(
@@ -155,6 +166,7 @@ class handler(BaseHTTPRequestHandler):
                     {
                         "configured": False,
                         "writable": False,
+                        "shipment_writable": False,
                         "products": [],
                         "page": 1,
                         "total": 0,
@@ -195,6 +207,7 @@ class handler(BaseHTTPRequestHandler):
                 {
                     "configured": True,
                     "writable": writable,
+                    "shipment_writable": shipment_writable,
                     "products": [product_view(item) for item in rows],
                     "page": page,
                     "total": total,
@@ -208,6 +221,7 @@ class handler(BaseHTTPRequestHandler):
                 detail = exc.read().decode()[:1200]
             except Exception:
                 detail = ""
+            log("products.upstream_error", request_id=self._request_id(), upstream_status=exc.code, detail=detail[:300])
             return self._json(
                 client_status_for_woo_error(exc.code),
                 {
@@ -221,4 +235,5 @@ class handler(BaseHTTPRequestHandler):
                 },
             )
         except Exception as exc:
+            log_exception("products.list", exc, self._request_id())
             return self._json(500, {"configured": True, "writable": False, "error": str(exc)})

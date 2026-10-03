@@ -1,10 +1,11 @@
 # Premier Ops
 
-The actively deployed Premier Intake application lives in **[`dad-demo/`](./dad-demo/README.md)**.
+The deployed Premier Intake application lives in **[`dad-demo/`](./dad-demo/README.md)**. The Vercel projects use `dad-demo` as their root directory.
 
-The repository root also contains the earlier v0.6 FastAPI/SQLite prototype (`app.py`, root `app.js`, and `acceptance_test.py`). Those files are retained as historical implementation/reference material and are **not the source of truth for the current Vercel application**.
-
-For the current workflow, environment variables, persistence model, WooCommerce integration, and stability notes, use:
+Start here:
 
 - [Premier Intake production README](./dad-demo/README.md)
+- [Technical handoff runbook](./dad-demo/TECHNICAL_RUNBOOK.md)
 - [Stability audit](./dad-demo/STABILITY_AUDIT.md)
+
+The original v0.6 FastAPI/SQLite prototype that once lived at the repository root was removed; it is still available in git history before October 2026 if ever needed.

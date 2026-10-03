@@ -1,8 +1,12 @@
 import importlib.util
 import os
+import sys
 import unittest
 import urllib.parse
 from unittest.mock import patch
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import handler_harness as harness
 
 ROOT = os.path.dirname(os.path.dirname(__file__))
 API = os.path.join(ROOT, "api")
@@ -64,17 +68,78 @@ class AuthBoundaryTests(unittest.TestCase):
             self.assertTrue(auth_guard.listing_write_enabled())
             self.assertFalse(auth_guard.write_enabled())
 
-    def test_woo_manifest_endpoint_uses_same_live_write_gate_as_inventory(self):
-        with open(os.path.join(API, "woo.py"), encoding="utf-8") as handle:
-            source = handle.read()
-        self.assertIn(
-            "from auth_guard import session_valid, listing_write_enabled as live_write_enabled",
-            source,
-        )
-        self.assertNotIn(
-            "from auth_guard import session_valid, write_enabled as live_write_enabled",
-            source,
-        )
+    def _woo_env(self, production_override):
+        return {
+            "VERCEL_ENV": "production",
+            "WC_WRITE_ENABLED": "true",
+            "PREMIER_PRODUCTION_WRITES_ENABLED": production_override,
+            "PREMIER_APP_PASSWORD": "test-password",
+            "WC_BASE_URL": "https://store.test",
+            "WC_CONSUMER_KEY": "ck_test",
+            "WC_CONSUMER_SECRET": "cs_test",
+        }
+
+    def test_woo_shipment_publish_is_locked_in_production_without_override(self):
+        payload = {"model": "MODEL123", "title": "Test appliance", "quantity": 1}
+        with patch.dict(os.environ, self._woo_env(""), clear=False):
+            with patch.object(woo, "request_json") as request:
+                response = harness.call(
+                    woo.handler,
+                    "POST",
+                    "/api/woo",
+                    payload,
+                    harness.session_headers(auth_guard),
+                )
+        self.assertEqual(response.status, 403)
+        self.assertFalse(response.json["shipment_write_enabled"])
+        request.assert_not_called()
+
+    def test_woo_shipment_publish_runs_when_production_override_is_set(self):
+        payload = {"model": "MODEL123", "title": "Test appliance", "quantity": 1}
+        created = {"id": 5, "sku": "MODEL123", "status": "publish", "stock_quantity": 1}
+
+        def fake_request(url, headers, method="GET", payload=None, timeout=15):
+            if method == "GET":
+                return []
+            return created
+
+        with patch.dict(os.environ, self._woo_env("true"), clear=False):
+            with patch.object(woo, "request_json", side_effect=fake_request):
+                response = harness.call(
+                    woo.handler,
+                    "POST",
+                    "/api/woo",
+                    payload,
+                    harness.session_headers(auth_guard),
+                )
+        self.assertEqual(response.status, 200)
+        self.assertEqual(response.json["action"], "created")
+
+    def test_products_reports_listing_and_shipment_gates_separately(self):
+        class FakeResponse:
+            headers = {"X-WP-Total": "0", "X-WP-TotalPages": "0"}
+
+            def read(self):
+                return b"[]"
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        with patch.dict(os.environ, self._woo_env(""), clear=False):
+            with patch.object(products.urllib.request, "urlopen", return_value=FakeResponse()):
+                response = harness.call(
+                    products.handler,
+                    "GET",
+                    "/api/products?per_page=1",
+                    None,
+                    harness.session_headers(auth_guard),
+                )
+        self.assertEqual(response.status, 200)
+        self.assertTrue(response.json["writable"])
+        self.assertFalse(response.json["shipment_writable"])
 
     def test_woo_product_write_retries_without_remote_images(self):
         product = {

@@ -26,12 +26,38 @@ function lpeDraft(product){
       salePrice:String(product.sale_price??''),
       quantity:product.stock_quantity===null||product.stock_quantity===undefined?'':String(product.stock_quantity),
       images:lpeImages(product),
+      baseModified:String(product.date_modified||''),
       dirty:false,
+      stale:false,
       saving:false,
       status:''
     });
   }
   return lpeDrafts.get(id);
+}
+// The copy of the listing a draft was built from may be replaced by a refresh
+// (another device or WP admin changed it). A clean draft is simply rebuilt from
+// the new copy; a dirty draft is kept but flagged so the user knows the save
+// will be refused until they reload the listing.
+function lpeReconcileDraft(productId){
+  const id=Number(productId)||0,draft=lpeDrafts.get(id),record=typeof inventoryProductById==='function'?inventoryProductById(id):null;
+  if(!draft||!record)return false;
+  const modified=String(record.date_modified||'');
+  if(!modified||modified===draft.baseModified)return false;
+  if(draft.saving)return false;
+  if(!draft.dirty){lpeDrafts.delete(id);return true;}
+  draft.stale=true;
+  return true;
+}
+function lpeReconcileAllDrafts(){
+  let changed=false;
+  for(const id of [...lpeDrafts.keys()])if(lpeReconcileDraft(id))changed=true;
+  if(changed&&typeof currentScreen!=='undefined'&&currentScreen==='inventory-browser'&&typeof renderInventoryBrowser==='function')renderInventoryBrowser();
+}
+window.premierRuntime?.on('inventory:load:after',({error})=>{if(!error)lpeReconcileAllDrafts();});
+window.premierRuntime?.on('inventory:product:updated',({product})=>{if(lpeReconcileDraft(product?.id)&&typeof renderInventoryBrowser==='function'&&currentScreen==='inventory-browser')renderInventoryBrowser();});
+function lpeConflictBase(product){
+  return product?.date_modified?{expected_date_modified:String(product.date_modified)}:{};
 }
 function lpeMarkDirty(productId){
   const draft=lpeDrafts.get(Number(productId));
@@ -230,39 +256,65 @@ async function lpeProcessPhotoForUpload(file,mode='original'){
   return {blob:showroom,filename:`${base||'product-photo'}-showroom.jpg`,processed:true};
 }
 
+// Publish photos taken on every physical unit of a model, not only the first
+// one: the first unit's showroom image leads, then the other units' showroom
+// images, then gallery photos, up to WooCommerce's practical limit of 8.
+// Uploads are cached per unit so a retried sync never re-uploads.
+const PREMIER_MAX_LISTING_IMAGES=8;
 async function premierCollectShipmentImages(g,data,first){
   const urls=[];
   state.wooUploadedImages=state.wooUploadedImages||{};
   const cache=state.wooUploadedImages[g.model]||{};
-  const main=typeof getPhoto==='function'?getPhoto(first.unitId,'front'):null;
-  const gallery=typeof asRecords==='function'?asRecords(first.unitId,'gallery'):[];
-  if(main?.processedUrl){
-    if(cache.main)urls.push(cache.main);
-    else{
-      const blob=await fetch(main.processedUrl).then(r=>r.blob());
-      const uploaded=await premierUploadImageBlob(blob,`${g.model}-main.jpg`);
-      cache.main=uploaded.url;urls.push(uploaded.url);
-    }
-  }else if(data.image_url)urls.push(data.image_url);
-
-  cache.gallery=Array.isArray(cache.gallery)?cache.gallery:[];
-  for(let i=0;i<Math.min(gallery.length,6);i++){
-    if(cache.gallery[i]){urls.push(cache.gallery[i]);continue;}
-    const record=gallery[i],src=record?.originalUrl;
-    if(!src)continue;
-    const blob=await fetch(src).then(r=>r.blob());
-    const uploaded=await premierUploadImageBlob(blob,`${g.model}-gallery-${i+1}.jpg`);
-    cache.gallery[i]=uploaded.url;urls.push(uploaded.url);
-  }
-  if(!main){
-    for(const src of (data.images||[])){
-      if(src&&!urls.includes(src))urls.push(src);
-      if(urls.length>=8)break;
-    }
-  }
+  cache.units=cache.units&&typeof cache.units==='object'?cache.units:{};
   state.wooUploadedImages[g.model]=cache;
+  const units=(g.indexes||[]).map(index=>state.units[index]).filter(Boolean);
+  if(first&&!units.some(u=>u.unitId===first.unitId))units.unshift(first);
+  const unitCache=unit=>(cache.units[unit.unitId]=cache.units[unit.unitId]||{main:'',gallery:[]});
+  const push=url=>{if(url&&!urls.includes(url)&&urls.length<PREMIER_MAX_LISTING_IMAGES)urls.push(url);};
+  let anyMain=false;
+
+  // Main (showroom) photos, first unit first.
+  for(const unit of units){
+    const main=typeof getPhoto==='function'?getPhoto(unit.unitId,'front'):null;
+    if(!main?.processedUrl)continue;
+    anyMain=true;
+    const uc=unitCache(unit);
+    if(!uc.main){
+      if(unit.unitId===first?.unitId&&cache.main)uc.main=cache.main;
+      else{
+        const blob=await fetch(main.processedUrl).then(r=>r.blob());
+        const uploaded=await premierUploadImageBlob(blob,`${g.model}-${unit.unitId}-main.jpg`);
+        uc.main=uploaded.url;
+        if(unit.unitId===first?.unitId)cache.main=uploaded.url;
+        save();
+      }
+    }
+    push(uc.main);
+  }
+  if(!anyMain&&data.image_url)push(data.image_url);
+
+  // Gallery photos from every unit.
+  for(const unit of units){
+    const gallery=typeof asRecords==='function'?asRecords(unit.unitId,'gallery'):[];
+    const uc=unitCache(unit);
+    uc.gallery=Array.isArray(uc.gallery)?uc.gallery:[];
+    for(let i=0;i<Math.min(gallery.length,6)&&urls.length<PREMIER_MAX_LISTING_IMAGES;i++){
+      if(!uc.gallery[i]){
+        const src=gallery[i]?.originalUrl;
+        if(!src)continue;
+        const blob=await fetch(src).then(r=>r.blob());
+        const uploaded=await premierUploadImageBlob(blob,`${g.model}-${unit.unitId}-gallery-${i+1}.jpg`);
+        uc.gallery[i]=uploaded.url;
+        save();
+      }
+      push(uc.gallery[i]);
+    }
+  }
+  if(!anyMain){
+    for(const src of (data.images||[]))push(src);
+  }
   save();
-  return urls.slice(0,8);
+  return urls.slice(0,PREMIER_MAX_LISTING_IMAGES);
 }
 window.premierCollectShipmentImages=premierCollectShipmentImages;
 
@@ -299,6 +351,7 @@ function lpeEditorMarkup(product){
           <label><span>Quantity / stock quantity</span><input class="lpe-quantity" inputmode="numeric" value="${escAttr(draft.quantity)}" ${product.manage_stock?(canWrite?'':'readonly'):'disabled'}></label>
         </div>
         ${product.manage_stock?'':'<div class="note lpe-stock-note"><strong>Quantity is managed in WooCommerce:</strong> stock management is off for this product, so Premier will not change it.</div>'}
+        ${draft.stale?'<div class="note bad-note lpe-stale-note"><strong>Changed on another device:</strong> this listing was updated after you started editing. Update Listing will be refused until you reload it. <button type="button" class="btn secondary compact lpe-reload-listing">Reload listing</button></div>':''}
       </div>
       <section class="lpe-photos">
         <div class="lpe-section-head">
@@ -336,7 +389,8 @@ function lpeQuantityValue(value){
   return number;
 }
 function lpeUpdatePayload(product,draft){
-  const payload={product_id:product.id,model:product.sku||''};
+  const payload={product_id:product.id,model:product.sku||'',...lpeConflictBase(product)};
+  const baseKeys=Object.keys(payload).length;
   const name=draft.name.trim(),description=draft.description.trim();
   const brand=draft.brand.trim(),applianceCategory=draft.applianceCategory.trim();
   if(name!==String(product.name||'').trim())payload.name=name;
@@ -351,7 +405,7 @@ function lpeUpdatePayload(product,draft){
   if(brand!==String(product.brand||'').trim())payload.brand=brand;
   if(applianceCategory!==String(product.appliance_category||'').trim())payload.appliance_category=applianceCategory;
   if(lpeHasUnsavedPhotoChanges(product,draft))payload.images=draft.images.map(image=>image.id?{id:image.id}:{src:image.src});
-  return Object.keys(payload).length>2?payload:null;
+  return Object.keys(payload).length>baseKeys?payload:null;
 }
 function lpeWireEditor(row,product){
   const editor=row.querySelector('.lpe-editor');if(!editor)return;
@@ -360,6 +414,7 @@ function lpeWireEditor(row,product){
   const productId=Number(product.id);
   editor.open=lpeOpenEditors.has(productId);
   editor.addEventListener('toggle',()=>{if(editor.open)lpeOpenEditors.add(productId);else lpeOpenEditors.delete(productId);});
+  editor.querySelector('.lpe-reload-listing')?.addEventListener('click',()=>{lpeDrafts.delete(productId);lpeOpenEditors.add(productId);renderInventoryBrowser();toast('Showing the newest version of this listing');});
   title?.addEventListener('input',()=>{draft.name=title.value;lpeMarkDirty(product.id);});
   description?.addEventListener('input',()=>{draft.description=description.value;lpeMarkDirty(product.id);});
   regular?.addEventListener('input',()=>{draft.regularPrice=regular.value;lpeMarkDirty(product.id);});
@@ -424,6 +479,16 @@ function lpeWireEditor(row,product){
         body:JSON.stringify(payload)
       });
       const result=await response.json();
+      if(response.status===409&&result.conflict&&result.product){
+        // Another device changed this listing after the draft was built. Show
+        // the newest version instead of overwriting it with stale values.
+        inventoryApplyServerProduct(result.product);
+        lpeDrafts.delete(Number(product.id));
+        const fresh=lpeDraft(result.product);fresh.status=result.error||'Changed on another device · showing the newest version.';
+        lpeOpenEditors.add(Number(product.id));
+        renderInventoryBrowser();toast('This listing changed on another device. Your edit was not saved; the newest version is shown.');
+        return;
+      }
       if(!response.ok||result.error)throw new Error(result.error||`Update failed (${response.status})`);
       const updated=inventoryApplyServerProduct(result.product);
       if(!updated)throw new Error('WooCommerce did not return the updated product. Refresh Inventory and try again.');
@@ -438,9 +503,41 @@ function lpeWireEditor(row,product){
   });
 }
 function lpeWireInventoryTools(){
-  const descriptions=document.getElementById('lpeFillDescriptions'),titles=document.getElementById('lpeCleanTitles'),enabled=lpeWriteReady()&&!lpeBulkRunning;
+  const descriptions=document.getElementById('lpeFillDescriptions'),titles=document.getElementById('lpeCleanTitles'),categories=document.getElementById('lpeRepairCategories'),enabled=lpeWriteReady()&&!lpeBulkRunning;
   if(descriptions){descriptions.disabled=!enabled;descriptions.onclick=lpeFillMissingDescriptions;}
   if(titles){titles.disabled=!enabled;titles.onclick=lpeCleanRetailerTitles;}
+  if(categories){categories.disabled=!enabled;categories.onclick=lpeRepairWebsiteCategories;}
+}
+async function lpeRepairWebsiteCategories(){
+  if(lpeBulkRunning)return;
+  if(!lpeWriteReady()){toast('WooCommerce live editing must be enabled first');return;}
+  if(typeof window.repairPremierManagedCategories!=='function'){toast('Category repair is not available');return;}
+  if(!confirm('Repair website categories for every Premier-managed product?\n\nEach managed listing will be placed in New Appliances plus its brand and appliance-type categories. Categories added by hand in WooCommerce admin will be removed from those products. Products not created by Premier Intake are not touched.'))return;
+  lpeBulkRunning=true;
+  const button=document.getElementById('lpeRepairCategories');
+  if(button){button.disabled=true;button.textContent='Repairing categories…';}
+  const totals={checked:0,managed:0,moved:0,unchanged:0,errors:[]};
+  try{
+    let page=1;
+    for(let round=0;round<50;round+=1){
+      const result=await window.repairPremierManagedCategories({page});
+      if(!result)throw new Error('Category repair did not run. Refresh Website Inventory and try again.');
+      for(const key of ['checked','managed','moved','unchanged'])totals[key]+=Number(result[key])||0;
+      totals.errors.push(...(result.errors||[]));
+      if(!result.partial||!result.next_page)break;
+      page=Number(result.next_page);
+      if(button)button.textContent=`Repairing categories… (${totals.checked} checked)`;
+    }
+    const summary=`${totals.moved} moved · ${totals.unchanged} already correct · ${totals.managed} Premier-managed of ${totals.checked} checked`;
+    toast(totals.errors.length?`Category repair finished with ${totals.errors.length} error${totals.errors.length===1?'':'s'} · ${summary}`:`Category repair complete · ${summary}`);
+    if(totals.errors.length)console.warn('Category repair errors',totals.errors);
+  }catch(error){
+    toast(error.message||'Category repair failed');
+  }finally{
+    lpeBulkRunning=false;
+    if(button){button.disabled=false;button.textContent='🗂 Repair Website Categories';}
+    lpeWireInventoryTools();
+  }
 }
 function lpeCleanTitle(value){
   return typeof cleanRetailTitleText==='function'
@@ -450,7 +547,7 @@ function lpeCleanTitle(value){
 async function lpeUpdateProductName(product,name){
   const response=await fetch('/api/product',{
     method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({product_id:product.id,model:product.sku||'',name})
+    body:JSON.stringify({product_id:product.id,model:product.sku||'',name,...lpeConflictBase(product)})
   });
   const result=await response.json();
   if(!response.ok||result.error)throw new Error(result.error||`Update failed (${response.status})`);
@@ -498,7 +595,7 @@ async function lpeCleanRetailerTitles(){
 async function lpeUpdateOverview(product,description){
   const response=await fetch('/api/product',{
     method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({product_id:product.id,model:product.sku||'',description})
+    body:JSON.stringify({product_id:product.id,model:product.sku||'',description,...lpeConflictBase(product)})
   });
   const result=await response.json();
   if(!response.ok||result.error)throw new Error(result.error||`Update failed (${response.status})`);

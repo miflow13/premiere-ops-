@@ -91,19 +91,6 @@ function listingData(g){
   return {title:retailTitle(g,e),description,brand,features,specs,images,image_url,selected_image:selected,image_candidates:Array.isArray(e.image_candidates)?e.image_candidates:[],source_url:e.source_url||'',status:e.status||'pending',confidence:e.confidence||'unknown',retail:first.retail??g.msrp,premier:first.premier,qty:g.qty};
 }
 
-async function enrichModel(g,force=false){
-  const existing=getEnrichment(g);
-  if(existing&&!force&&['found','review','not_found'].includes(existing.status))return existing;
-  state.enrichment[g.model]={status:'searching'};save();
-  try{
-    const response=await fetch('/api/enrich4',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:g.model,item:g.item,description:g.description,hint:[g.item,g.description].filter(Boolean).join(' ')})});
-    if(!response.ok)throw new Error(`Lookup failed (${response.status})`);
-    state.enrichment[g.model]=await response.json();
-  }catch(err){
-    state.enrichment[g.model]={status:'error',model:g.model,error:err.message,description:g.description||'',features:[],specs:{},images:[],image_candidates:[],confidence:'low'};
-  }
-  save();if(currentScreen==='catalog')renderCatalog();return state.enrichment[g.model];
-}
 
 function dimensionEntries(specs){return Object.entries(specs).filter(([k])=>/height|width|depth|dimension/i.test(k));}
 function otherSpecEntries(specs){return Object.entries(specs).filter(([k])=>!/height|width|depth|dimension/i.test(k));}
@@ -144,15 +131,6 @@ function renderCatalog(){
   wrap.querySelectorAll('.pi-stock-choice').forEach(b=>b.onclick=()=>setStockImage(b.dataset.model,b.dataset.url));
 }
 
-function renderCustomerPreview(onlyModel=null){
-  const grid=document.getElementById('customerGrid');grid.innerHTML='';
-  groups().filter(g=>!onlyModel||g.model===onlyModel).forEach(g=>{
-    const data=listingData(g),first=state.units[g.indexes[0]],main=getPhoto(first.unitId,'front'),gallery=asRecords(first.unitId,'gallery'),hero=main?.processedUrl||data.image_url||'';
-    const extras=[...gallery.map(x=>x.originalUrl),...(main?[]:data.images.filter(x=>x&&x!==data.image_url))].slice(0,6),dims=dimensionEntries(data.specs),others=otherSpecEntries(data.specs),card=document.createElement('article');card.className='customer-card pi-product-card';
-    card.innerHTML=`<div class="pi-product-media"><div class="customer-image">${hero?`<img src="${escAttr(hero)}" alt="${escAttr(data.title)}">`:'<span>No product photo yet</span>'}</div>${extras.length?`<div class="pi-product-thumbs">${extras.map(src=>`<img src="${escAttr(src)}" alt="Additional product view">`).join('')}</div>`:''}<div class="pi-photo-source">${main?'Premier showroom photo':data.image_url?'Verified stock photo':'No photo available'}</div></div><div class="pi-product-copy"><div class="eyebrow">${escapeHtml(data.brand||g.item)}</div><h3>${escapeHtml(data.title)}</h3><div class="catalog-model">Model # ${escapeHtml(g.model)}</div><div class="pi-price">${data.premier!=null?`<span class="customer-msrp">${money(data.retail)}</span><strong>${money(data.premier)}</strong>`:`<strong>${money(data.retail)}</strong>`}</div><section class="pi-retail-block"><h4>Highlights</h4>${featureMarkup(data.features,10)}</section><section class="pi-retail-block"><h4>About this product</h4><p>${escapeHtml(data.description)}</p></section>${dims.length?`<section class="pi-retail-block"><h4>Dimensions</h4>${retailSpecGrid(dims,8)}</section>`:''}<section class="pi-retail-block"><h4>Specifications</h4>${retailSpecGrid(others,24)}</section>${data.source_url?`<div class="source-line">Product details verified against ${escapeHtml(data.source_url)}</div>`:''}</div>`;
-    grid.appendChild(card);
-  });
-}
 
 async function drawableFromBlob(blob){
   if(typeof blobToDrawable==='function')return await blobToDrawable(blob);
@@ -228,19 +206,6 @@ if(nextUnitBtn)nextUnitBtn.onclick=()=>{
   if(unitIndex<state.units.length-1){unitIndex++;renderUnit();toast('Saved. Next appliance.');}else toast('All appliances complete');
 };
 
-const draftButton2=document.getElementById('createWebsiteDrafts');
-if(draftButton2)draftButton2.onclick=async()=>{
-  let created=0,live=false;
-  for(const g of groups()){
-    const data=listingData(g);if(!['found','review'].includes(data.status))continue;
-    const first=state.units[g.indexes[0]],uploaded=getPhoto(first.unitId,'front');
-    try{
-      const response=await fetch('/api/woo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:g.model,brand:data.brand||g.brand||'',item:g.item||'',condition:first.condition||'new',title:data.title,description:data.description,features:data.features,specs:data.specs,quantity:g.qty,regular_price:data.retail,sale_price:data.premier,image_url:uploaded?'':data.image_url,images:uploaded?[]:data.images})});
-      const result=await response.json();state.websiteDrafts[g.model]=result;live=live||Boolean(result.live);created++;
-    }catch(err){state.websiteDrafts[g.model]={demo:true,status:'draft',error:err.message};created++;}
-  }
-  save();renderCatalog();renderCustomerPreview();toast(live?`${created} WooCommerce drafts created`:`${created} demo website drafts prepared`);show('customer');
-};
 
 const retailCss=document.createElement('style');retailCss.textContent=`
 .pi-photo-source{font-size:10px;color:var(--muted);font-weight:800;text-align:center;margin-top:7px}.pi-photo-empty{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0}.pi-photo-empty .hint{margin:0}.pi-photo-search{min-height:38px;white-space:nowrap}.pi-stock-picker{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:10px}.pi-stock-choice{border:1px solid var(--line);border-radius:12px;background:#fff;padding:6px;text-align:center;color:var(--navy);font-size:10px;font-weight:900}.pi-stock-choice img{width:100%;aspect-ratio:1;object-fit:contain;background:#f7f8f9;border-radius:8px}.pi-stock-choice span{display:block;padding:5px 2px 1px}.pi-stock-choice.selected{border:2px solid var(--navy);box-shadow:0 0 0 2px rgba(23,50,77,.08)}.pi-retail-block{border-top:1px solid var(--line);padding:18px 0}.pi-retail-block h4{font-size:17px;margin:0 0 10px}.pi-retail-block p{color:#44515e;line-height:1.6;margin:0}.pi-product-copy .pi-feature-list{font-size:14px;line-height:1.65}.pi-product-copy .pi-spec-grid>div{padding:11px}.pi-product-copy .pi-spec-grid b{font-size:11px}.pi-product-copy .pi-spec-grid span{font-size:13px}@media(max-width:760px){.pi-stock-picker{grid-template-columns:repeat(2,1fr)}}`;

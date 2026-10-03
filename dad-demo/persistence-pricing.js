@@ -27,16 +27,50 @@ function historyEntryKind(rowOrSnapshot){
 }
 function historyEntryLabel(rowOrSnapshot){return historyEntryKind(rowOrSnapshot)==='item'?'Individual Item':'Manifest';}
 function loadLocalManifestHistory(){
-  try{const rows=JSON.parse(localStorage.getItem(PREMIER_HISTORY_KEY)||'[]');return Array.isArray(rows)?rows:[];}catch{return [];}
+  let rows=[];
+  try{const parsed=JSON.parse(localStorage.getItem(PREMIER_HISTORY_KEY)||'[]');rows=Array.isArray(parsed)?parsed:[];}catch{rows=[];}
+  // A debounced history write is visible to readers immediately, without
+  // paying for the storage write on every keystroke.
+  if(historyPendingRow)return [cloneJson(historyPendingRow),...rows.filter(row=>row.id!==historyPendingRow.id)];
+  return rows;
 }
 function loadManifestHistory(){
   const local=loadLocalManifestHistory();
   return window.premierRuntime?.pipe('history:load',local,{limit:PREMIER_HISTORY_LIMIT})||local;
 }
-function saveManifestHistory(rows){
-  const prepared=window.premierRuntime?.pipe('history:save',Array.isArray(rows)?rows:[],{limit:PREMIER_HISTORY_LIMIT})||rows||[];
-  localStorage.setItem(PREMIER_HISTORY_KEY,JSON.stringify(prepared.slice(0,PREMIER_HISTORY_LIMIT)));
+function writeLocalHistoryRows(rows){
+  try{localStorage.setItem(PREMIER_HISTORY_KEY,JSON.stringify(rows));return true;}
+  catch(error){console.warn('Local history write failed',error);return false;}
 }
+function saveManifestHistory(rows){
+  // Any explicit write supersedes a pending debounced row: the caller read
+  // history (which already included that row) and decided what to keep.
+  historyPendingRow=null;clearTimeout(historyUpsertTimer);historyUpsertTimer=null;
+  const prepared=window.premierRuntime?.pipe('history:save',Array.isArray(rows)?rows:[],{limit:PREMIER_HISTORY_LIMIT})||rows||[];
+  const limited=prepared.slice(0,PREMIER_HISTORY_LIMIT);
+  if(writeLocalHistoryRows(limited))return;
+  // Storage is full. Rows the server already holds can live without their
+  // local snapshot (View Record and Open fetch it back); keep the active
+  // shipment's snapshot and any never-synced work intact.
+  const activeId=state?.manifestId||'';
+  const slim=row=>(row.id===activeId||!row._sharedSynced)?row:{...row,snapshot:null,_snapshotDropped:true};
+  if(writeLocalHistoryRows(limited.map(slim)))return;
+  if(writeLocalHistoryRows(limited.slice(0,10).map(slim)))return;
+  console.warn('History could not be saved locally; shared storage still has it');
+}
+// Price typing calls save() on every keystroke, and each history write
+// re-serialises every stored snapshot. Frequent save reasons are coalesced
+// into one write; readers still see the pending row through
+// loadLocalManifestHistory, and lifecycle saves write immediately.
+const PREMIER_HISTORY_DEBOUNCED_REASONS=new Set(['autosave','price-change','model-resolved']);
+let historyPendingRow=null,historyUpsertTimer=null;
+function flushHistoryUpsert(){
+  clearTimeout(historyUpsertTimer);historyUpsertTimer=null;
+  const row=historyPendingRow;if(!row)return;
+  historyPendingRow=null;
+  saveManifestHistory([row,...loadLocalManifestHistory().filter(item=>item.id!==row.id)]);
+}
+window.addEventListener('pagehide',flushHistoryUpsert);
 function manifestProgress(snapshot){
   if(!snapshot?.units?.length)return {done:0,total:4,label:'Empty'};
   const map=new Map();snapshot.units.forEach(u=>{if(!map.has(u.model))map.set(u.model,[]);map.get(u.model).push(u);});
@@ -55,18 +89,26 @@ function prepareManifestSave(reason='autosave'){
   state.saveReason=reason;
   return state.savedAt;
 }
-function upsertManifestHistory(reason='autosave',{touch=true}={}){
+function upsertManifestHistory(reason='autosave',{touch=true,defer=false}={}){
   if(!state?.units?.length)return;
   if(touch||!state.savedAt)prepareManifestSave(reason);
-  const id=manifestIdentity(state),snapshot=cloneJson(state),rows=loadLocalManifestHistory().filter(row=>row.id!==id);
-  rows.unshift({id,entryType:state.manualEntry?'item':'manifest',shipmentName:state.shipmentName||state.sourceFilename||'Shipment',sourceFilename:state.sourceFilename||'',importedAt:state.importedAt||state.savedAt,savedAt:state.savedAt,status:(state.workflow?.completedAt||state.workflow?.syncedAt)?'Complete':state.status||'In progress',units:state.units.length,models:new Set(state.units.map(u=>u.model)).size,totalMsrp:state.units.reduce((sum,u)=>sum+(Number(u.msrp)||0),0),progress:manifestProgress(state),snapshot});
-  saveManifestHistory(rows);
+  const id=manifestIdentity(state),snapshot=cloneJson(state);
+  const row={id,entryType:state.manualEntry?'item':'manifest',shipmentName:state.shipmentName||state.sourceFilename||'Shipment',sourceFilename:state.sourceFilename||'',importedAt:state.importedAt||state.savedAt,savedAt:state.savedAt,status:(state.workflow?.completedAt||state.workflow?.syncedAt)?'Complete':state.status||'In progress',units:state.units.length,models:new Set(state.units.map(u=>u.model)).size,totalMsrp:state.units.reduce((sum,u)=>sum+(Number(u.msrp)||0),0),progress:manifestProgress(state),snapshot};
+  if(defer){
+    historyPendingRow=row;
+    clearTimeout(historyUpsertTimer);
+    historyUpsertTimer=setTimeout(flushHistoryUpsert,400);
+    return;
+  }
+  historyPendingRow=null;clearTimeout(historyUpsertTimer);historyUpsertTimer=null;
+  saveManifestHistory([row,...loadLocalManifestHistory().filter(item=>item.id!==id)]);
 }
 window.premierRuntime?.on('state:before-save',({meta})=>{
   if(state?.units?.length)prepareManifestSave(meta?.reason||'autosave');
 });
 window.premierRuntime?.on('state:after-save',({meta})=>{
-  if(state?.units?.length)upsertManifestHistory(meta?.reason||'autosave',{touch:false});
+  const reason=meta?.reason||'autosave';
+  if(state?.units?.length)upsertManifestHistory(reason,{touch:false,defer:!meta?.immediate&&PREMIER_HISTORY_DEBOUNCED_REASONS.has(reason)});
   refreshPersistenceControls();
 });
 

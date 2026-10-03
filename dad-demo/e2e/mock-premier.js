@@ -48,7 +48,7 @@ function productView(product){
     images,
     image:images[0]?.src||'',
     date_created:product.date_created||'2026-09-18T12:00:00',
-    date_modified:new Date().toISOString()
+    date_modified:product.date_modified||'2026-09-18T12:00:00'
   };
 }
 
@@ -62,9 +62,12 @@ class MockPremierBackend{
     this.wooCalls=[];
     this.productUpdateCalls=[];
     this.imageImports=[];
+    this.imageCounter=0;
     this.shipmentFailuresRemaining=0;
     this.productUpdateFailuresRemaining=0;
     this.productUpdateDelayMs=0;
+    this.wooDelayMs=0;
+    this.enrichDelayMs=0;
     this.productUpdateTransform=null;
   }
 
@@ -110,6 +113,7 @@ class MockPremierBackend{
 
     if(url.pathname==='/api/enrich5'||url.pathname==='/api/enrich'){
       const body=JSON.parse(request.postData()||'{}');
+      if(this.enrichDelayMs>0)await new Promise(resolve=>setTimeout(resolve,this.enrichDelayMs));
       const model=String(body.model||'WRT518SZFM').toUpperCase();
       return json(route,200,{
         status:'found',
@@ -206,10 +210,20 @@ class MockPremierBackend{
       }
       const sku=String(body.model||'').toUpperCase();
       this.wooCalls.push(structuredClone(body));
+      if(this.wooDelayMs>0)await new Promise(resolve=>setTimeout(resolve,this.wooDelayMs));
       let product=this.products.get(sku);
-      if(!product){
-        product={id:++this.productId,sku,date_created:'2026-09-18T12:00:00'};
+      if(product){
+        // Existing SKU: additive, idempotent restock. Nothing else changes.
+        const token=String(body.sync_token||'');
+        if(token&&product.sync_token===token){
+          return json(route,200,{...productView(product),live:true,action:'already-synced',added_quantity:0,previous_stock_quantity:product.stock_quantity});
+        }
+        const previous=Number(product.stock_quantity)||0;
+        product={...product,stock_quantity:previous+(Number(body.quantity)||0),status:product.status==='draft'?'publish':product.status,sync_token:token||product.sync_token||'',date_modified:this.nextRevision()};
+        this.products.set(sku,product);
+        return json(route,200,{...productView(product),live:true,action:'restocked',previous_stock_quantity:previous,added_quantity:Number(body.quantity)||0});
       }
+      product={id:++this.productId,sku,date_created:'2026-09-18T12:00:00',sync_token:String(body.sync_token||'')};
       product={
         ...product,
         name:body.title||sku,
@@ -231,7 +245,7 @@ class MockPremierBackend{
         permalink:`https://store.test/product/${sku.toLowerCase()}`
       };
       this.products.set(sku,product);
-      return json(route,200,{...productView(product),live:true,created:true});
+      return json(route,200,{...productView(product),live:true,created:true,action:'created',added_quantity:Number(body.quantity)||1,previous_stock_quantity:null});
     }
 
     if(url.pathname==='/api/products'&&method==='GET'){
@@ -243,6 +257,7 @@ class MockPremierBackend{
       return json(route,200,{
         configured:true,
         writable:true,
+        shipment_writable:true,
         products:rows,
         total:rows.length,
         total_pages:1,
@@ -260,6 +275,9 @@ class MockPremierBackend{
       }
       const product=[...this.products.values()].find(p=>Number(p.id)===Number(body.product_id))||this.products.get(String(body.model||'').toUpperCase());
       if(!product)return json(route,404,{error:'Product not found'});
+      if(body.expected_date_modified&&String(body.expected_date_modified)!==productView(product).date_modified){
+        return json(route,409,{error:'This listing was changed on another device after you opened it. The newest version is shown; re-enter your change.',conflict:true,product:productView(product)});
+      }
       for(const key of ['regular_price','sale_price']){
         if(!Object.hasOwn(body,key))continue;
         const value=String(body[key]??'').trim();
@@ -299,13 +317,16 @@ class MockPremierBackend{
       }
       if(Array.isArray(body.images))product.images=body.images.map(image=>image.src||image).filter(Boolean);
       if(typeof this.productUpdateTransform==='function')Object.assign(product,this.productUpdateTransform(structuredClone(body),structuredClone(product))||{});
+      product.date_modified=this.nextRevision();
+      this.products.set(product.sku,product);
       return json(route,200,{live:true,product:productView(product)});
     }
 
     if(url.pathname==='/api/images'&&method==='POST'){
       const body=JSON.parse(request.postData()||'{}');
       this.imageImports.push(body);
-      return json(route,200,{id:'0123456789abcdef0123456789abcdef',url:'https://images.test/media/0123456789abcdef0123456789abcdef.jpg',content_type:'image/jpeg',bytes:128});
+      const imageId=(++this.imageCounter).toString(16).padStart(32,'0');
+      return json(route,200,{id:imageId,url:`https://images.test/media/${imageId}.jpg`,content_type:'image/jpeg',bytes:128});
     }
     if(url.pathname==='/api/images'&&method==='DELETE'){
       return json(route,200,{deleted:true,id:url.searchParams.get('id')||''});
@@ -316,7 +337,7 @@ class MockPremierBackend{
       return json(route,200,{products:rows,total:rows.length});
     }
 
-    return json(route,200,{ok:true,configured:true,writable:true});
+    return json(route,200,{ok:true,configured:true,writable:true,shipment_writable:true});
   }
 }
 

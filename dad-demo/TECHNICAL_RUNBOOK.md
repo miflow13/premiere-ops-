@@ -23,13 +23,14 @@ This document is for maintenance and recovery. Do not store passwords, API keys,
 Optional:
 
 - `JINA_API_KEY`
+- `PREMIER_IMAGE_RETENTION_DAYS` (default 30) for the shared image store purge
 
 ## Production write gate
 
 Website Inventory maintenance and shipment publishing use separate safety boundaries:
 
-- `WC_WRITE_ENABLED=true` allows signed-in Website Inventory edits (title, description, quantity, prices, photos, and moving a listing to Trash).
-- `PREMIER_PRODUCTION_WRITES_ENABLED=true` is additionally required for the manifest/shipment publishing path in Vercel production.
+- `WC_WRITE_ENABLED=true` allows signed-in Website Inventory edits (title, description, quantity, prices, photos, moving a listing to Trash) and the manual category repair tool.
+- `PREMIER_PRODUCTION_WRITES_ENABLED=true` is additionally required for the manifest/shipment publishing path (`/api/woo`) in Vercel production. `/api/products` reports both gates as `writable` and `shipment_writable`; `/api/health` reports them too.
 
 This lets routine listing maintenance stay available while shipment publishing remains in safe testing mode. Set `WC_WRITE_ENABLED=false` to disable all WooCommerce mutations.
 
@@ -43,6 +44,14 @@ Before treating a production change as ready:
 4. Smoke-test the affected flow in the deployed app.
 5. For shared-state changes, test with two signed-in tabs/devices.
 6. For write-path changes, test read-only first, then one controlled WooCommerce item before a full shipment.
+
+## Diagnosing "Premier Intake isn't working"
+
+1. Open `https://<deployment>/api/health`. It reports which pieces are configured and whether listing edits and shipment publishing are enabled, without signing in.
+2. Signed in, open `https://<deployment>/api/health?deep=1`. It pings the shared database and the WooCommerce API and reports `database_ok` / `woocommerce_ok` with a short detail (latency or the upstream error).
+3. Every API response carries an `X-Premier-Request-Id` header, and every error body includes `request_id`. Ask for the id shown in the browser (Network tab, or the error toast where surfaced) and search the Vercel function logs for it.
+4. Function logs are one JSON line per event: `error` (endpoint, error type, message), `shipments.save` (shipment id, outcome: saved / conflict / immutable / deleted), `woo.upsert` (sku, action, previous stock, added), `product.update`, `images.upload`, `auth.failed`. No cookies, passwords, or keys are logged.
+5. CI runs on every pull request: Python tests (including the shared-shipment revision tests against a real Postgres), JavaScript syntax, the runtime and history smoke tests, the architecture guard, and the Playwright suite.
 
 ## Fast recovery steps
 

@@ -24,6 +24,7 @@ Website Inventory reads live WooCommerce products and supports:
 - exact-model description autofill
 - bulk fill of missing descriptions
 - cleanup of retailer/store names from product titles
+- manual, confirmed repair of website categories for Premier-managed listings
 - adding/removing/reordering photos
 - choosing the main product photo
 - background removal + Premier showroom composition for new photos
@@ -31,7 +32,9 @@ Website Inventory reads live WooCommerce products and supports:
 ## Data and synchronization
 
 - Postgres is the shared authority for shipment snapshots/history.
-- Shared saves use revision checks so an older device cannot silently overwrite newer work.
+- Shared saves use revision checks so an older device cannot silently overwrite newer work. When a stale device's edit cannot be kept, the app says which edit was not applied.
+- Listing edits in Website Inventory carry the `date_modified` they were based on; WooCommerce changes made elsewhere are never overwritten, the newest version is shown instead.
+- History shows up to 200 shared records; the browser keeps full snapshots for the 30 most recent and fetches older ones on demand. Work that never reached shared storage can still be reopened from History and syncs on its next save.
 - Deleted shipments use tombstones to prevent stale clients from recreating them.
 - Completed shipments are immutable documentation records.
 - Browser localStorage/IndexedDB are local cache and photo-working layers.
@@ -47,12 +50,14 @@ Website Inventory reads live WooCommerce products and supports:
 
 Production write safety:
 
-- Production stays read-only unless `PREMIER_PRODUCTION_WRITES_ENABLED=true` is also set.
-- Leave `PREMIER_PRODUCTION_WRITES_ENABLED` unset during training, QA, or any session where live WooCommerce changes are not intended.
+- `WC_WRITE_ENABLED=true` enables signed-in Website Inventory edits (title, description, prices, quantity, photos, Trash) and the manual category repair tool.
+- Shipment publishing (Finish & Sync, History repair) additionally requires `PREMIER_PRODUCTION_WRITES_ENABLED=true` on Vercel production. Without it the app shows "Complete Test — No Website Changes" and `/api/woo` returns 403.
+- Leave `PREMIER_PRODUCTION_WRITES_ENABLED` unset during training, QA, or any session where live WooCommerce changes are not intended. Set `WC_WRITE_ENABLED=false` to stop every WooCommerce mutation.
 
 Optional:
 
 - `JINA_API_KEY`
+- `PREMIER_IMAGE_RETENTION_DAYS` (default 30): how long uploaded listing photos stay in the shared image store after WooCommerce has imported them. Expired rows are purged on the next upload.
 
 Use a dedicated least-privilege WooCommerce API key. Do not use the owner's WordPress password.
 

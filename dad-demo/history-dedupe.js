@@ -23,39 +23,42 @@ function rowFingerprint(row){
   return row?.fingerprint||row?.snapshot?.manifestFingerprint||manifestContentFingerprint(row?.snapshot);
 }
 function mergedHistoryRows(rows){
-  const map=new Map();
+  // History rows are keyed by manifest ID only. Rows with identical content
+  // but different IDs are distinct shipments (a restock of the same model, or
+  // the same manifest imported again) and must never be collapsed into one
+  // record or re-keyed to an older record's ID. Matching content is only
+  // surfaced as an "imported N times" note.
+  const byId=new Map();
   for(const incoming of (Array.isArray(rows)?rows:[])){
-    const row=cloneJson(incoming),fp=rowFingerprint(row)||`legacy-${row.id||Math.random()}`;
+    const row=cloneJson(incoming);
+    const fp=rowFingerprint(row)||`legacy-${row.id||Math.random()}`;
     row.fingerprint=fp;
-    if(row.snapshot){row.snapshot.manifestFingerprint=fp;row.snapshot.manifestId=row.id||row.snapshot.manifestId;}
-    const existing=map.get(fp);
-    if(!existing){row.uploadCount=Math.max(1,Number(row.uploadCount)||1);map.set(fp,row);continue;}
+    if(row.snapshot)row.snapshot.manifestFingerprint=fp;
+    const key=String(row.id||`row-${Math.random()}`);
+    const existing=byId.get(key);
+    if(!existing){byId.set(key,row);continue;}
     const existingTime=new Date(existing.savedAt||existing.importedAt||0).getTime()||0;
     const rowTime=new Date(row.savedAt||row.importedAt||0).getTime()||0;
-    const newest=rowTime>=existingTime?row:existing;
-    const oldestImported=[existing.importedAt,row.importedAt].filter(Boolean).sort()[0]||newest.importedAt;
-    newest.id=existing.id||row.id||newest.id;
-    newest.fingerprint=fp;
-    newest.firstImportedAt=existing.firstImportedAt||row.firstImportedAt||oldestImported;
-    newest.uploadCount=Math.max(Number(existing.uploadCount)||1,Number(row.uploadCount)||1)+1;
-    if(newest.snapshot){newest.snapshot.manifestId=newest.id;newest.snapshot.manifestFingerprint=fp;}
-    map.set(fp,newest);
+    byId.set(key,rowTime>=existingTime?row:existing);
   }
-  return [...map.values()].sort((a,b)=>(new Date(b.savedAt||0).getTime()||0)-(new Date(a.savedAt||0).getTime()||0));
+  const countByFingerprint=new Map();
+  for(const row of byId.values())countByFingerprint.set(row.fingerprint,(countByFingerprint.get(row.fingerprint)||0)+1);
+  for(const row of byId.values())row.uploadCount=countByFingerprint.get(row.fingerprint)||1;
+  return [...byId.values()].sort((a,b)=>(new Date(b.savedAt||0).getTime()||0)-(new Date(a.savedAt||0).getTime()||0));
 }
 
 window.premierRuntime?.on('history:load',rows=>mergedHistoryRows(rows));
 window.premierRuntime?.on('history:save',rows=>mergedHistoryRows(rows));
 
+// The identity hook only stamps the content fingerprint. It must never swap
+// the active shipment's ID for an older history row with the same content:
+// that silently merged a re-import or a repeat individual item into a
+// completed record on the server.
 window.premierRuntime?.on('manifest:identity',(currentId,{snapshot})=>{
   if(!snapshot)return currentId;
   const fp=manifestContentFingerprint(snapshot);
-  if(!fp)return currentId;
-  snapshot.manifestFingerprint=fp;
-  const history=mergedHistoryRows(loadLocalManifestHistory());
-  const sameById=history.find(row=>row.id===currentId&&rowFingerprint(row)===fp);
-  const sameByContent=history.find(row=>rowFingerprint(row)===fp);
-  return (sameById||sameByContent)?.id||currentId||`manifest-${fp}`;
+  if(fp)snapshot.manifestFingerprint=fp;
+  return currentId;
 });
 
 window.premierRuntime?.on('render:history:after',({rows})=>{
@@ -67,7 +70,7 @@ window.premierRuntime?.on('render:history:after',({rows})=>{
     if(small&&!small.dataset.dedupeNote){
       small.dataset.dedupeNote='1';
       const noun=typeof historyEntryKind==='function'&&historyEntryKind(row)==='item'?'item':'manifest';
-      small.textContent+=` · same ${noun} combined ${row.uploadCount} times`;
+      small.textContent+=` · same ${noun} imported ${row.uploadCount} times`;
     }
   }
 });

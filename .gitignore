@@ -1,6 +1,11 @@
 .venv/
 __pycache__/
 *.py[cod]
-data/*.db
+
 .env
 .DS_Store
+
+# e2e local artifacts
+dad-demo/e2e/node_modules/
+dad-demo/e2e/test-results/
+dad-demo/e2e/playwright-report/

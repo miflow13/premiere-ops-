@@ -8,6 +8,7 @@ on:
       - "fix/**"
       - "feat/**"
       - "refactor/**"
+      - "claude/**"
     paths:
       - "dad-demo/**/*.py"
       - "dad-demo/**/*.js"
@@ -16,6 +17,7 @@ on:
       - "dad-demo/e2e/package.json"
       - "dad-demo/e2e/package-lock.json"
       - ".github/workflows/e2e-smoke.yml"
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -35,7 +37,7 @@ jobs:
         with:
           node-version: "20"
       - name: Install E2E dependencies
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
       - name: Run Dad workflow and two-device tests

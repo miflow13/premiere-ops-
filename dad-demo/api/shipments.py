@@ -7,9 +7,15 @@ import urllib.parse
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from auth_guard import session_valid
 from db import configured, connect, ensure_schema, jsonb
+from premier_log import REQUEST_ID_HEADER, log, log_exception, new_request_id
 
 
 MAX_BODY = 5 * 1024 * 1024
+# History rows carry no snapshot, so a larger window is cheap. The client
+# fetches a snapshot on demand when a record is opened.
+DEFAULT_LIST_LIMIT = 200
+MAX_LIST_LIMIT = 500
+TOMBSTONE_LIMIT = 1000
 
 
 def shipment_complete(snapshot):
@@ -116,9 +122,18 @@ def row_view(row, include_snapshot=False):
 
 
 class handler(BaseHTTPRequestHandler):
+    def _request_id(self):
+        if not getattr(self, "premier_request_id", ""):
+            self.premier_request_id = new_request_id()
+        return self.premier_request_id
+
     def _json(self, status, payload):
+        request_id = self._request_id()
+        if isinstance(payload, dict) and status >= 400 and "request_id" not in payload:
+            payload = {**payload, "request_id": request_id}
         body = json.dumps(payload).encode()
         self.send_response(status)
+        self.send_header(REQUEST_ID_HEADER, request_id)
         self.send_header("Content-Type", "application/json")
         self.send_header("Cache-Control", "no-store, max-age=0")
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -151,6 +166,11 @@ class handler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         query = urllib.parse.parse_qs(parsed.query)
         shipment_id = str((query.get("id") or [""])[0]).strip()
+        try:
+            limit = int((query.get("limit") or [DEFAULT_LIST_LIMIT])[0])
+        except (TypeError, ValueError):
+            limit = DEFAULT_LIST_LIMIT
+        limit = max(1, min(MAX_LIST_LIMIT, limit))
 
         try:
             with connect() as conn:
@@ -195,17 +215,21 @@ class handler(BaseHTTPRequestHandler):
                                total_msrp, progress
                         FROM premier_shipments
                         ORDER BY saved_at DESC
-                        LIMIT 50
-                        """
+                        LIMIT %s
+                        """,
+                        (limit,),
                     )
                     rows = cur.fetchall()
+                    cur.execute("SELECT COUNT(*) AS total FROM premier_shipments")
+                    total = int((cur.fetchone() or {}).get("total") or 0)
                     cur.execute(
                         """
                         SELECT id
                         FROM premier_shipment_tombstones
                         ORDER BY deleted_at DESC
-                        LIMIT 250
-                        """
+                        LIMIT %s
+                        """,
+                        (TOMBSTONE_LIMIT,),
                     )
                     deleted_ids = [row["id"] for row in cur.fetchall()]
                     return self._json(
@@ -214,9 +238,12 @@ class handler(BaseHTTPRequestHandler):
                             "configured": True,
                             "shipments": [row_view(row) for row in rows],
                             "deleted_ids": deleted_ids,
+                            "total": total,
+                            "limit": limit,
                         },
                     )
         except Exception as exc:
+            log_exception("shipments.get", exc, self._request_id(), shipment_id=shipment_id)
             return self._json(
                 500,
                 {"configured": True, "error": f"Shared storage error: {exc}"},
@@ -259,6 +286,7 @@ class handler(BaseHTTPRequestHandler):
                         (summary["id"],),
                     )
                     if cur.fetchone():
+                        log("shipments.save", request_id=self._request_id(), shipment_id=summary["id"], outcome="deleted")
                         return self._json(
                             410,
                             {
@@ -288,6 +316,7 @@ class handler(BaseHTTPRequestHandler):
                         # Completed shipments are documentation records. Never
                         # allow a stale browser/device to reopen or mutate them.
                         if shipment_complete(current["snapshot"]):
+                            log("shipments.save", request_id=self._request_id(), shipment_id=summary["id"], outcome="immutable")
                             return self._json(
                                 200,
                                 {
@@ -303,6 +332,14 @@ class handler(BaseHTTPRequestHandler):
                             else ""
                         )
                         if not base_revision or base_revision != current_revision:
+                            log(
+                                "shipments.save",
+                                request_id=self._request_id(),
+                                shipment_id=summary["id"],
+                                outcome="conflict",
+                                base_revision=base_revision,
+                                current_revision=current_revision,
+                            )
                             return self._json(
                                 409,
                                 {
@@ -356,11 +393,21 @@ class handler(BaseHTTPRequestHandler):
                     row = cur.fetchone()
                 conn.commit()
 
+            log(
+                "shipments.save",
+                request_id=self._request_id(),
+                shipment_id=summary["id"],
+                outcome="saved",
+                status=summary["status"],
+                units=summary["units"],
+                saved_at=row["saved_at"].isoformat() if row and row.get("saved_at") else "",
+            )
             return self._json(
                 200,
                 {"configured": True, "saved": True, "shipment": row_view(row)},
             )
         except Exception as exc:
+            log_exception("shipments.save", exc, self._request_id())
             return self._json(
                 500,
                 {"configured": True, "error": f"Could not save shipment: {exc}"},
@@ -402,11 +449,13 @@ class handler(BaseHTTPRequestHandler):
                     )
                     deleted = cur.fetchone()
                 conn.commit()
+            log("shipments.delete", request_id=self._request_id(), shipment_id=shipment_id, existed=bool(deleted))
             return self._json(
                 200,
                 {"configured": True, "deleted": bool(deleted), "id": shipment_id},
             )
         except Exception as exc:
+            log_exception("shipments.delete", exc, self._request_id(), shipment_id=shipment_id)
             return self._json(
                 500,
                 {"configured": True, "error": f"Could not delete shipment: {exc}"},
