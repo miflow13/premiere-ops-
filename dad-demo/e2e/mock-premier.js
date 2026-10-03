@@ -65,6 +65,8 @@ class MockPremierBackend{
     this.shipmentFailuresRemaining=0;
     this.productUpdateFailuresRemaining=0;
     this.productUpdateDelayMs=0;
+    this.wooDelayMs=0;
+    this.enrichDelayMs=0;
     this.productUpdateTransform=null;
   }
 
@@ -110,6 +112,7 @@ class MockPremierBackend{
 
     if(url.pathname==='/api/enrich5'||url.pathname==='/api/enrich'){
       const body=JSON.parse(request.postData()||'{}');
+      if(this.enrichDelayMs>0)await new Promise(resolve=>setTimeout(resolve,this.enrichDelayMs));
       const model=String(body.model||'WRT518SZFM').toUpperCase();
       return json(route,200,{
         status:'found',
@@ -206,6 +209,7 @@ class MockPremierBackend{
       }
       const sku=String(body.model||'').toUpperCase();
       this.wooCalls.push(structuredClone(body));
+      if(this.wooDelayMs>0)await new Promise(resolve=>setTimeout(resolve,this.wooDelayMs));
       let product=this.products.get(sku);
       if(product){
         // Existing SKU: additive, idempotent restock. Nothing else changes.

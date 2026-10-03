@@ -1,0 +1,169 @@
+// Regression coverage for the production-hardening audit fixes:
+// re-import identity, sync re-entry, additive restock, and research cleanup.
+const {test,expect}=require('@playwright/test');
+const {
+  MockPremierBackend,
+  installMockRoutes,
+  waitForApp,
+  startShipmentFromDashboard
+}=require('../mock-premier');
+
+const MANIFEST_CSV=
+  'Brand,Item,Description,Model Number,MSRP,Cost\n'+
+  'Whirlpool,Refrigerator,Top freezer refrigerator,WRT518SZFM,899,510\n';
+
+async function uploadManifest(page){
+  await page.evaluate(()=>show('landing'));
+  await page.locator('#landing [data-go="upload"]').click();
+  await page.locator('#manifestFile').setInputFiles({name:'dad-smoke-manifest.csv',mimeType:'text/csv',buffer:Buffer.from(MANIFEST_CSV)});
+  await page.locator('#processManifest').click();
+  await page.waitForSelector('#home.active');
+}
+
+async function flushShared(page,reason){
+  return await page.evaluate(async reason=>{
+    save({reason,shared:false});
+    await window.premierRuntime.emitAsync('shipment:flush',{reason,manifestId:state.manifestId});
+    return {manifestId:state?.manifestId||'',revision:state?.sharedRevision||''};
+  },reason);
+}
+
+async function markReadyToSync(page){
+  await page.evaluate(()=>{
+    const w=streamlinedWorkflow();
+    w.detailsReviewed=true;w.reviewed=true;w.photosSkipped=true;
+    state.units.forEach(unit=>{unit.premier=699;});
+    save({reason:'test-ready'});
+    show('home');
+  });
+  await expect(page.locator('#gdContinue')).toHaveText('Finish & Sync Website');
+}
+
+test('re-importing the same manifest after completion starts a new shipment instead of joining the old record',async({browser})=>{
+  const backend=new MockPremierBackend();
+  const context=await browser.newContext();
+  await installMockRoutes(context,backend);
+  const page=await context.newPage();
+  await waitForApp(page);
+  await startShipmentFromDashboard(page);
+  const first=await flushShared(page,'first-import');
+  expect(backend.shipments.has(first.manifestId)).toBe(true);
+
+  // Complete the first shipment on the server and archive it locally.
+  await page.evaluate(()=>{
+    const completedAt=new Date().toISOString();
+    const w=streamlinedWorkflow();
+    w.detailsReviewed=true;w.reviewed=true;w.photosSkipped=true;w.syncedAt=completedAt;w.completedAt=completedAt;
+    state.status='Complete';state.completedAt=completedAt;
+  });
+  await flushShared(page,'completed');
+  await page.evaluate(()=>archiveCompletedActiveShipment({navigate:true}));
+  await page.waitForFunction(()=>state===null);
+  expect(backend.shipments.get(first.manifestId).snapshot.status).toBe('Complete');
+
+  // Same file, same content: this is a restock, not a reopen.
+  await uploadManifest(page);
+  await page.waitForFunction(()=>state?.enrichment?.WRT518SZFM?.status==='found'&&researchRunning===false);
+  const second=await flushShared(page,'second-import');
+  expect(second.manifestId).toBeTruthy();
+  expect(second.manifestId).not.toBe(first.manifestId);
+  expect(await page.evaluate(()=>state!==null&&state.status!=='Complete')).toBe(true);
+  await expect(page.locator('#home')).toHaveClass(/active/);
+  expect(backend.shipments.size).toBe(2);
+  expect(backend.shipments.get(first.manifestId).snapshot.status).toBe('Complete');
+
+  await page.evaluate(()=>show('history'));
+  await expect(page.locator('#manifestHistoryList .mh-card')).toHaveCount(2);
+  await context.close();
+});
+
+test('Finish & Sync cannot be started twice and keeps its progress on the live button',async({browser})=>{
+  const backend=new MockPremierBackend();
+  const context=await browser.newContext();
+  await installMockRoutes(context,backend);
+  const page=await context.newPage();
+  await waitForApp(page);
+  await startShipmentFromDashboard(page);
+  await markReadyToSync(page);
+
+  backend.wooDelayMs=1500;
+  page.on('dialog',dialog=>dialog.accept());
+  await page.locator('#gdContinue').click();
+  await page.waitForFunction(()=>window.premierShipmentSyncInFlight()===true);
+
+  // A re-rendered dashboard must show a disabled, in-progress button.
+  await page.evaluate(()=>save({reason:'test-rerender'}));
+  await expect(page.locator('#gdContinue')).toBeDisabled();
+  await expect(page.locator('#gdContinue')).toContainText(/Syncing/);
+  await expect(page.locator('#sfCloseManifest')).toBeDisabled();
+
+  // A second start (double-click, keyboard, or stale handler) is a no-op.
+  await page.evaluate(()=>syncShipmentToWoo());
+  await page.evaluate(()=>closeManifestComplete());
+
+  await expect(page.locator('#history')).toHaveClass(/active/,{timeout:20000});
+  expect(backend.wooCalls.length).toBe(1);
+  expect(await page.evaluate(()=>window.premierShipmentSyncInFlight())).toBe(false);
+  await context.close();
+});
+
+test('a shipment containing a SKU already on the website adds stock and leaves the listing alone',async({browser})=>{
+  const backend=new MockPremierBackend();
+  backend.products.set('WRT518SZFM',{
+    id:77,sku:'WRT518SZFM',name:'Hand-edited website title',description:'Edited in Website Inventory',
+    regular_price:'949',sale_price:'',status:'publish',stock_quantity:2,images:['https://images.test/media/existing.jpg'],
+    date_created:'2026-08-01T12:00:00'
+  });
+  const context=await browser.newContext();
+  await installMockRoutes(context,backend);
+  const page=await context.newPage();
+  await waitForApp(page);
+  await startShipmentFromDashboard(page);
+  await markReadyToSync(page);
+
+  page.on('dialog',dialog=>dialog.accept());
+  await page.locator('#gdContinue').click();
+  await expect(page.locator('#history')).toHaveClass(/active/,{timeout:20000});
+
+  expect(backend.wooCalls.length).toBe(1);
+  expect(backend.wooCalls[0].sync_token).toMatch(/^manifest-.+:WRT518SZFM$/);
+  const product=backend.products.get('WRT518SZFM');
+  expect(product.stock_quantity).toBe(3);
+  expect(product.name).toBe('Hand-edited website title');
+  expect(product.description).toBe('Edited in Website Inventory');
+  expect(product.regular_price).toBe('949');
+  expect(product.images).toEqual(['https://images.test/media/existing.jpg']);
+
+  // Replaying the same shipment token must not add the units again.
+  const replay=await page.evaluate(async token=>{
+    const response=await fetch('/api/woo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:'WRT518SZFM',quantity:1,status:'publish',sync_token:token})});
+    return await response.json();
+  },backend.wooCalls[0].sync_token);
+  expect(replay.action).toBe('already-synced');
+  expect(backend.products.get('WRT518SZFM').stock_quantity).toBe(3);
+  await context.close();
+});
+
+test('starting a new manifest while research is running does not leave research stuck',async({browser})=>{
+  const backend=new MockPremierBackend();
+  backend.enrichDelayMs=2500;
+  const context=await browser.newContext();
+  await installMockRoutes(context,backend);
+  const page=await context.newPage();
+  await waitForApp(page);
+
+  await uploadManifest(page);
+  await page.waitForFunction(()=>researchRunning===true);
+  page.once('dialog',dialog=>dialog.accept());
+  await page.locator('#newManifest').click();
+  await page.waitForFunction(()=>state===null);
+
+  // The in-flight lookup finishes against a cleared state and must release the flag.
+  await page.waitForFunction(()=>researchRunning===false,null,{timeout:10000});
+
+  backend.enrichDelayMs=0;
+  await uploadManifest(page);
+  await page.waitForFunction(()=>state?.enrichment?.WRT518SZFM?.status==='found'&&researchRunning===false,null,{timeout:10000});
+  expect(await page.evaluate(()=>Object.keys(state.enrichment))).toEqual(['WRT518SZFM']);
+  await context.close();
+});

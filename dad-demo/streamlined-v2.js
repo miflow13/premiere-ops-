@@ -1,5 +1,9 @@
 const STREAMLINED_WORKFLOW_VERSION=3;
 const RESEARCH_ACTIVE_WINDOW_MS=75000;
+// True while Finish & Sync is publishing. Every save() re-renders the guided
+// dashboard with a fresh button, so the guard lives here, not on the DOM.
+let shipmentSyncInFlight=false;
+window.premierShipmentSyncInFlight=()=>shipmentSyncInFlight;
 
 function streamlinedWorkflow(){
   if(!state)return null;
@@ -58,6 +62,7 @@ guidedNextStep=function(){
   const c=guidedCounts();
   if(!c)return {key:'upload',label:'Add Manifest',sub:'Start by uploading a shipment manifest.',go:'upload'};
   if(shipmentIsComplete())return {key:'done',label:'Shipment Complete',sub:'This shipment is closed and saved for documentation. Website listings can still be updated from Website Inventory.',done:true};
+  if(shipmentSyncInFlight)return {key:'syncing',label:'Syncing website…',sub:'Premier Intake is publishing this shipment to WooCommerce. Keep this page open until it finishes.',disabled:true};
   if(!c.workflow.detailsReviewed){
     if(c.searching>0)return {key:'researching',label:`Researching ${c.researched} of ${c.gs.length} models${c.active?` · ${c.active} active`:''}…`,sub:'Premier Intake is finding titles, specifications, and stock photos automatically.',disabled:true};
     if(c.unresolved>0)return {key:'fixes',label:`Fix ${c.unresolved} product${c.unresolved===1?'':'s'}`,sub:'Only products that need attention are shown.',go:'fixes'};
@@ -326,6 +331,10 @@ async function flushCompletedShipment(reason){
 }
 async function closeManifestComplete(){
   if(!state?.units?.length||shipmentIsComplete())return;
+  if(shipmentSyncInFlight){
+    toast('Website sync is still running. Wait for it to finish.');
+    return;
+  }
   if(researchRunning){
     toast('Product research is still running. Close the manifest once the current lookup finishes.');
     return;
@@ -361,8 +370,14 @@ async function closeManifestComplete(){
 }
 window.closeManifestComplete=closeManifestComplete;
 
+function setSyncProgress(text){
+  const button=document.getElementById('gdContinue');
+  if(button)button.textContent=text;
+}
 async function syncShipmentToWoo(){
-  const w=streamlinedWorkflow(),gs=groups();
+  if(shipmentSyncInFlight){toast('Website sync is already running');return;}
+  if(!state?.units?.length||shipmentIsComplete())return;
+  const gs=groups();
   const descriptionReady=gs.filter(g=>{
     const data=listingData(g),e=state.enrichment?.[g.model]||{};
     return String(e.about_product||e.description||data.description||g.description||'').replace(/\s+/g,' ').trim().length>=40;
@@ -377,7 +392,27 @@ async function syncShipmentToWoo(){
     `${imageReady}/${gs.length} main images ready`
   ].join(' · ');
   if(!confirm(`Finish and publish this shipment to WooCommerce?\n\n${preflight}\n\nAfter a successful sync, this shipment is closed and saved as documentation. Future listing edits happen in Website Inventory.`))return;
-  const btn=document.getElementById('gdContinue');if(btn){btn.disabled=true;btn.textContent='Syncing 0/'+gs.length+'…';}
+  if(shipmentSyncInFlight)return;
+  shipmentSyncInFlight=true;
+  try{
+    await runShipmentSync(gs);
+  }catch(error){
+    console.warn('Website sync stopped',error);
+    toast(error?.message||'Website sync failed. Check Website Inventory before trying again.');
+  }finally{
+    shipmentSyncInFlight=false;
+    if(state?.units?.length&&typeof renderGuidedDashboard==='function')renderGuidedDashboard();
+  }
+}
+async function runShipmentSync(gs){
+  const manifestId=state?.manifestId||'';
+  // Re-read the workflow object after every await: a shared-save conflict can
+  // replace `state` while WooCommerce calls are in flight.
+  const workflow=()=>{
+    if(!state?.units?.length||(state.manifestId||'')!==manifestId)throw new Error('The shipment changed while syncing. Reload and check Website Inventory before syncing again.');
+    return streamlinedWorkflow();
+  };
+  setSyncProgress('Syncing 0/'+gs.length+'…');
   const results=[],errors=[];let cursor=0,finished=0;
   async function worker(){
     while(cursor<gs.length){
@@ -385,14 +420,14 @@ async function syncShipmentToWoo(){
       try{const result=await syncOneProduct(g);results.push({model:g.model,...result});state.websiteDrafts[g.model]=result;}
       catch(error){errors.push({model:g.model,error:error.message});}
       finished++;
-      if(btn)btn.textContent=`Syncing ${finished}/${gs.length}…`;
+      setSyncProgress(`Syncing ${finished}/${gs.length}…`);
       save();
     }
   }
   // Two concurrent Woo requests is fast enough for a shipment while reducing
   // rate-limit spikes and transient failures on shared hosting.
   await Promise.all(Array.from({length:Math.min(2,gs.length)},()=>worker()));
-  w.syncResults={results,errors,at:new Date().toISOString()};
+  workflow().syncResults={results,errors,at:new Date().toISOString()};
   if(errors.length){
     save();
     const first=errors[0],more=errors.length>1?` · +${errors.length-1} more`:'';
@@ -401,13 +436,13 @@ async function syncShipmentToWoo(){
     return;
   }
 
-  if(btn)btn.textContent='Verifying website…';
+  setSyncProgress('Verifying website…');
   let verification=await verifyShipmentInWoo(gs);
 
   // Repair only the models WooCommerce failed to read back correctly.
   // syncOneProduct is an SKU upsert, so successful models are not recreated.
   if(verification.failures.length){
-    if(btn)btn.textContent=`Repairing ${verification.failures.length} item${verification.failures.length===1?'':'s'}…`;
+    setSyncProgress(`Repairing ${verification.failures.length} item${verification.failures.length===1?'':'s'}…`);
     const repairErrors=[];
     for(const failure of verification.failures){
       const g=gs.find(group=>normalizedSku(group.model)===normalizedSku(failure.model));
@@ -421,10 +456,11 @@ async function syncShipmentToWoo(){
       }
     }
     if(repairErrors.length)errors.push(...repairErrors);
-    if(btn)btn.textContent='Verifying repaired items…';
+    setSyncProgress('Verifying repaired items…');
     verification=await verifyShipmentInWoo(gs);
   }
 
+  const w=workflow();
   w.syncResults={results,errors,verification,at:new Date().toISOString()};
   if(errors.length||verification.failures.length){
     save();
@@ -744,8 +780,8 @@ window.premierRuntime?.on('render:guided-dashboard:after',({next})=>{
     close.type='button';
     close.id='sfCloseManifest';
     close.className='btn secondary';
-    close.textContent=researchRunning?'Wait for Research':'Close & Complete';
-    close.disabled=Boolean(researchRunning);
+    close.textContent=shipmentSyncInFlight?'Syncing…':researchRunning?'Wait for Research':'Close & Complete';
+    close.disabled=Boolean(researchRunning||shipmentSyncInFlight);
     close.onclick=closeManifestComplete;
     actions.appendChild(close);
   }

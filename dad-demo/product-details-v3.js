@@ -57,6 +57,12 @@ function richerSpecGroups(data){
 
 // Use the richer enrichment endpoint without changing the manifest importer.
 enrichModel=async function(g,force=false){
+  if(!state?.enrichment||!g?.model)return null;
+  // A shared-save conflict, a history resume, or Start New Manifest can
+  // replace `state` while a lookup is in flight. Results must only be written
+  // into the shipment that requested them.
+  const manifestId=(typeof manifestIdentity==='function'?manifestIdentity(state):state.manifestId)||'';
+  const stillActive=()=>Boolean(state?.enrichment)&&(state.manifestId||'')===manifestId;
   const existing=state.enrichment?.[g.model];
   if(typeof shipmentIsComplete==='function'&&shipmentIsComplete()){
     toast('This shipment is complete. Update the live listing from Website Inventory.');
@@ -94,19 +100,24 @@ enrichModel=async function(g,force=false){
 
   try{
     try{
-      state.enrichment[g.model]=await lookup(24000);
+      const first=await lookup(24000);
+      if(!stillActive())return null;
+      state.enrichment[g.model]=first;
     }catch(firstErr){
       const transient=
         firstErr?.name==='AbortError' ||
         [408,425,429,500,502,503,504].includes(firstErr?.status);
       if(!transient)throw firstErr;
       await new Promise(resolve=>setTimeout(resolve,450));
-      state.enrichment[g.model]=await lookup(30000);
+      const second=await lookup(30000);
+      if(!stillActive())return null;
+      state.enrichment[g.model]=second;
       if(state.enrichment[g.model]&&typeof state.enrichment[g.model]==='object'){
         state.enrichment[g.model].retried=true;
       }
     }
   }catch(err){
+    if(!stillActive())return null;
     const message=err?.name==='AbortError'
       ?'Research timed out twice — retry this model'
       :(err.message||'Lookup failed');
@@ -117,6 +128,7 @@ enrichModel=async function(g,force=false){
     };
   }
 
+  if(!stillActive())return null;
   if(state.enrichment?.[g.model]&&state.enrichment[g.model].status!=='searching'){
     state.enrichment[g.model].researchCompletedAt=new Date().toISOString();
   }

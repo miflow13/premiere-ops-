@@ -327,21 +327,38 @@ async function enrichModel(g,force=false){
 async function researchAllModels(force=true){
   if(!state||researchRunning)return;
   researchRunning=true;updateStats();
-  const gs=groups();
-  let cursor=0;
-  async function worker(workerIndex){
-    // Stagger the first requests so three workers don't hit search providers
-    // in the exact same millisecond.
-    if(workerIndex)await new Promise(resolve=>setTimeout(resolve,workerIndex*180));
-    while(cursor<gs.length){
-      const i=cursor++;
-      await enrichModel(gs[i],force);
-      updateStats();
+  // Assign the shipment id now so the comparison below is stable even if the
+  // first save happens inside the loop.
+  const manifestId=(typeof manifestIdentity==='function'?manifestIdentity(state):state.manifestId)||'';
+  const sameShipment=()=>Boolean(state?.units?.length)&&(state.manifestId||'')===manifestId;
+  let completed=false;
+  try{
+    const gs=groups();
+    let cursor=0;
+    async function worker(workerIndex){
+      // Stagger the first requests so three workers don't hit search providers
+      // in the exact same millisecond.
+      if(workerIndex)await new Promise(resolve=>setTimeout(resolve,workerIndex*180));
+      // Stop quietly if the shipment was replaced, archived, or cleared while
+      // research was running; a new import starts its own research.
+      while(cursor<gs.length&&sameShipment()){
+        const i=cursor++;
+        await enrichModel(gs[i],force);
+        if(sameShipment())updateStats();
+      }
     }
+    const workerCount=Math.min(3,gs.length);
+    await Promise.all(Array.from({length:workerCount},(_,i)=>worker(i)));
+    completed=sameShipment();
+  }catch(error){
+    console.warn('Model research stopped early',error);
+  }finally{
+    // Never leave researchRunning stuck: it blocks auto-research for the next
+    // import and disables Close & Complete.
+    researchRunning=false;
+    updateStats();
   }
-  const workerCount=Math.min(3,gs.length);
-  await Promise.all(Array.from({length:workerCount},(_,i)=>worker(i)));
-  researchRunning=false;updateStats();
+  if(!completed)return;
   if(currentScreen==='catalog')renderCatalog();
   toast('Model research finished');
 }
