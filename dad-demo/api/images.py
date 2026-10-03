@@ -17,6 +17,9 @@ from db import configured, connect, ensure_schema
 from premier_log import REQUEST_ID_HEADER, log, log_exception, new_request_id
 
 MAX_BODY = 4 * 1024 * 1024
+# WooCommerce copies an image into its own media library when it imports the
+# product, so Premier's copy only needs to outlive the sync and its retries.
+DEFAULT_RETENTION_DAYS = 30
 MAX_IMAGE = 3 * 1024 * 1024
 ALLOWED_TYPES = {"image/jpeg", "image/png", "image/webp"}
 
@@ -86,6 +89,29 @@ def _download_source_image(source_url):
         raise ValueError("The searched photo is larger than 3 MB.")
     return raw, content_type
 
+
+
+def retention_days():
+    raw = os.getenv("PREMIER_IMAGE_RETENTION_DAYS", "").strip()
+    try:
+        days = int(raw) if raw else DEFAULT_RETENTION_DAYS
+    except ValueError:
+        days = DEFAULT_RETENTION_DAYS
+    return max(1, days)
+
+
+def purge_expired_images(cur, days=None):
+    """Delete stored images older than the retention window; returns the count."""
+    days = retention_days() if days is None else max(1, int(days))
+    cur.execute(
+        """
+        DELETE FROM premier_product_images
+        WHERE created_at < NOW() - make_interval(days => %s)
+        RETURNING id
+        """,
+        (days,),
+    )
+    return len(cur.fetchall())
 
 
 def _image_extension(content_type):
@@ -219,8 +245,13 @@ class handler(BaseHTTPRequestHandler):
                         """,
                         (image_id, filename, content_type, raw),
                     )
+                    try:
+                        purged = purge_expired_images(cur)
+                    except Exception as exc:  # cleanup must never fail an upload
+                        purged = 0
+                        log_exception("images.purge", exc, self._request_id())
                 conn.commit()
-            log("images.upload", request_id=self._request_id(), image_id=image_id, bytes=len(raw), source="url" if source_url else "upload")
+            log("images.upload", request_id=self._request_id(), image_id=image_id, bytes=len(raw), source="url" if source_url else "upload", purged=purged)
             return self._json(200, {
                 "id": image_id,
                 "url": public_url(self.headers, image_id, content_type),

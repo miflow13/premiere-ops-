@@ -62,6 +62,7 @@ class MockPremierBackend{
     this.wooCalls=[];
     this.productUpdateCalls=[];
     this.imageImports=[];
+    this.imageCounter=0;
     this.shipmentFailuresRemaining=0;
     this.productUpdateFailuresRemaining=0;
     this.productUpdateDelayMs=0;
@@ -324,7 +325,8 @@ class MockPremierBackend{
     if(url.pathname==='/api/images'&&method==='POST'){
       const body=JSON.parse(request.postData()||'{}');
       this.imageImports.push(body);
-      return json(route,200,{id:'0123456789abcdef0123456789abcdef',url:'https://images.test/media/0123456789abcdef0123456789abcdef.jpg',content_type:'image/jpeg',bytes:128});
+      const imageId=(++this.imageCounter).toString(16).padStart(32,'0');
+      return json(route,200,{id:imageId,url:`https://images.test/media/${imageId}.jpg`,content_type:'image/jpeg',bytes:128});
     }
     if(url.pathname==='/api/images'&&method==='DELETE'){
       return json(route,200,{deleted:true,id:url.searchParams.get('id')||''});

@@ -32,7 +32,9 @@ Website Inventory reads live WooCommerce products and supports:
 ## Data and synchronization
 
 - Postgres is the shared authority for shipment snapshots/history.
-- Shared saves use revision checks so an older device cannot silently overwrite newer work.
+- Shared saves use revision checks so an older device cannot silently overwrite newer work. When a stale device's edit cannot be kept, the app says which edit was not applied.
+- Listing edits in Website Inventory carry the `date_modified` they were based on; WooCommerce changes made elsewhere are never overwritten, the newest version is shown instead.
+- History shows up to 200 shared records; the browser keeps full snapshots for the 30 most recent and fetches older ones on demand. Work that never reached shared storage can still be reopened from History and syncs on its next save.
 - Deleted shipments use tombstones to prevent stale clients from recreating them.
 - Completed shipments are immutable documentation records.
 - Browser localStorage/IndexedDB are local cache and photo-working layers.
@@ -55,6 +57,7 @@ Production write safety:
 Optional:
 
 - `JINA_API_KEY`
+- `PREMIER_IMAGE_RETENTION_DAYS` (default 30): how long uploaded listing photos stay in the shared image store after WooCommerce has imported them. Expired rows are purged on the next upload.
 
 Use a dedicated least-privilege WooCommerce API key. Do not use the owner's WordPress password.
 

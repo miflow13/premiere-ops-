@@ -256,39 +256,65 @@ async function lpeProcessPhotoForUpload(file,mode='original'){
   return {blob:showroom,filename:`${base||'product-photo'}-showroom.jpg`,processed:true};
 }
 
+// Publish photos taken on every physical unit of a model, not only the first
+// one: the first unit's showroom image leads, then the other units' showroom
+// images, then gallery photos, up to WooCommerce's practical limit of 8.
+// Uploads are cached per unit so a retried sync never re-uploads.
+const PREMIER_MAX_LISTING_IMAGES=8;
 async function premierCollectShipmentImages(g,data,first){
   const urls=[];
   state.wooUploadedImages=state.wooUploadedImages||{};
   const cache=state.wooUploadedImages[g.model]||{};
-  const main=typeof getPhoto==='function'?getPhoto(first.unitId,'front'):null;
-  const gallery=typeof asRecords==='function'?asRecords(first.unitId,'gallery'):[];
-  if(main?.processedUrl){
-    if(cache.main)urls.push(cache.main);
-    else{
-      const blob=await fetch(main.processedUrl).then(r=>r.blob());
-      const uploaded=await premierUploadImageBlob(blob,`${g.model}-main.jpg`);
-      cache.main=uploaded.url;urls.push(uploaded.url);
-    }
-  }else if(data.image_url)urls.push(data.image_url);
-
-  cache.gallery=Array.isArray(cache.gallery)?cache.gallery:[];
-  for(let i=0;i<Math.min(gallery.length,6);i++){
-    if(cache.gallery[i]){urls.push(cache.gallery[i]);continue;}
-    const record=gallery[i],src=record?.originalUrl;
-    if(!src)continue;
-    const blob=await fetch(src).then(r=>r.blob());
-    const uploaded=await premierUploadImageBlob(blob,`${g.model}-gallery-${i+1}.jpg`);
-    cache.gallery[i]=uploaded.url;urls.push(uploaded.url);
-  }
-  if(!main){
-    for(const src of (data.images||[])){
-      if(src&&!urls.includes(src))urls.push(src);
-      if(urls.length>=8)break;
-    }
-  }
+  cache.units=cache.units&&typeof cache.units==='object'?cache.units:{};
   state.wooUploadedImages[g.model]=cache;
+  const units=(g.indexes||[]).map(index=>state.units[index]).filter(Boolean);
+  if(first&&!units.some(u=>u.unitId===first.unitId))units.unshift(first);
+  const unitCache=unit=>(cache.units[unit.unitId]=cache.units[unit.unitId]||{main:'',gallery:[]});
+  const push=url=>{if(url&&!urls.includes(url)&&urls.length<PREMIER_MAX_LISTING_IMAGES)urls.push(url);};
+  let anyMain=false;
+
+  // Main (showroom) photos, first unit first.
+  for(const unit of units){
+    const main=typeof getPhoto==='function'?getPhoto(unit.unitId,'front'):null;
+    if(!main?.processedUrl)continue;
+    anyMain=true;
+    const uc=unitCache(unit);
+    if(!uc.main){
+      if(unit.unitId===first?.unitId&&cache.main)uc.main=cache.main;
+      else{
+        const blob=await fetch(main.processedUrl).then(r=>r.blob());
+        const uploaded=await premierUploadImageBlob(blob,`${g.model}-${unit.unitId}-main.jpg`);
+        uc.main=uploaded.url;
+        if(unit.unitId===first?.unitId)cache.main=uploaded.url;
+        save();
+      }
+    }
+    push(uc.main);
+  }
+  if(!anyMain&&data.image_url)push(data.image_url);
+
+  // Gallery photos from every unit.
+  for(const unit of units){
+    const gallery=typeof asRecords==='function'?asRecords(unit.unitId,'gallery'):[];
+    const uc=unitCache(unit);
+    uc.gallery=Array.isArray(uc.gallery)?uc.gallery:[];
+    for(let i=0;i<Math.min(gallery.length,6)&&urls.length<PREMIER_MAX_LISTING_IMAGES;i++){
+      if(!uc.gallery[i]){
+        const src=gallery[i]?.originalUrl;
+        if(!src)continue;
+        const blob=await fetch(src).then(r=>r.blob());
+        const uploaded=await premierUploadImageBlob(blob,`${g.model}-${unit.unitId}-gallery-${i+1}.jpg`);
+        uc.gallery[i]=uploaded.url;
+        save();
+      }
+      push(uc.gallery[i]);
+    }
+  }
+  if(!anyMain){
+    for(const src of (data.images||[]))push(src);
+  }
   save();
-  return urls.slice(0,8);
+  return urls.slice(0,PREMIER_MAX_LISTING_IMAGES);
 }
 window.premierCollectShipmentImages=premierCollectShipmentImages;
 

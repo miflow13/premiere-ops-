@@ -42,6 +42,11 @@ Shared shipment writes use an optimistic revision check. A stale device receives
 - Category repair is a manual, confirmed, resumable Inventory tool, never automatic.
 - History rows are keyed by shipment id only; a re-import or repeat individual item never takes over an older record's id.
 - Finish & Sync cannot be started twice; research always releases `researchRunning`.
+- Listing edits send `expected_date_modified`; `/api/product` refuses a stale copy with 409 and the editor shows the newest listing.
+- Local saves survive a full browser (shared saves continue) and history writes are coalesced instead of rewritten per keystroke.
+- A 409 merge names the local edits it did not keep; the `pagehide` beacon only sends unsynced work.
+- Dead research endpoints (`enrich`, `enrich2`, `enrich3`), the root prototype, the Pages workflow, and the overridden duplicate frontend functions are removed.
+- Shared image rows expire after `PREMIER_IMAGE_RETENTION_DAYS` (default 30), purged on upload.
 
 ## Highest-value remaining engineering work
 
@@ -79,7 +84,7 @@ The current SKU upsert is idempotent enough to retry safely, but the final sync 
 
 ### 4. Move long-lived images to object storage
 
-Postgres `BYTEA` is acceptable at the current small scale, but product photos should eventually move to object storage with a retention/cleanup policy. The app should remove abandoned temporary images.
+Postgres `BYTEA` is acceptable at the current small scale, and rows now expire after the retention window. Product photos should still eventually move to object storage if volume grows.
 
 ### 5. Reduce external browser dependencies
 

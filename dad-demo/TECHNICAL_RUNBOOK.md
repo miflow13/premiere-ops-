@@ -23,6 +23,7 @@ This document is for maintenance and recovery. Do not store passwords, API keys,
 Optional:
 
 - `JINA_API_KEY`
+- `PREMIER_IMAGE_RETENTION_DAYS` (default 30) for the shared image store purge
 
 ## Production write gate
 

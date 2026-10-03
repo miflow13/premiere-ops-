@@ -5,7 +5,8 @@ const {
   MockPremierBackend,
   installMockRoutes,
   waitForApp,
-  startShipmentFromDashboard
+  startShipmentFromDashboard,
+  PIXEL_PNG
 }=require('../mock-premier');
 
 const MANIFEST_CSV=
@@ -268,5 +269,130 @@ test('typing a price does not rewrite the whole history store on every keystroke
   // The debounced write still landed with the final value.
   const row=await page.evaluate(()=>JSON.parse(localStorage.getItem('premier-intake-manifest-history-v1'))[0]);
   expect(row.snapshot.units[0].premier).toBe(1299);
+  await context.close();
+});
+
+test('a stale device is told which of its edits the merge did not keep',async({browser})=>{
+  const backend=new MockPremierBackend();
+  const contextA=await browser.newContext(),contextB=await browser.newContext();
+  await installMockRoutes(contextA,backend);await installMockRoutes(contextB,backend);
+  const pageA=await contextA.newPage(),pageB=await contextB.newPage();
+  await waitForApp(pageA);
+  await startShipmentFromDashboard(pageA);
+  await pageA.evaluate(()=>{state.units.forEach(u=>{u.premier=600;});});
+  const a=await flushShared(pageA,'device-a-price');
+  expect(backend.shipments.get(a.manifestId).snapshot.units[0].premier).toBe(600);
+
+  await waitForApp(pageB);
+  await pageB.locator('#dv2Actions [data-go="history"]').click();
+  await pageB.locator('.mh-open').click();
+  await expect(pageB.locator('#home')).toHaveClass(/active/);
+  expect(await pageB.evaluate(()=>state.units[0].premier)).toBe(600);
+
+  // A moves on; B still holds the old revision and changes the same price.
+  await pageA.evaluate(()=>{state.units.forEach(u=>{u.premier=650;});});
+  await flushShared(pageA,'device-a-newer');
+  await pageB.evaluate(()=>{state.units.forEach(u=>{u.premier=500;});});
+  await flushShared(pageB,'device-b-stale');
+
+  const toast=await pageB.evaluate(()=>document.getElementById('toast')?.textContent||'');
+  expect(toast).toContain('not applied');
+  expect(toast).toContain('Premier price 500');
+  expect(toast).not.toContain('Combined');
+  expect(backend.shipments.get(a.manifestId).snapshot.units[0].premier).toBe(650);
+  expect(await pageB.evaluate(()=>state.units[0].premier)).toBe(650);
+  await contextA.close();await contextB.close();
+});
+
+test('work that never reached shared storage can still be reopened from History',async({browser})=>{
+  const backend=new MockPremierBackend();
+  backend.shipmentFailuresRemaining=50;
+  const context=await browser.newContext();
+  await installMockRoutes(context,backend);
+  const page=await context.newPage();
+  await waitForApp(page);
+  await startShipmentFromDashboard(page);
+  const id=await page.evaluate(async()=>{await saveFinishLater();return state?.manifestId||'';});
+  expect(backend.shipments.size).toBe(0);
+  await page.evaluate(()=>show('history'));
+  await expect(page.locator('#manifestHistoryList .mh-card')).toHaveCount(1);
+  await expect(page.locator('.mh-open')).toHaveText('Open');
+  await page.evaluate(()=>{window.__toasts=[];const original=toast;toast=message=>{window.__toasts.push(String(message));return original(message);};});
+  await page.locator('.mh-open').click();
+  await expect(page.locator('#home')).toHaveClass(/active/);
+  expect(await page.evaluate(()=>window.__toasts.some(t=>t.includes('saved on this device')))).toBe(true);
+  expect(await page.evaluate(()=>state?.units?.length)).toBe(1);
+  // Storage recovers: the next save pushes it.
+  backend.shipmentFailuresRemaining=0;
+  const result=await flushShared(page,'recovered');
+  expect(backend.shipments.has(result.manifestId)).toBe(true);
+  await context.close();
+});
+
+// The photo step auto-advances between units, so pin the unit explicitly and
+// wait for that unit's own flag rather than whatever unitIndex points at.
+async function uploadMainPhoto(page,index=0){
+  await page.evaluate(()=>{bgRemovalModulePromise=Promise.resolve({default:async blob=>blob,removeBackground:async blob=>blob});});
+  await page.evaluate(i=>{unitIndex=i;renderUnit();},index);
+  await page.waitForFunction(i=>document.getElementById('unitId')?.textContent===state.units[i].unitId,index);
+  await page.locator('#frontPhoto').setInputFiles({name:`unit-${index+1}.png`,mimeType:'image/png',buffer:PIXEL_PNG});
+  await page.waitForFunction(i=>Boolean(state?.units?.[i]?.photos?.front),index);
+  await page.waitForTimeout(300);
+}
+
+test('a removed intake photo stays removed after a reload',async({browser})=>{
+  const backend=new MockPremierBackend();
+  const context=await browser.newContext();
+  await installMockRoutes(context,backend);
+  const page=await context.newPage();
+  await waitForApp(page);
+  await startShipmentFromDashboard(page);
+  await page.evaluate(()=>show('photos'));
+  await uploadMainPhoto(page,0);
+  await page.evaluate(()=>{unitIndex=0;renderUnit();});
+  await page.locator('#frontPreview .remove-photo').click();
+  await expect(page.locator('#toast')).toContainText('Photo removed');
+  await page.waitForTimeout(300);
+
+  await page.reload();
+  await page.waitForFunction(()=>document.body.classList.contains('auth-locked')===false&&typeof window.premierRuntime==='object');
+  await page.waitForTimeout(800);
+  const after=await page.evaluate(()=>({flag:state?.units?.[0]?.photos?.front||0,record:Boolean(getPhoto(state?.units?.[0]?.unitId,'front'))}));
+  expect(after.flag).toBeFalsy();
+  expect(after.record).toBe(false);
+  await context.close();
+});
+
+test('photos from every physical unit are published, not only the first',async({browser})=>{
+  const backend=new MockPremierBackend();
+  const context=await browser.newContext();
+  await installMockRoutes(context,backend);
+  const page=await context.newPage();
+  await waitForApp(page);
+  await page.evaluate(()=>show('landing'));
+  await page.locator('#landing [data-go="upload"]').click();
+  await page.locator('#manifestFile').setInputFiles({name:'two-units.csv',mimeType:'text/csv',buffer:Buffer.from(
+    'Brand,Item,Description,Model Number,MSRP,Cost\n'+
+    'Whirlpool,Refrigerator,Top freezer refrigerator,WRT518SZFM,899,510\n'+
+    'Whirlpool,Refrigerator,Top freezer refrigerator,WRT518SZFM,899,510\n'
+  )});
+  await page.locator('#processManifest').click();
+  await page.waitForSelector('#home.active');
+  await page.waitForFunction(()=>state?.enrichment?.WRT518SZFM?.status==='found'&&researchRunning===false);
+  expect(await page.evaluate(()=>state.units.length)).toBe(2);
+
+  await page.evaluate(()=>show('photos'));
+  await uploadMainPhoto(page,0);
+  await uploadMainPhoto(page,1);
+  expect(await page.evaluate(()=>state.units.map(u=>Boolean(getPhoto(u.unitId,'front'))))).toEqual([true,true]);
+  await markReadyToSync(page);
+  page.on('dialog',dialog=>dialog.accept());
+  await page.locator('#gdContinue').click();
+  await expect(page.locator('#history')).toHaveClass(/active/,{timeout:20000});
+
+  expect(backend.imageImports).toHaveLength(2);
+  expect(backend.wooCalls).toHaveLength(1);
+  expect(backend.wooCalls[0].images).toHaveLength(2);
+  expect(new Set(backend.wooCalls[0].images).size).toBe(2);
   await context.close();
 });

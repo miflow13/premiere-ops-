@@ -44,4 +44,7 @@ Premier Intake intentionally loads a small core plus enhancement scripts. New wo
 - Reuse `premierResearchExactModelImages()` for photo-only research instead of adding another `/api/enrich5` image lookup implementation.
 - Low-stock warnings are intentionally not part of Premier Intake. Premier commonly receives only one or two units of a model, so a generic “2 or fewer” alert creates noise rather than useful action.
 - Completed manifests are immutable history records. Customer-facing changes happen through Inventory.
+- Finish & Sync publishes the showroom photo of every physical unit of a model (first unit first), then gallery photos, up to 8 images. Uploads are cached per unit in `state.wooUploadedImages[model].units` so a retried sync never re-uploads.
+- Removing an intake photo must emit `photo:removed` so `persistence-pricing.js` updates the browser photo store; otherwise the photo returns on reload.
+- Frequent saves (`autosave`, `price-change`, `model-resolved`) coalesce their history write; any read of local history sees the pending row, and any explicit history write supersedes it.
 - A visual/theme pass should change CSS and copy, not shipment state or API behavior.

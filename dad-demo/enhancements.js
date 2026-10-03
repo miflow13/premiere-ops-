@@ -44,7 +44,18 @@ function renderPhotoPreview(kind,id,u){
   }else wrap.innerHTML='';
   wrap.querySelectorAll('.remove-photo').forEach(btn=>btn.onclick=()=>removePhoto(btn.dataset.kind,Number(btn.dataset.index||0)));
 }
-function removePhoto(kind,index=0){const u=state.units[unitIndex],arr=asRecords(u.unitId,kind),record=arr[index];if(record)revokePhoto(record);arr.splice(index,1);writeRecords(u.unitId,kind,arr);if(u.photos)u.photos[kind]=arr.length;save();renderPhotoStatus();renderPhotoPreviews();toast('Photo removed');}
+async function removePhoto(kind,index=0){
+  const u=state.units[unitIndex],arr=asRecords(u.unitId,kind),record=arr[index];
+  if(record)revokePhoto(record);
+  arr.splice(index,1);writeRecords(u.unitId,kind,arr);
+  if(u.photos)u.photos[kind]=arr.length;
+  save({reason:'photo-remove'});renderPhotoStatus();renderPhotoPreviews();
+  // Persistence listens for this to update the browser photo store; without
+  // it the removed photo came back on the next reload.
+  try{await window.premierRuntime?.emitAsync('photo:removed',{unit:u,kind,index});}
+  catch(error){console.warn('Could not persist photo removal',error);}
+  toast('Photo removed');
+}
 
 async function drawableFromBlob(blob){if('createImageBitmap'in window)return await createImageBitmap(blob);const url=URL.createObjectURL(blob);return await new Promise((resolve,reject)=>{const img=new Image();img.onload=()=>{URL.revokeObjectURL(url);resolve(img)};img.onerror=reject;img.src=url;});}
 async function alphaBounds(drawable){const w=drawable.width||drawable.naturalWidth,h=drawable.height||drawable.naturalHeight,c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(drawable,0,0);const d=x.getImageData(0,0,w,h).data;let minX=w,minY=h,maxX=-1,maxY=-1;for(let y=0;y<h;y+=2)for(let xx=0;xx<w;xx+=2)if(d[(y*w+xx)*4+3]>12){minX=Math.min(minX,xx);maxX=Math.max(maxX,xx);minY=Math.min(minY,y);maxY=Math.max(maxY,y);}return maxX<0?{sx:0,sy:0,sw:w,sh:h}:{sx:minX,sy:minY,sw:maxX-minX+1,sh:maxY-minY+1};}
