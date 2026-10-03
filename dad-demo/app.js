@@ -30,10 +30,26 @@ function loadState(){
   }catch{}
   return null;
 }
+let localStorageWriteFailed=false;
 function persistLocalState(){
-  if(state)localStorage.setItem(STORE_KEY,JSON.stringify(state));
+  if(state){
+    try{
+      localStorage.setItem(STORE_KEY,JSON.stringify(state));
+      localStorageWriteFailed=false;
+    }catch(error){
+      // Quota exceeded or storage disabled. Keep going: the shared save that
+      // follows this call still runs, so work reaches the server.
+      if(!localStorageWriteFailed){
+        console.warn('Local save failed; relying on shared storage',error);
+        toast("This browser's storage is full. Work is still being saved to shared storage.");
+      }
+      localStorageWriteFailed=true;
+      window.premierRuntime?.emit('storage:local-failed',{error});
+    }
+  }
   updateStats();
 }
+window.premierLocalStorageWriteFailed=()=>localStorageWriteFailed;
 window.premierPersistLocalState=persistLocalState;
 function save(meta={}){
   const detail={state,meta:meta&&typeof meta==='object'?meta:{}};

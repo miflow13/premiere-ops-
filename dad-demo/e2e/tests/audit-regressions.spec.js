@@ -213,3 +213,60 @@ test('a listing edited on another device is not overwritten by a stale draft',as
   expect(backend.products.get('NEW-1').sale_price).toBe('700');
   await contextA.close();await contextB.close();
 });
+
+test('a full browser storage still saves work to shared storage',async({browser})=>{
+  const backend=new MockPremierBackend();
+  const context=await browser.newContext();
+  await installMockRoutes(context,backend);
+  const page=await context.newPage();
+  await waitForApp(page);
+  await startShipmentFromDashboard(page);
+  await flushShared(page,'baseline');
+
+  // Simulate QuotaExceededError for every Premier key from now on.
+  await page.evaluate(()=>{
+    const original=Storage.prototype.setItem;
+    Storage.prototype.setItem=function(key,value){
+      if(String(key).startsWith('premier-')){const error=new Error('QuotaExceededError');error.name='QuotaExceededError';throw error;}
+      return original.call(this,key,value);
+    };
+  });
+  await page.evaluate(()=>{show('prices');});
+  const price=page.locator('.sf-price-input[data-model="WRT518SZFM"]');
+  await price.fill('777');
+  await expect(page.locator('#toast')).toContainText('storage is full');
+  const result=await flushShared(page,'quota');
+  expect(result.manifestId).toBeTruthy();
+  expect(backend.shipments.get(result.manifestId).snapshot.units[0].premier).toBe(777);
+  expect(await page.evaluate(()=>window.premierLocalStorageWriteFailed())).toBe(true);
+  await context.close();
+});
+
+test('typing a price does not rewrite the whole history store on every keystroke',async({browser})=>{
+  const backend=new MockPremierBackend();
+  const context=await browser.newContext();
+  await installMockRoutes(context,backend);
+  const page=await context.newPage();
+  await waitForApp(page);
+  await startShipmentFromDashboard(page);
+  await page.evaluate(()=>{
+    window.__writes={active:0,history:0};
+    const original=Storage.prototype.setItem;
+    Storage.prototype.setItem=function(key,value){
+      if(key==='premier-dynamic-demo-v1')window.__writes.active+=1;
+      if(key==='premier-intake-manifest-history-v1')window.__writes.history+=1;
+      return original.call(this,key,value);
+    };
+    show('prices');
+  });
+  const price=page.locator('.sf-price-input[data-model="WRT518SZFM"]');
+  await price.pressSequentially('1299');
+  await page.waitForTimeout(700);
+  const writes=await page.evaluate(()=>window.__writes);
+  expect(writes.active).toBeGreaterThanOrEqual(4);
+  expect(writes.history).toBeLessThanOrEqual(2);
+  // The debounced write still landed with the final value.
+  const row=await page.evaluate(()=>JSON.parse(localStorage.getItem('premier-intake-manifest-history-v1'))[0]);
+  expect(row.snapshot.units[0].premier).toBe(1299);
+  await context.close();
+});
