@@ -27,7 +27,8 @@ function waRender(){
     bar.innerHTML='<div><div class="eyebrow">Website editing</div><strong>Session expired</strong><span>Sign in again before changing the website.</span></div><button class="btn primary compact" id="waSignInAgain">Sign In</button>';
     bar.querySelector('#waSignInAgain').onclick=()=>window.premierRequireLogin?.('Sign in again to edit the website.');return;
   }
-  bar.innerHTML='<div><div class="eyebrow">Website editing</div><strong class="wa-good">✓ Live WooCommerce editing enabled</strong><span>Update listing details, stock, prices, and photos here.</span></div><button class="btn secondary compact" id="waSignOut">Sign Out</button>';
+  const shipmentNote=inventoryStoreState?.shipmentWritable?'':' Shipment publishing is locked on this deployment, so finishing a shipment will not change the website.';
+  bar.innerHTML=`<div><div class="eyebrow">Website editing</div><strong class="wa-good">✓ Live WooCommerce editing enabled</strong><span>Update listing details, stock, prices, and photos here.${shipmentNote}</span></div><button class="btn secondary compact" id="waSignOut">Sign Out</button>`;
   bar.querySelector('#waSignOut').onclick=()=>window.premierLogout?.();
 }
 

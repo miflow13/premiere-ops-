@@ -28,8 +28,8 @@ Optional:
 
 Website Inventory maintenance and shipment publishing use separate safety boundaries:
 
-- `WC_WRITE_ENABLED=true` allows signed-in Website Inventory edits (title, description, quantity, prices, photos, and moving a listing to Trash).
-- `PREMIER_PRODUCTION_WRITES_ENABLED=true` is additionally required for the manifest/shipment publishing path in Vercel production.
+- `WC_WRITE_ENABLED=true` allows signed-in Website Inventory edits (title, description, quantity, prices, photos, moving a listing to Trash) and the manual category repair tool.
+- `PREMIER_PRODUCTION_WRITES_ENABLED=true` is additionally required for the manifest/shipment publishing path (`/api/woo`) in Vercel production. `/api/products` reports both gates as `writable` and `shipment_writable`; `/api/health` reports them too.
 
 This lets routine listing maintenance stay available while shipment publishing remains in safe testing mode. Set `WC_WRITE_ENABLED=false` to disable all WooCommerce mutations.
 

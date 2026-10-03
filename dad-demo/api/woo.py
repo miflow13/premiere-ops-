@@ -14,7 +14,7 @@ import urllib.parse
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
-from auth_guard import session_valid, listing_write_enabled as live_write_enabled
+from auth_guard import session_valid, write_enabled
 from product_text import clean_product_title
 from woo_category_taxonomy import (
     infer_product_taxonomy,
@@ -347,7 +347,7 @@ class handler(BaseHTTPRequestHandler):
             base = os.getenv("WC_BASE_URL", "").rstrip("/")
             ck = os.getenv("WC_CONSUMER_KEY", "")
             cs = os.getenv("WC_CONSUMER_SECRET", "")
-            live_writes_allowed = live_write_enabled()
+            live_writes_allowed = write_enabled()
             action = str(data.get("action") or "").strip().lower()
 
             model = str(data.get("model") or "").strip()
@@ -427,7 +427,8 @@ class handler(BaseHTTPRequestHandler):
                         "live": False,
                         "demo": False,
                         "write_enabled": False,
-                        "error": "Live WooCommerce writes are locked.",
+                        "shipment_write_enabled": False,
+                        "error": "Live WooCommerce shipment publishing is locked on this deployment.",
                     },
                 )
             if not session_valid(self.headers):

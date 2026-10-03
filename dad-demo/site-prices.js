@@ -7,6 +7,7 @@ const inventoryStoreState={
   idsByStatus:new Map(),
   configured:null,
   writable:false,
+  shipmentWritable:false,
   source:'',
   loading:false,
   loadingStatus:'',
@@ -95,13 +96,14 @@ async function loadInventoryProducts({status='publish',force=false}={}){
     inventoryStoreState.error='';
     window.premierRuntime?.emit('inventory:load:before',{status,force});
     try{
-      let page=1,total=0,totalPages=1,configured=true,writable=false,rows=[];
+      let page=1,total=0,totalPages=1,configured=true,writable=false,shipmentWritable=false,rows=[];
       do{
         const response=await fetch(`/api/products?page=${page}&per_page=100&status=${encodeURIComponent(status)}`);
         const result=await response.json();
         if(!response.ok||result.error)throw new Error(result.error||`Website inventory request failed (${response.status})`);
         configured=Boolean(result.configured);
         writable=Boolean(result.writable);
+        shipmentWritable=Boolean(result.shipment_writable);
         if(!configured){rows=[];total=0;totalPages=0;break;}
         rows.push(...(result.products||[]));
         total=Number(result.total)||rows.length;
@@ -111,6 +113,7 @@ async function loadInventoryProducts({status='publish',force=false}={}){
 
       inventoryStoreState.configured=configured;
       inventoryStoreState.writable=writable;
+      inventoryStoreState.shipmentWritable=shipmentWritable;
       inventoryStoreState.source=configured?'woocommerce-api':'';
       inventoryStoreState.supportsStatuses=configured;
       if(configured){

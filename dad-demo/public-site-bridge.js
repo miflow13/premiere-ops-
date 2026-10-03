@@ -14,6 +14,7 @@ window.premierRuntime?.on('inventory:fallback:load',async context=>{
   context.handled=true;
   inventoryStoreState.configured=true;
   inventoryStoreState.writable=false;
+  inventoryStoreState.shipmentWritable=false;
   inventoryStoreState.source='public-site';
   inventoryStoreState.supportsStatuses=false;
   if(context.status!=='publish'){

@@ -32,9 +32,12 @@ function modelNeedsFix(g){
 }
 function modelsNeedingFix(){return groups().filter(modelNeedsFix);}
 function wooWritesAvailable(){
+  // Shipment publishing is gated separately from listing maintenance. On Vercel
+  // production it also requires PREMIER_PRODUCTION_WRITES_ENABLED=true.
   return typeof inventoryStoreState!=='undefined' &&
     inventoryStoreState?.source==='woocommerce-api' &&
-    Boolean(inventoryStoreState?.writable);
+    Boolean(inventoryStoreState?.writable) &&
+    Boolean(inventoryStoreState?.shipmentWritable);
 }
 
 // The dashboard now treats research as automatic, but requires a quick product-details review.

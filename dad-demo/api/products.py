@@ -10,7 +10,7 @@ import urllib.parse
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
-from auth_guard import session_valid, listing_write_enabled
+from auth_guard import session_valid, listing_write_enabled, write_enabled
 from product_text import clean_product_description
 from woo_category_taxonomy import infer_product_taxonomy
 
@@ -148,6 +148,7 @@ class handler(BaseHTTPRequestHandler):
             ck = os.getenv("WC_CONSUMER_KEY", "")
             cs = os.getenv("WC_CONSUMER_SECRET", "")
             writable = listing_write_enabled()
+            shipment_writable = write_enabled()
 
             if not (base and ck and cs):
                 return self._json(
@@ -155,6 +156,7 @@ class handler(BaseHTTPRequestHandler):
                     {
                         "configured": False,
                         "writable": False,
+                        "shipment_writable": False,
                         "products": [],
                         "page": 1,
                         "total": 0,
@@ -195,6 +197,7 @@ class handler(BaseHTTPRequestHandler):
                 {
                     "configured": True,
                     "writable": writable,
+                    "shipment_writable": shipment_writable,
                     "products": [product_view(item) for item in rows],
                     "page": page,
                     "total": total,

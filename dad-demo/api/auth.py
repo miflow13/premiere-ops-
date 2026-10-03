@@ -10,8 +10,10 @@ from auth_guard import (
     app_secret,
     clear_cookie,
     configured,
+    listing_write_enabled,
     session_cookie,
     session_valid,
+    write_enabled,
 )
 
 
@@ -37,6 +39,8 @@ class handler(BaseHTTPRequestHandler):
                 "configured": is_configured,
                 "authenticated": authenticated,
                 "user": "Premier Staff" if authenticated else "",
+                "listing_writes_enabled": listing_write_enabled(),
+                "shipment_writes_enabled": write_enabled(),
             },
         )
 

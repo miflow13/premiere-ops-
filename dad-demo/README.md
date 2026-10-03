@@ -47,8 +47,9 @@ Website Inventory reads live WooCommerce products and supports:
 
 Production write safety:
 
-- Production stays read-only unless `PREMIER_PRODUCTION_WRITES_ENABLED=true` is also set.
-- Leave `PREMIER_PRODUCTION_WRITES_ENABLED` unset during training, QA, or any session where live WooCommerce changes are not intended.
+- `WC_WRITE_ENABLED=true` enables signed-in Website Inventory edits (title, description, prices, quantity, photos, Trash) and the manual category repair tool.
+- Shipment publishing (Finish & Sync, History repair) additionally requires `PREMIER_PRODUCTION_WRITES_ENABLED=true` on Vercel production. Without it the app shows "Complete Test — No Website Changes" and `/api/woo` returns 403.
+- Leave `PREMIER_PRODUCTION_WRITES_ENABLED` unset during training, QA, or any session where live WooCommerce changes are not intended. Set `WC_WRITE_ENABLED=false` to stop every WooCommerce mutation.
 
 Optional:
 

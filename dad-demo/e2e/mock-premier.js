@@ -243,6 +243,7 @@ class MockPremierBackend{
       return json(route,200,{
         configured:true,
         writable:true,
+        shipment_writable:true,
         products:rows,
         total:rows.length,
         total_pages:1,
@@ -316,7 +317,7 @@ class MockPremierBackend{
       return json(route,200,{products:rows,total:rows.length});
     }
 
-    return json(route,200,{ok:true,configured:true,writable:true});
+    return json(route,200,{ok:true,configured:true,writable:true,shipment_writable:true});
   }
 }
 
