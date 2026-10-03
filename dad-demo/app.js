@@ -318,28 +318,9 @@ function renderReview(){
   window.premierRuntime?.emit('render:review:after',{groups:gs});
 }
 
-async function enrichModel(g,force=false){
-  const existing=state.enrichment?.[g.model];
-  if(existing&&!force&&['found','review','not_found'].includes(existing.status))return existing;
-  state.enrichment[g.model]={status:'searching'};save();
-  try{
-    const response=await fetch('/api/enrich',{
-      method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({model:g.model,hint:[g.item,g.description].filter(Boolean).join(' ')})
-    });
-    if(!response.ok)throw new Error(`Lookup failed (${response.status})`);
-    const result=await response.json();
-    state.enrichment[g.model]=result;
-  }catch(err){
-    state.enrichment[g.model]={
-      status:'error',model:g.model,error:err.message,
-      description:g.description||'',specs:{},confidence:'low'
-    };
-  }
-  save();
-  if(currentScreen==='catalog')renderCatalog();
-  return state.enrichment[g.model];
-}
+// enrichModel is owned by product-details-v3.js (assigned there). Declared here
+// so researchAllModels and the retry buttons share one binding.
+let enrichModel=null;
 async function researchAllModels(force=true){
   if(!state||researchRunning)return;
   researchRunning=true;updateStats();
@@ -380,63 +361,6 @@ async function researchAllModels(force=true){
 }
 document.getElementById('researchAll').onclick=()=>researchAllModels(true);
 
-function listingData(g){
-  const e=state.enrichment?.[g.model]||{};
-  const first=state.units[g.indexes[0]];
-  const title=e.title||g.description||`${g.item} ${g.model}`;
-  const description=e.description||g.description||`Model ${g.model}`;
-  const specs=e.specs&&typeof e.specs==='object'?e.specs:{};
-  return{title,description,specs,brand:e.brand||'',source_url:e.source_url||'',confidence:e.confidence||'unknown',status:e.status||'pending',retail:first.retail??g.msrp,premier:first.premier,qty:g.qty};
-}
-function renderCatalog(){
-  const gs=groups(),wrap=document.getElementById('catalogList');wrap.innerHTML='';
-  const finished=gs.filter(g=>['found','review','not_found','error'].includes(state.enrichment?.[g.model]?.status)).length;
-  document.getElementById('catalogProgress').textContent=`${finished} of ${gs.length} researched`;
-  gs.forEach(g=>{
-    const data=listingData(g),e=state.enrichment?.[g.model]||{status:'pending'};
-    const card=document.createElement('div');card.className='catalog-card';
-    let badgeClass=e.status==='found'?'good':e.status==='searching'?'work':e.status==='review'?'good':'bad';
-    let badgeText=e.status==='found'?'Verified match':e.status==='searching'?'Searching…':e.status==='review'?'Verified · limited details':e.status==='error'?'Lookup error':e.status==='not_found'?'Not found':'Waiting';
-    const specs=Object.entries(data.specs).slice(0,10);
-    card.innerHTML=`<div class="catalog-top"><div><div class="catalog-title">${escapeHtml(data.title)}</div><div class="catalog-model">${escapeHtml(g.model)} · ${escapeHtml(data.brand||g.item)} · ${g.qty} unit${g.qty>1?'s':''}</div></div><span class="status-pill ${badgeClass}">${badgeText}</span></div>
-      <div class="catalog-desc">${escapeHtml(data.description)}</div>
-      ${specs.length?`<div class="specs">${specs.map(([k,v])=>`<div class="spec"><b>${escapeHtml(k)}</b><span>${escapeHtml(String(v))}</span></div>`).join('')}</div>`:'<div class="hint">No verified specs found yet.</div>'}
-      <div class="source-line">${data.source_url?`Source: ${escapeHtml(data.source_url)}`:'No source confirmed'}${e.error?`<br>Lookup note: ${escapeHtml(e.error)}`:''}${e.diagnostic?`<br>Search: ${escapeHtml(e.diagnostic)}`:''}</div>
-      <div class="catalog-actions"><button class="btn secondary retry" data-model="${escapeHtml(g.model)}">Research Again</button><button class="btn secondary preview-one" data-model="${escapeHtml(g.model)}">Customer Preview</button></div>`;
-    wrap.appendChild(card);
-  });
-  wrap.querySelectorAll('.retry').forEach(b=>b.onclick=()=>{const g=gs.find(x=>x.model===b.dataset.model);if(g)enrichModel(g,true);});
-  wrap.querySelectorAll('.preview-one').forEach(b=>b.onclick=()=>{renderCustomerPreview(b.dataset.model);show('customer');});
-}
-document.getElementById('createWebsiteDrafts').onclick=async()=>{
-  const gs=groups();let created=0;let liveConfigured=false;
-  for(const g of gs){
-    const data=listingData(g);
-    if(!['found','review'].includes(data.status))continue;
-    try{
-      const response=await fetch('/api/woo',{
-        method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({
-          model:g.model,brand:data.brand||g.brand||'',item:g.item||'',condition:state.units[g.indexes[0]]?.condition||'new',title:data.title,
-          description:data.description,features:data.features||[],specs:data.specs,
-          source_url:data.source_url||'',confidence:data.confidence||'',
-          image_url:data.image_url||'',images:data.images||[],
-          quantity:g.qty,regular_price:data.retail,sale_price:data.premier
-        })
-      });
-      const result=await response.json();
-      state.websiteDrafts[g.model]=result;
-      liveConfigured=liveConfigured||Boolean(result.live);
-      created++;
-    }catch(err){
-      state.websiteDrafts[g.model]={demo:true,status:'draft',error:err.message};
-      created++;
-    }
-  }
-  save();renderCatalog();renderCustomerPreview();
-  toast(liveConfigured?`${created} WooCommerce drafts created`:`${created} demo website drafts prepared`);
-  show('customer');
-};
 
 function renderPrice(){
   const gs=groups(),card=document.getElementById('priceCard'),done=document.getElementById('priceDone');
@@ -580,17 +504,6 @@ document.getElementById('nextUnit').onclick=()=>{
   if(unitIndex<state.units.length-1){unitIndex++;renderUnit();toast('Saved. Next appliance.');}else toast('All appliances complete');
 };
 
-function renderCustomerPreview(onlyModel=null){
-  const grid=document.getElementById('customerGrid');grid.innerHTML='';
-  const gs=groups().filter(g=>!onlyModel||g.model===onlyModel);
-  gs.forEach(g=>{
-    const data=listingData(g),first=state.units[g.indexes[0]],photo=getPhoto(first.unitId,'front');
-    const specs=Object.entries(data.specs).slice(0,5);
-    const card=document.createElement('article');card.className='customer-card';
-    card.innerHTML=`<div class="customer-image">${photo?.processedUrl?`<img src="${photo.processedUrl}" alt="">`:'Photo will appear here'}</div><div class="customer-body"><h3>${escapeHtml(data.title)}</h3><div class="catalog-model">${escapeHtml(g.model)}</div>${data.premier!=null?`<div><span class="customer-msrp">${money(data.retail)}</span><div class="customer-price">${money(data.premier)}</div></div>`:`<div class="customer-price">${money(data.retail)}</div>`}<div class="customer-specs">${specs.map(([k,v])=>`<div><strong>${escapeHtml(k)}:</strong> ${escapeHtml(String(v))}</div>`).join('')}</div><p class="catalog-desc">${escapeHtml(data.description)}</p></div>`;
-    grid.appendChild(card);
-  });
-}
 
 document.getElementById('newManifest').onclick=()=>{
   if(confirm('Clear this demo shipment and upload a different manifest?')){

@@ -16,32 +16,9 @@ function productTitle(raw,g,brand=''){
   if(brand&&!new RegExp('^'+regexEscape(brand)+'\\b','i').test(t))t=`${brand} ${t}`;
   return t;
 }
-function listingData(g){
-  const e=state.enrichment?.[g.model]||{},first=state.units[g.indexes[0]],brand=e.brand||manifestBrand(g)||'';
-  const title=productTitle(e.title,g,brand);
-  let description=String(e.description||'').replace(/\s+/g,' ').trim();
-  if(!description||PRODUCT_TITLE_BAD.test(description)||description===title)description=String(g.description||'').trim()||`Model ${g.model}`;
-  const specs=e.specs&&typeof e.specs==='object'?e.specs:{};
-  let features=Array.isArray(e.features)?e.features.filter(Boolean):[];
-  if(!features.length)features=Object.entries(specs).filter(([k])=>!/height|width|depth|voltage|amps?/i.test(k)).slice(0,8).map(([k,v])=>`${k}: ${v}`);
-  const images=Array.isArray(e.images)?e.images.filter(Boolean):[];
-  const image_url=e.image_url||e.image||images[0]||'';
-  return {title,description,brand,features,specs,images,image_url,source_url:e.source_url||'',status:e.status||'pending',confidence:e.confidence||'unknown',retail:first.retail??g.msrp,premier:first.premier,qty:g.qty};
-}
 function featureMarkup(items,limit=8){return items.length?`<ul class="pi-feature-list">${items.slice(0,limit).map(x=>`<li>${escapeHtml(x)}</li>`).join('')}</ul>`:'<div class="hint">No verified feature bullets found yet.</div>';}
 function specMarkup(specs,limit=18){const entries=Object.entries(specs).slice(0,limit);return entries.length?`<div class="pi-spec-grid">${entries.map(([k,v])=>`<div><b>${escapeHtml(k)}</b><span>${escapeHtml(String(v))}</span></div>`).join('')}</div>`:'<div class="hint">No verified specs found yet.</div>';}
 
-async function enrichModel(g,force=false){
-  const existing=state.enrichment?.[g.model];
-  if(existing&&!force&&['found','review','not_found'].includes(existing.status))return existing;
-  state.enrichment[g.model]={status:'searching'};save();
-  try{
-    const response=await fetch('/api/enrich3',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:g.model,item:g.item,description:g.description,hint:[g.item,g.description].filter(Boolean).join(' ')})});
-    if(!response.ok)throw new Error(`Lookup failed (${response.status})`);
-    state.enrichment[g.model]=await response.json();
-  }catch(err){state.enrichment[g.model]={status:'error',model:g.model,error:err.message,description:g.description||'',features:[],specs:{},images:[],confidence:'low'};}
-  save();if(currentScreen==='catalog')renderCatalog();return state.enrichment[g.model];
-}
 
 function asRecords(unitId,kind){const value=sessionPhotos.get(`${unitId}:${kind}`);if(!value)return[];return Array.isArray(value)?value:[value];}
 function writeRecords(unitId,kind,records){sessionPhotos.set(`${unitId}:${kind}`,records);}
@@ -96,20 +73,8 @@ function ensurePhotoEnhancements(){
   const photoHead=document.querySelector('#photos .head p');if(photoHead)photoHead.textContent='Main appliance photos are cut out automatically and placed into a clean showroom scene. Add as many supporting photos as needed.';
 }
 
-function renderCatalog(){
-  const gs=groups(),wrap=document.getElementById('catalogList');wrap.innerHTML='';
-  document.getElementById('catalogProgress').textContent=`${gs.filter(g=>['found','review','not_found','error'].includes(state.enrichment?.[g.model]?.status)).length} of ${gs.length} researched`;
-  gs.forEach(g=>{const data=listingData(g),e=state.enrichment?.[g.model]||{status:'pending'},first=state.units[g.indexes[0]],uploaded=getPhoto(first.unitId,'front'),image=uploaded?.processedUrl||data.image_url;const card=document.createElement('div');card.className='catalog-card pi-research-card';const badge=e.status==='found'?'Verified match':e.status==='searching'?'Searching…':e.status==='review'?'Needs review':e.status==='error'?'Lookup error':e.status==='not_found'?'Not found':'Waiting';card.innerHTML=`<div class="pi-research-layout"><div class="pi-research-image">${image?`<img src="${escAttr(image)}" alt="${escAttr(data.title)}" onerror="this.remove()">`:'<span>No verified image yet</span>'}</div><div><div class="catalog-top"><div><div class="catalog-title">${escapeHtml(data.title)}</div><div class="catalog-model">${escapeHtml(data.brand||g.item)} · Model ${escapeHtml(g.model)} · ${g.qty} unit${g.qty>1?'s':''}</div></div><span class="status-pill ${e.status==='found'?'good':e.status==='searching'||e.status==='review'?'work':'bad'}">${badge}</span></div><section class="pi-section"><h4>About this product</h4><p>${escapeHtml(data.description)}</p></section><section class="pi-section"><h4>Key features</h4>${featureMarkup(data.features)}</section><section class="pi-section"><h4>Specifications</h4>${specMarkup(data.specs)}</section><div class="source-line">${data.source_url?`Verified details source: ${escapeHtml(data.source_url)}`:'No source confirmed'}${data.image_url?'<br>Stock image came from the exact-model researched page.':''}${e.diagnostic?`<br>Search: ${escapeHtml(e.diagnostic)}`:''}</div><div class="catalog-actions"><button class="btn secondary retry" data-model="${escAttr(g.model)}">Research Again</button><button class="btn secondary preview-one" data-model="${escAttr(g.model)}">Customer Preview</button></div></div></div>`;wrap.appendChild(card);});
-  wrap.querySelectorAll('.retry').forEach(b=>b.onclick=()=>{const g=gs.find(x=>x.model===b.dataset.model);if(g)enrichModel(g,true);});
-  wrap.querySelectorAll('.preview-one').forEach(b=>b.onclick=()=>{show('customer');setTimeout(()=>renderCustomerPreview(b.dataset.model),0);});
-}
 
-function renderCustomerPreview(onlyModel=null){
-  const grid=document.getElementById('customerGrid');grid.innerHTML='';
-  groups().filter(g=>!onlyModel||g.model===onlyModel).forEach(g=>{const data=listingData(g),first=state.units[g.indexes[0]],main=getPhoto(first.unitId,'front'),gallery=asRecords(first.unitId,'gallery'),mainImage=main?.processedUrl||data.image_url||'',extras=[...gallery.map(x=>x.originalUrl),...(main?[]:(data.images||[]).filter(x=>x&&x!==data.image_url))].slice(0,5),card=document.createElement('article');card.className='customer-card pi-product-card';card.innerHTML=`<div class="pi-product-media"><div class="customer-image">${mainImage?`<img src="${escAttr(mainImage)}" alt="${escAttr(data.title)}">`:'<span>No product photo yet</span>'}</div>${extras.length?`<div class="pi-product-thumbs">${extras.map(src=>`<img src="${escAttr(src)}" alt="Additional product view">`).join('')}</div>`:''}</div><div class="pi-product-copy"><div class="eyebrow">${escapeHtml(data.brand||g.item)}</div><h3>${escapeHtml(data.title)}</h3><div class="catalog-model">Model # ${escapeHtml(g.model)} · ${g.qty} in shipment</div><div class="pi-price">${data.premier!=null?`<span class="customer-msrp">${money(data.retail)}</span><strong>${money(data.premier)}</strong>`:`<strong>${money(data.retail)}</strong>`}</div><section class="pi-section"><h4>About this product</h4><p>${escapeHtml(data.description)}</p></section><section class="pi-section"><h4>Key features</h4>${featureMarkup(data.features,10)}</section><section class="pi-section"><h4>Specifications</h4>${specMarkup(data.specs,20)}</section>${data.source_url?`<div class="source-line">Verified details source: ${escapeHtml(data.source_url)}</div>`:''}</div>`;grid.appendChild(card);});
-}
 
-const draftButton=document.getElementById('createWebsiteDrafts');if(draftButton)draftButton.onclick=async()=>{let created=0,live=false;for(const g of groups()){const data=listingData(g);if(!['found','review'].includes(data.status))continue;const first=state.units[g.indexes[0]],uploaded=getPhoto(first.unitId,'front');try{const response=await fetch('/api/woo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:g.model,title:data.title,description:data.description,features:data.features,specs:data.specs,quantity:g.qty,regular_price:data.retail,sale_price:data.premier,image_url:uploaded?'':data.image_url,images:uploaded?[]:data.images})});const result=await response.json();state.websiteDrafts[g.model]=result;live=live||Boolean(result.live);created++;}catch(err){state.websiteDrafts[g.model]={demo:true,status:'draft',error:err.message};created++;}}save();renderCatalog();renderCustomerPreview();toast(live?`${created} WooCommerce drafts created`:`${created} demo website drafts prepared`);show('customer');};
 
 const nextUnitButton=document.getElementById('nextUnit');if(nextUnitButton)nextUnitButton.onclick=()=>{const u=state.units[unitIndex],hasMain=Boolean(getPhoto(u.unitId,'front')||researchImageForUnit(u)),hasTag=Boolean(getPhoto(u.unitId,'tag')||u.photos?.tag);if(!hasMain){toast('Add a main photo or research an exact-model stock image first');return;}if(!hasTag){toast('Add the model / serial tag photo first');return;}if(unitIndex<state.units.length-1){unitIndex++;renderUnit();toast('Saved. Next appliance.');}else toast('All appliances complete');};
 
