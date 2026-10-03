@@ -24,6 +24,7 @@ Website Inventory reads live WooCommerce products and supports:
 - exact-model description autofill
 - bulk fill of missing descriptions
 - cleanup of retailer/store names from product titles
+- manual, confirmed repair of website categories for Premier-managed listings
 - adding/removing/reordering photos
 - choosing the main product photo
 - background removal + Premier showroom composition for new photos

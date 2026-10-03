@@ -13,7 +13,7 @@ Premier Intake intentionally loads a small core plus enhancement scripts. New wo
 | Exact-model image research | `image-research.js` | Shared photo-only lookup used by manual items and Inventory |
 | Pricing workflow | `pricing-tools.js` + `workflow-polish.js` | Shipment pricing list and recommendation UX |
 | Manifest persistence/history | `persistence-pricing.js` + `shared-persistence.js` | Local/shared saves, history, and terminal completed records |
-| Inventory data adapter | `site-prices.js` | The sole `/api/products` loader and canonical `inventoryStoreState` keyed by Woo product ID |
+| Inventory data adapter | `site-prices.js` | The sole `/api/products` loader, canonical `inventoryStoreState` keyed by Woo product ID, and the manual `repairPremierManagedCategories()` call |
 | Inventory browser | `inventory-browser.js` + `inventory-browser.css` | The sole visible inventory screen, filters, cards, inline editor layout, and styles |
 | Listing editor | `live-product-editor.js` | Drafts and the sole post-publish Woo update through `/api/product` |
 | Dashboard metrics | `operations-dashboard.js` + `dashboard-insights.js` | Read-only calculations over canonical inventory records |
@@ -28,7 +28,8 @@ Premier Intake intentionally loads a small core plus enhancement scripts. New wo
 - `site-prices.js` is the only module that calls `/api/products` or owns inventory records.
 - `openInventoryBrowser(view, options)` is the only feature-level inventory navigation helper. The stale `live-prices` and `price-manager` routes resolve to it.
 - Inventory tab changes are view state only and never add browser-history entries.
-- `/api/woo` is only for shipment publish/upsert. `/api/product` is the only post-publish listing-update path.
+- `/api/woo` is only for shipment publish/upsert and the manual category repair. `/api/product` is the only post-publish listing-update path.
+- Category repair never runs automatically. It is started only from the Inventory tools button, after a confirmation, and is resumable page by page.
 - A listing save sends one dirty-field payload and replaces the canonical record with the complete normalized Woo response.
 - Premier never enables Woo stock management. Quantity editing is disabled when `manage_stock` is false.
 

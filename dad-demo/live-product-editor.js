@@ -438,9 +438,41 @@ function lpeWireEditor(row,product){
   });
 }
 function lpeWireInventoryTools(){
-  const descriptions=document.getElementById('lpeFillDescriptions'),titles=document.getElementById('lpeCleanTitles'),enabled=lpeWriteReady()&&!lpeBulkRunning;
+  const descriptions=document.getElementById('lpeFillDescriptions'),titles=document.getElementById('lpeCleanTitles'),categories=document.getElementById('lpeRepairCategories'),enabled=lpeWriteReady()&&!lpeBulkRunning;
   if(descriptions){descriptions.disabled=!enabled;descriptions.onclick=lpeFillMissingDescriptions;}
   if(titles){titles.disabled=!enabled;titles.onclick=lpeCleanRetailerTitles;}
+  if(categories){categories.disabled=!enabled;categories.onclick=lpeRepairWebsiteCategories;}
+}
+async function lpeRepairWebsiteCategories(){
+  if(lpeBulkRunning)return;
+  if(!lpeWriteReady()){toast('WooCommerce live editing must be enabled first');return;}
+  if(typeof window.repairPremierManagedCategories!=='function'){toast('Category repair is not available');return;}
+  if(!confirm('Repair website categories for every Premier-managed product?\n\nEach managed listing will be placed in New Appliances plus its brand and appliance-type categories. Categories added by hand in WooCommerce admin will be removed from those products. Products not created by Premier Intake are not touched.'))return;
+  lpeBulkRunning=true;
+  const button=document.getElementById('lpeRepairCategories');
+  if(button){button.disabled=true;button.textContent='Repairing categories…';}
+  const totals={checked:0,managed:0,moved:0,unchanged:0,errors:[]};
+  try{
+    let page=1;
+    for(let round=0;round<50;round+=1){
+      const result=await window.repairPremierManagedCategories({page});
+      if(!result)throw new Error('Category repair did not run. Refresh Website Inventory and try again.');
+      for(const key of ['checked','managed','moved','unchanged'])totals[key]+=Number(result[key])||0;
+      totals.errors.push(...(result.errors||[]));
+      if(!result.partial||!result.next_page)break;
+      page=Number(result.next_page);
+      if(button)button.textContent=`Repairing categories… (${totals.checked} checked)`;
+    }
+    const summary=`${totals.moved} moved · ${totals.unchanged} already correct · ${totals.managed} Premier-managed of ${totals.checked} checked`;
+    toast(totals.errors.length?`Category repair finished with ${totals.errors.length} error${totals.errors.length===1?'':'s'} · ${summary}`:`Category repair complete · ${summary}`);
+    if(totals.errors.length)console.warn('Category repair errors',totals.errors);
+  }catch(error){
+    toast(error.message||'Category repair failed');
+  }finally{
+    lpeBulkRunning=false;
+    if(button){button.disabled=false;button.textContent='🗂 Repair Website Categories';}
+    lpeWireInventoryTools();
+  }
 }
 function lpeCleanTitle(value){
   return typeof cleanRetailTitleText==='function'

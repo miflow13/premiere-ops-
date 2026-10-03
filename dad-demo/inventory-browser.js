@@ -73,7 +73,7 @@ function ensureInventoryBrowser(){
       <div class="ib-summary"><strong id="inventoryBrowserCount">0</strong><span id="inventoryBrowserCountLabel">products</span></div>
     </div>
     <div id="inventoryAccess"></div><div id="inventoryBrowserNotice"></div>
-    <details class="card ib-tools"><summary>Inventory tools</summary><div><button class="btn secondary compact" id="lpeFillDescriptions">✨ Fill Missing Descriptions</button><button class="btn secondary compact" id="lpeCleanTitles">🧹 Clean Retailer Names</button></div></details>
+    <details class="card ib-tools"><summary>Inventory tools</summary><div><button class="btn secondary compact" id="lpeFillDescriptions">✨ Fill Missing Descriptions</button><button class="btn secondary compact" id="lpeCleanTitles">🧹 Clean Retailer Names</button><button class="btn secondary compact" id="lpeRepairCategories">🗂 Repair Website Categories</button></div></details>
     <div id="inventoryBrowserGrid" class="ib-grid"></div>`;
   main.appendChild(screen);
   screen.querySelector('#inventoryBrowserBack').onclick=()=>show(inventoryBrowserOrigin||'dashboard');

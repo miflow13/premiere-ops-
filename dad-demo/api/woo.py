@@ -9,6 +9,7 @@ import os
 import sys
 import re
 import socket
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -188,15 +189,48 @@ def premier_intake_managed(product):
     return False
 
 
-def repair_premier_categories(products_url, headers):
+REPAIR_TIME_BUDGET_SECONDS = 20
+REPAIR_MAX_PAGES = 50
+
+
+def memoized_get(request_fn):
+    """Cache GET responses by URL for the lifetime of one repair run.
+
+    Every managed product resolves the same handful of categories; without a
+    cache each product costs three or more WooCommerce round trips and a large
+    store cannot finish inside the serverless time limit.
+    """
+    cache = {}
+
+    def wrapped(url, headers, method="GET", payload=None, timeout=15):
+        if method != "GET":
+            cache.clear()
+            return request_fn(url, headers, method=method, payload=payload, timeout=timeout)
+        if url not in cache:
+            cache[url] = request_fn(url, headers, method="GET", timeout=timeout)
+        return cache[url]
+
+    return wrapped
+
+
+def repair_premier_categories(products_url, headers, start_page=1, time_budget=REPAIR_TIME_BUDGET_SECONDS):
     checked = 0
     managed = 0
     moved = 0
     unchanged = 0
     errors = []
+    partial = False
+    next_page = None
     categories_url = products_url + "/categories"
+    cached_request = memoized_get(request_json)
+    started = time.monotonic()
 
-    for page in range(1, 51):
+    page = max(1, int(start_page or 1))
+    while page <= REPAIR_MAX_PAGES:
+        if time.monotonic() - started > time_budget:
+            partial = True
+            next_page = page
+            break
         list_url = products_url + "?" + urllib.parse.urlencode(
             {"status": "any", "per_page": 100, "page": page}
         )
@@ -214,7 +248,7 @@ def repair_premier_categories(products_url, headers):
             desired = taxonomy_payload(
                 categories_url,
                 headers,
-                request_json,
+                cached_request,
                 condition="new",
                 brand=inferred["brand"],
                 appliance_category=inferred["appliance_category"],
@@ -263,6 +297,7 @@ def repair_premier_categories(products_url, headers):
 
         if len(rows) < 100:
             break
+        page += 1
 
     return {
         "checked": checked,
@@ -270,6 +305,8 @@ def repair_premier_categories(products_url, headers):
         "moved": moved,
         "unchanged": unchanged,
         "errors": errors,
+        "partial": partial,
+        "next_page": next_page,
     }
 
 def write_product_with_image_fallback(products_url, headers, product, existing_id=None):
@@ -446,7 +483,11 @@ class handler(BaseHTTPRequestHandler):
             products_url = base + "/wp-json/wc/v3/products"
 
             if action in {"repair_categories", "repair_managed_categories"}:
-                repair = repair_premier_categories(products_url, headers)
+                try:
+                    start_page = int(data.get("page") or 1)
+                except (TypeError, ValueError):
+                    start_page = 1
+                repair = repair_premier_categories(products_url, headers, start_page=start_page)
                 return self._json(
                     200,
                     {
