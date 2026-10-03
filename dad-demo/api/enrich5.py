@@ -22,6 +22,7 @@ _spec.loader.exec_module(_base)
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from auth_guard import session_valid
 from product_text import clean_product_title, clean_product_description
+from premier_log import REQUEST_ID_HEADER, log, log_exception, new_request_id
 
 RETAILERS = (
     "homedepot.com",
@@ -1565,9 +1566,18 @@ def resolve(model, hint):
 
 
 class handler(BaseHTTPRequestHandler):
+    def _request_id(self):
+        if not getattr(self, "premier_request_id", ""):
+            self.premier_request_id = new_request_id()
+        return self.premier_request_id
+
     def _json(self, status, payload):
+        request_id = self._request_id()
+        if isinstance(payload, dict) and status >= 400 and "request_id" not in payload:
+            payload = {**payload, "request_id": request_id}
         body = json.dumps(payload).encode()
         self.send_response(status)
+        self.send_header(REQUEST_ID_HEADER, request_id)
         self.send_header("Content-Type", "application/json")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
@@ -1588,9 +1598,12 @@ class handler(BaseHTTPRequestHandler):
                     "image_candidates": [],
                 },
             )
+        data = {}
         try:
             length = int(self.headers.get("content-length", "0"))
             data = json.loads(self.rfile.read(length) or b"{}")
+            if not isinstance(data, dict):
+                data = {}
             model = _normalize_input_model(data.get("model"))
             hint = " ".join(
                 str(data.get(k) or "")
@@ -1598,8 +1611,19 @@ class handler(BaseHTTPRequestHandler):
             )[:700]
             if not model:
                 return self._json(400, {"error": "model is required"})
-            return self._json(200, resolve(model, hint))
+            started = time.monotonic()
+            result = resolve(model, hint)
+            log(
+                "enrich.resolve",
+                request_id=self._request_id(),
+                model=model,
+                status=result.get("status"),
+                confidence=result.get("confidence"),
+                ms=int((time.monotonic() - started) * 1000),
+            )
+            return self._json(200, result)
         except Exception as exc:
+            log_exception("enrich.resolve", exc, self._request_id(), model=str(data.get("model") or "")[:80])
             return self._json(
                 500,
                 {

@@ -17,6 +17,7 @@ import urllib.request
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from auth_guard import session_valid, write_enabled
 from product_text import clean_product_title
+from premier_log import REQUEST_ID_HEADER, log, log_exception, new_request_id
 from woo_category_taxonomy import (
     infer_product_taxonomy,
     taxonomy_payload,
@@ -411,18 +412,30 @@ def write_product_with_image_fallback(products_url, headers, product, existing_i
 
 
 class handler(BaseHTTPRequestHandler):
+    def _request_id(self):
+        if not getattr(self, "premier_request_id", ""):
+            self.premier_request_id = new_request_id()
+        return self.premier_request_id
+
     def _json(self, status, payload):
+        request_id = self._request_id()
+        if isinstance(payload, dict) and status >= 400 and "request_id" not in payload:
+            payload = {**payload, "request_id": request_id}
         body = json.dumps(payload).encode()
         self.send_response(status)
+        self.send_header(REQUEST_ID_HEADER, request_id)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
 
     def do_POST(self):
+        data = {}
         try:
             length = int(self.headers.get("content-length", "0"))
             data = json.loads(self.rfile.read(length) or b"{}")
+            if not isinstance(data, dict):
+                data = {}
             base = os.getenv("WC_BASE_URL", "").rstrip("/")
             ck = os.getenv("WC_CONSUMER_KEY", "")
             cs = os.getenv("WC_CONSUMER_SECRET", "")
@@ -530,6 +543,16 @@ class handler(BaseHTTPRequestHandler):
                 except (TypeError, ValueError):
                     start_page = 1
                 repair = repair_premier_categories(products_url, headers, start_page=start_page)
+                log(
+                    "woo.repair_categories",
+                    request_id=self._request_id(),
+                    start_page=start_page,
+                    checked=repair["checked"],
+                    managed=repair["managed"],
+                    moved=repair["moved"],
+                    errors=len(repair["errors"]),
+                    partial=repair["partial"],
+                )
                 return self._json(
                     200,
                     {
@@ -587,6 +610,16 @@ class handler(BaseHTTPRequestHandler):
                 action = "created"
                 added_quantity = product["stock_quantity"]
 
+            log(
+                "woo.upsert",
+                request_id=self._request_id(),
+                sku=model,
+                action=action,
+                product_id=result.get("id") if isinstance(result, dict) else None,
+                previous_stock=previous_stock,
+                added=added_quantity,
+                image_warning=bool(image_warning),
+            )
             return self._json(
                 200,
                 {
@@ -605,4 +638,5 @@ class handler(BaseHTTPRequestHandler):
                 },
             )
         except Exception as e:
+            log_exception("woo.upsert", e, self._request_id(), sku=str(data.get("model") or "")[:80])
             return self._json(500, {"live": False, "error": str(e)})

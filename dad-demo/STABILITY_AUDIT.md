@@ -1,6 +1,6 @@
 # Premier Intake — Stability Audit
 
-_Last reviewed: 2026-09-19_
+_Last reviewed: 2026-10-03_
 
 Premier Intake is now a live internal operations application, not the original v0.6 browser/SQLite demo. This document describes the current production architecture and the stability work still worth doing.
 
@@ -35,7 +35,13 @@ Shared shipment writes use an optimistic revision check. A stale device receives
 - Completed shipments cannot regress back into research or active workflow steps.
 - Deleted shared shipments use tombstones so stale devices cannot recreate them.
 - Product titles are sanitized before research results become listing titles and again at the WooCommerce write boundary.
-- CI compiles all Python, runs regression tests, and syntax-checks every production JavaScript file.
+- CI runs on every pull request: Python tests (shared-shipment revision protocol against a real Postgres service), JavaScript syntax, runtime/history smoke tests, the architecture guard, and the Playwright suite.
+- Every API response carries `X-Premier-Request-Id`; handlers log one JSON line per error and per mutation to the Vercel function logs. `/api/health?deep=1` pings Postgres and WooCommerce.
+- Shipment publishing honours `PREMIER_PRODUCTION_WRITES_ENABLED`; `/api/products` reports `writable` and `shipment_writable` separately.
+- A shipment containing a SKU already on the website is an additive, idempotent restock (`sync_token` in product meta); listing fields are never overwritten by a sync.
+- Category repair is a manual, confirmed, resumable Inventory tool, never automatic.
+- History rows are keyed by shipment id only; a re-import or repeat individual item never takes over an older record's id.
+- Finish & Sync cannot be started twice; research always releases `researchRunning`.
 
 ## Highest-value remaining engineering work
 

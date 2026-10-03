@@ -14,6 +14,7 @@ import urllib.request
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from auth_guard import session_valid, listing_write_enabled
 from product_text import clean_product_title, clean_product_description
+from premier_log import REQUEST_ID_HEADER, log, log_exception, new_request_id
 from woo_category_taxonomy import (
     infer_product_taxonomy,
     merge_taxonomy_attributes,
@@ -241,9 +242,18 @@ def build_update(data, existing):
 
 
 class handler(BaseHTTPRequestHandler):
+    def _request_id(self):
+        if not getattr(self, "premier_request_id", ""):
+            self.premier_request_id = new_request_id()
+        return self.premier_request_id
+
     def _json(self, status, payload):
+        request_id = self._request_id()
+        if isinstance(payload, dict) and status >= 400 and "request_id" not in payload:
+            payload = {**payload, "request_id": request_id}
         body = json.dumps(payload).encode()
         self.send_response(status)
+        self.send_header(REQUEST_ID_HEADER, request_id)
         self.send_header("Content-Type", "application/json")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
@@ -295,6 +305,7 @@ class handler(BaseHTTPRequestHandler):
                     headers,
                     method="DELETE",
                 )
+                log("product.trash", request_id=self._request_id(), product_id=existing["id"], sku=model)
                 return self._json(200, {
                     "live": True,
                     "removed": True,
@@ -347,10 +358,12 @@ class handler(BaseHTTPRequestHandler):
                 method="PUT",
                 payload=update,
             )
+            log("product.update", request_id=self._request_id(), product_id=existing["id"], sku=model, fields=sorted(update))
             return self._json(200, {"live": True, "product": product_view(result)})
         except ProductUpdateError as exc:
             return self._json(exc.status, {"error": str(exc)})
         except (TypeError, ValueError, json.JSONDecodeError) as exc:
             return self._json(400, {"error": str(exc) or "Invalid product update."})
         except Exception as exc:
+            log_exception("product.update", exc, self._request_id())
             return self._json(500, {"error": str(exc)})

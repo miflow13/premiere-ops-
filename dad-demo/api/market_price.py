@@ -11,6 +11,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from auth_guard import session_valid
+from premier_log import REQUEST_ID_HEADER, log_exception, new_request_id
 
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/154 Safari/537.36"
 TRUSTED = (
@@ -246,9 +247,18 @@ def resolve(model, hint, source_url):
 
 
 class handler(BaseHTTPRequestHandler):
+    def _request_id(self):
+        if not getattr(self, "premier_request_id", ""):
+            self.premier_request_id = new_request_id()
+        return self.premier_request_id
+
     def _json(self, status, payload):
+        request_id = self._request_id()
+        if isinstance(payload, dict) and status >= 400 and "request_id" not in payload:
+            payload = {**payload, "request_id": request_id}
         body = json.dumps(payload).encode()
         self.send_response(status)
+        self.send_header(REQUEST_ID_HEADER, request_id)
         self.send_header("Content-Type", "application/json")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
@@ -271,4 +281,5 @@ class handler(BaseHTTPRequestHandler):
             source_url = str(data.get("source_url") or "").strip()
             return self._json(200, resolve(model, hint, source_url))
         except Exception as exc:
+            log_exception("market_price", exc, self._request_id())
             return self._json(500, {"error": f"Price lookup failed: {exc}"})
