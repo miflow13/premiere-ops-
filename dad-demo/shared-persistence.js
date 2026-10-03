@@ -1,4 +1,7 @@
 const PREMIER_SHARED_PERSISTENCE_VERSION=3;
+// Shared rows carry no snapshot locally, so History can show far more of
+// them than the local snapshot cache keeps (PREMIER_HISTORY_LIMIT).
+const PREMIER_SHARED_HISTORY_DISPLAY_LIMIT=200;
 
 
 let sharedPersistenceConfigured=false;
@@ -57,7 +60,7 @@ function sharedMergedHistory(localRows=loadLocalManifestHistory()){
 
   return merged
     .sort((a,b)=>sharedDateValue(b.savedAt)-sharedDateValue(a.savedAt))
-    .slice(0,PREMIER_HISTORY_LIMIT);
+    .slice(0,PREMIER_SHARED_HISTORY_DISPLAY_LIMIT);
 }
 
 
@@ -147,6 +150,41 @@ function sharedStableJson(value){
   }
   return JSON.stringify(value);
 }
+// Which local edits a merge will NOT carry: a merge keeps the server's value
+// wherever both sides have one, so a price or flag changed on a stale device
+// is dropped. Listing them lets the UI say so instead of claiming "combined".
+function sharedDroppedLocalChanges(localSnapshot,remoteSnapshot){
+  const local=localSnapshot||{},remote=remoteSnapshot||{},dropped=[];
+  const remoteById=new Map((remote.units||[]).map(u=>[u.unitId||`${u.model}|${u.serial||''}`,u]));
+  const seenModels=new Set();
+  for(const lu of local.units||[]){
+    const ru=remoteById.get(lu.unitId||`${lu.model}|${lu.serial||''}`);
+    if(!ru||seenModels.has(lu.model))continue;
+    for(const field of ['premier','retail']){
+      const lv=lu[field],rv=ru[field];
+      const localSet=lv!==null&&lv!==undefined&&lv!=='';
+      const remoteSet=rv!==null&&rv!==undefined&&rv!=='';
+      if(localSet&&remoteSet&&Number(lv)!==Number(rv)){
+        dropped.push(`${lu.model} ${field==='premier'?'Premier price':'retail price'} ${lv} (website copy kept ${rv})`);
+        seenModels.add(lu.model);
+      }
+    }
+  }
+  const lw=local.workflow||{},rw=remote.workflow||{};
+  for(const [key,label] of [['detailsReviewed','product details review'],['reviewed','shipment review'],['photosSkipped','photo skip']]){
+    if(rw[key]&&lw[key]===false)dropped.push(`${label} could not be un-done because the other device had finished it`);
+  }
+  return dropped;
+}
+function sharedReportDroppedChanges(dropped){
+  if(!dropped.length)return false;
+  const first=dropped[0],more=dropped.length>1?` · +${dropped.length-1} more`:'';
+  toast(`Newer changes from the other device kept · not applied: ${first}${more}`);
+  console.warn('Shared merge dropped local changes',dropped);
+  window.premierRuntime?.emit('shared:changes-dropped',{dropped});
+  return true;
+}
+window.sharedDroppedLocalChanges=sharedDroppedLocalChanges;
 function sharedMergeSnapshots(localSnapshot,remoteSnapshot,remoteSavedAt=''){
   const local=sharedNormalizeSnapshot(localSnapshot||{});
   const remote=sharedNormalizeSnapshot(remoteSnapshot||{});
@@ -485,13 +523,14 @@ async function sharedFlushShipment(){
       // server revision. Stable product research must never be replaced by a
       // stale "searching" snapshot from another open device.
       const merged=sharedMergeSnapshots(snapshot,result.shipment.snapshot,result.shipment.savedAt||'');
+      const dropped=sharedDroppedLocalChanges(snapshot,result.shipment.snapshot);
       const remoteNormalized=sharedNormalizeSnapshot(result.shipment.snapshot);
       const needsResave=
         sharedStableJson(sharedComparableSnapshot(merged))!==
         sharedStableJson(sharedComparableSnapshot(remoteNormalized));
       if(!needsResave){
         await sharedApplyRemoteSnapshot(result.shipment,{notify:false,preservePhotos:true});
-        toast('Newer changes from the other device loaded');
+        if(!sharedReportDroppedChanges(dropped))toast('Newer changes from the other device loaded');
         return false;
       }
 
@@ -531,7 +570,7 @@ async function sharedFlushShipment(){
       await sharedApplyRemoteSnapshot({...result.shipment,savedAt,snapshot:savedSnapshot},{notify:false,preservePhotos:true});
       sharedDirty=false;
       sharedSetUi();
-      toast('Combined newer changes from both devices');
+      if(!sharedReportDroppedChanges(dropped))toast('Combined newer changes from both devices');
       return true;
     }
     if(response.status===503&&!result.configured){
@@ -630,13 +669,22 @@ window.premierRuntime?.on('history:resume:before',async context=>{
         ]);
       }
     }catch(error){
-      context.handled=true;
       if(error.deleted){
+        context.handled=true;
         sharedClearActiveDeleted(error.id||id,false);
         toast('That shipment was deleted on another device.');
         renderManifestHistory({refresh:false});
         return;
       }
+      // Work that never reached the server (offline, or saved while shared
+      // storage was failing) only exists locally. Open that copy; the next
+      // save will push it.
+      const localRow=loadLocalManifestHistory().find(item=>item.id===id);
+      if(error.status===404&&localRow?.snapshot&&!localRow._sharedSynced){
+        toast('Opening the copy saved on this device · it will sync on the next save');
+        return;
+      }
+      context.handled=true;
       toast(error.message||'Could not load shared shipment');
       return;
     }
@@ -697,6 +745,9 @@ window.premierRuntime?.on('render:history:after',({refresh})=>{
 
 window.addEventListener('pagehide',()=>{
   if(!sharedPersistenceConfigured||!state?.units?.length||!navigator.sendBeacon)return;
+  // Only unsynced work is worth a beacon. A no-op beacon used to bump the
+  // server revision on every page hide, which made every other device stale.
+  if(!sharedDirty||sharedSaving)return;
   try{
     const snapshot=cloneJson(state);
     const body=new Blob(

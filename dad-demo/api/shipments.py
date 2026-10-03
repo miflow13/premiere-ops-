@@ -11,6 +11,11 @@ from premier_log import REQUEST_ID_HEADER, log, log_exception, new_request_id
 
 
 MAX_BODY = 5 * 1024 * 1024
+# History rows carry no snapshot, so a larger window is cheap. The client
+# fetches a snapshot on demand when a record is opened.
+DEFAULT_LIST_LIMIT = 200
+MAX_LIST_LIMIT = 500
+TOMBSTONE_LIMIT = 1000
 
 
 def shipment_complete(snapshot):
@@ -161,6 +166,11 @@ class handler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         query = urllib.parse.parse_qs(parsed.query)
         shipment_id = str((query.get("id") or [""])[0]).strip()
+        try:
+            limit = int((query.get("limit") or [DEFAULT_LIST_LIMIT])[0])
+        except (TypeError, ValueError):
+            limit = DEFAULT_LIST_LIMIT
+        limit = max(1, min(MAX_LIST_LIMIT, limit))
 
         try:
             with connect() as conn:
@@ -205,17 +215,21 @@ class handler(BaseHTTPRequestHandler):
                                total_msrp, progress
                         FROM premier_shipments
                         ORDER BY saved_at DESC
-                        LIMIT 50
-                        """
+                        LIMIT %s
+                        """,
+                        (limit,),
                     )
                     rows = cur.fetchall()
+                    cur.execute("SELECT COUNT(*) AS total FROM premier_shipments")
+                    total = int((cur.fetchone() or {}).get("total") or 0)
                     cur.execute(
                         """
                         SELECT id
                         FROM premier_shipment_tombstones
                         ORDER BY deleted_at DESC
-                        LIMIT 250
-                        """
+                        LIMIT %s
+                        """,
+                        (TOMBSTONE_LIMIT,),
                     )
                     deleted_ids = [row["id"] for row in cur.fetchall()]
                     return self._json(
@@ -224,6 +238,8 @@ class handler(BaseHTTPRequestHandler):
                             "configured": True,
                             "shipments": [row_view(row) for row in rows],
                             "deleted_ids": deleted_ids,
+                            "total": total,
+                            "limit": limit,
                         },
                     )
         except Exception as exc:
