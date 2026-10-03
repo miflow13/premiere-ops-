@@ -98,3 +98,71 @@ class ProductUpdateValidationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ProductUpdateConflictTests(unittest.TestCase):
+    ENV = {
+        "WC_WRITE_ENABLED": "true",
+        "PREMIER_APP_PASSWORD": "test-password",
+        "WC_BASE_URL": "https://store.test",
+        "WC_CONSUMER_KEY": "ck",
+        "WC_CONSUMER_SECRET": "cs",
+    }
+
+    def setUp(self):
+        import importlib
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        self.harness = importlib.import_module("handler_harness")
+        self.auth_guard = self.harness.load_root_module("premier_auth_guard_conflict_test", "auth_guard.py")
+
+    def _post(self, fake, payload):
+        from unittest.mock import patch
+        with patch.dict(os.environ, self.ENV, clear=False):
+            with patch.object(product_api, "request_json", fake):
+                return self.harness.call(
+                    product_api.handler,
+                    "POST",
+                    "/api/product",
+                    payload,
+                    self.harness.session_headers(self.auth_guard),
+                )
+
+    @staticmethod
+    def _fake(existing):
+        calls = []
+
+        def request_json(url, headers, method="GET", payload=None, timeout=18):
+            calls.append((method, url, payload))
+            if method == "GET":
+                return dict(existing)
+            if method == "PUT":
+                return {**existing, **(payload or {}), "date_modified": "2026-10-03T12:00:00"}
+            raise AssertionError(method)
+
+        request_json.calls = calls
+        return request_json
+
+    def test_stale_copy_is_refused_with_the_newest_listing(self):
+        existing = {"id": 42, "sku": "SKU42", "name": "Edited elsewhere", "date_modified": "2026-10-03T11:00:00", "manage_stock": True}
+        fake = self._fake(existing)
+        response = self._post(fake, {"product_id": 42, "name": "Stale title", "expected_date_modified": "2026-10-03T10:00:00"})
+        self.assertEqual(response.status, 409)
+        body = response.json
+        self.assertTrue(body["conflict"])
+        self.assertEqual(body["product"]["name"], "Edited elsewhere")
+        self.assertEqual([call[0] for call in fake.calls], ["GET"])
+
+    def test_matching_copy_is_updated(self):
+        existing = {"id": 42, "sku": "SKU42", "name": "Old", "date_modified": "2026-10-03T11:00:00", "manage_stock": True}
+        fake = self._fake(existing)
+        response = self._post(fake, {"product_id": 42, "name": "New title", "expected_date_modified": "2026-10-03T11:00:00"})
+        self.assertEqual(response.status, 200, response.body)
+        self.assertEqual([call[0] for call in fake.calls], ["GET", "PUT"])
+        self.assertEqual(fake.calls[1][2], {"name": "New title"})
+
+    def test_requests_without_an_expected_date_keep_working(self):
+        existing = {"id": 42, "sku": "SKU42", "name": "Old", "date_modified": "2026-10-03T11:00:00", "manage_stock": True}
+        fake = self._fake(existing)
+        response = self._post(fake, {"product_id": 42, "name": "New title"})
+        self.assertEqual(response.status, 200, response.body)
+        self.assertEqual([call[0] for call in fake.calls], ["PUT"])

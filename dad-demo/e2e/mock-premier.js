@@ -48,7 +48,7 @@ function productView(product){
     images,
     image:images[0]?.src||'',
     date_created:product.date_created||'2026-09-18T12:00:00',
-    date_modified:new Date().toISOString()
+    date_modified:product.date_modified||'2026-09-18T12:00:00'
   };
 }
 
@@ -218,7 +218,7 @@ class MockPremierBackend{
           return json(route,200,{...productView(product),live:true,action:'already-synced',added_quantity:0,previous_stock_quantity:product.stock_quantity});
         }
         const previous=Number(product.stock_quantity)||0;
-        product={...product,stock_quantity:previous+(Number(body.quantity)||0),status:product.status==='draft'?'publish':product.status,sync_token:token||product.sync_token||''};
+        product={...product,stock_quantity:previous+(Number(body.quantity)||0),status:product.status==='draft'?'publish':product.status,sync_token:token||product.sync_token||'',date_modified:this.nextRevision()};
         this.products.set(sku,product);
         return json(route,200,{...productView(product),live:true,action:'restocked',previous_stock_quantity:previous,added_quantity:Number(body.quantity)||0});
       }
@@ -274,6 +274,9 @@ class MockPremierBackend{
       }
       const product=[...this.products.values()].find(p=>Number(p.id)===Number(body.product_id))||this.products.get(String(body.model||'').toUpperCase());
       if(!product)return json(route,404,{error:'Product not found'});
+      if(body.expected_date_modified&&String(body.expected_date_modified)!==productView(product).date_modified){
+        return json(route,409,{error:'This listing was changed on another device after you opened it. The newest version is shown; re-enter your change.',conflict:true,product:productView(product)});
+      }
       for(const key of ['regular_price','sale_price']){
         if(!Object.hasOwn(body,key))continue;
         const value=String(body[key]??'').trim();
@@ -313,6 +316,8 @@ class MockPremierBackend{
       }
       if(Array.isArray(body.images))product.images=body.images.map(image=>image.src||image).filter(Boolean);
       if(typeof this.productUpdateTransform==='function')Object.assign(product,this.productUpdateTransform(structuredClone(body),structuredClone(product))||{});
+      product.date_modified=this.nextRevision();
+      this.products.set(product.sku,product);
       return json(route,200,{live:true,product:productView(product)});
     }
 

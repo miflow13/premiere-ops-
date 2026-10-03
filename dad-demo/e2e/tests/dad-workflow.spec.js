@@ -331,7 +331,7 @@ test('Website Inventory can search and publish a photo without changing listing 
   const after=backend.products.get('WRT518SZFM');
   expect(backend.imageImports).toHaveLength(1);
   expect(backend.productUpdateCalls).toHaveLength(1);
-  expect(Object.keys(backend.productUpdateCalls[0]).sort()).toEqual(['images','model','product_id']);
+  expect(Object.keys(backend.productUpdateCalls[0]).sort()).toEqual(['expected_date_modified','images','model','product_id']);
   expect(backend.imageImports[0].source_url).toBe('https://images.test/WRT518SZFM.png');
   expect(after.images[0]).toBe('https://images.test/media/0123456789abcdef0123456789abcdef.jpg');
   expect(new URL(after.images[0]).pathname).toMatch(/\.(?:jpe?g|png|webp)$/i);

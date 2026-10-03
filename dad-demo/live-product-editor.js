@@ -26,12 +26,38 @@ function lpeDraft(product){
       salePrice:String(product.sale_price??''),
       quantity:product.stock_quantity===null||product.stock_quantity===undefined?'':String(product.stock_quantity),
       images:lpeImages(product),
+      baseModified:String(product.date_modified||''),
       dirty:false,
+      stale:false,
       saving:false,
       status:''
     });
   }
   return lpeDrafts.get(id);
+}
+// The copy of the listing a draft was built from may be replaced by a refresh
+// (another device or WP admin changed it). A clean draft is simply rebuilt from
+// the new copy; a dirty draft is kept but flagged so the user knows the save
+// will be refused until they reload the listing.
+function lpeReconcileDraft(productId){
+  const id=Number(productId)||0,draft=lpeDrafts.get(id),record=typeof inventoryProductById==='function'?inventoryProductById(id):null;
+  if(!draft||!record)return false;
+  const modified=String(record.date_modified||'');
+  if(!modified||modified===draft.baseModified)return false;
+  if(draft.saving)return false;
+  if(!draft.dirty){lpeDrafts.delete(id);return true;}
+  draft.stale=true;
+  return true;
+}
+function lpeReconcileAllDrafts(){
+  let changed=false;
+  for(const id of [...lpeDrafts.keys()])if(lpeReconcileDraft(id))changed=true;
+  if(changed&&typeof currentScreen!=='undefined'&&currentScreen==='inventory-browser'&&typeof renderInventoryBrowser==='function')renderInventoryBrowser();
+}
+window.premierRuntime?.on('inventory:load:after',({error})=>{if(!error)lpeReconcileAllDrafts();});
+window.premierRuntime?.on('inventory:product:updated',({product})=>{if(lpeReconcileDraft(product?.id)&&typeof renderInventoryBrowser==='function'&&currentScreen==='inventory-browser')renderInventoryBrowser();});
+function lpeConflictBase(product){
+  return product?.date_modified?{expected_date_modified:String(product.date_modified)}:{};
 }
 function lpeMarkDirty(productId){
   const draft=lpeDrafts.get(Number(productId));
@@ -299,6 +325,7 @@ function lpeEditorMarkup(product){
           <label><span>Quantity / stock quantity</span><input class="lpe-quantity" inputmode="numeric" value="${escAttr(draft.quantity)}" ${product.manage_stock?(canWrite?'':'readonly'):'disabled'}></label>
         </div>
         ${product.manage_stock?'':'<div class="note lpe-stock-note"><strong>Quantity is managed in WooCommerce:</strong> stock management is off for this product, so Premier will not change it.</div>'}
+        ${draft.stale?'<div class="note bad-note lpe-stale-note"><strong>Changed on another device:</strong> this listing was updated after you started editing. Update Listing will be refused until you reload it. <button type="button" class="btn secondary compact lpe-reload-listing">Reload listing</button></div>':''}
       </div>
       <section class="lpe-photos">
         <div class="lpe-section-head">
@@ -336,7 +363,8 @@ function lpeQuantityValue(value){
   return number;
 }
 function lpeUpdatePayload(product,draft){
-  const payload={product_id:product.id,model:product.sku||''};
+  const payload={product_id:product.id,model:product.sku||'',...lpeConflictBase(product)};
+  const baseKeys=Object.keys(payload).length;
   const name=draft.name.trim(),description=draft.description.trim();
   const brand=draft.brand.trim(),applianceCategory=draft.applianceCategory.trim();
   if(name!==String(product.name||'').trim())payload.name=name;
@@ -351,7 +379,7 @@ function lpeUpdatePayload(product,draft){
   if(brand!==String(product.brand||'').trim())payload.brand=brand;
   if(applianceCategory!==String(product.appliance_category||'').trim())payload.appliance_category=applianceCategory;
   if(lpeHasUnsavedPhotoChanges(product,draft))payload.images=draft.images.map(image=>image.id?{id:image.id}:{src:image.src});
-  return Object.keys(payload).length>2?payload:null;
+  return Object.keys(payload).length>baseKeys?payload:null;
 }
 function lpeWireEditor(row,product){
   const editor=row.querySelector('.lpe-editor');if(!editor)return;
@@ -360,6 +388,7 @@ function lpeWireEditor(row,product){
   const productId=Number(product.id);
   editor.open=lpeOpenEditors.has(productId);
   editor.addEventListener('toggle',()=>{if(editor.open)lpeOpenEditors.add(productId);else lpeOpenEditors.delete(productId);});
+  editor.querySelector('.lpe-reload-listing')?.addEventListener('click',()=>{lpeDrafts.delete(productId);lpeOpenEditors.add(productId);renderInventoryBrowser();toast('Showing the newest version of this listing');});
   title?.addEventListener('input',()=>{draft.name=title.value;lpeMarkDirty(product.id);});
   description?.addEventListener('input',()=>{draft.description=description.value;lpeMarkDirty(product.id);});
   regular?.addEventListener('input',()=>{draft.regularPrice=regular.value;lpeMarkDirty(product.id);});
@@ -424,6 +453,16 @@ function lpeWireEditor(row,product){
         body:JSON.stringify(payload)
       });
       const result=await response.json();
+      if(response.status===409&&result.conflict&&result.product){
+        // Another device changed this listing after the draft was built. Show
+        // the newest version instead of overwriting it with stale values.
+        inventoryApplyServerProduct(result.product);
+        lpeDrafts.delete(Number(product.id));
+        const fresh=lpeDraft(result.product);fresh.status=result.error||'Changed on another device · showing the newest version.';
+        lpeOpenEditors.add(Number(product.id));
+        renderInventoryBrowser();toast('This listing changed on another device. Your edit was not saved; the newest version is shown.');
+        return;
+      }
       if(!response.ok||result.error)throw new Error(result.error||`Update failed (${response.status})`);
       const updated=inventoryApplyServerProduct(result.product);
       if(!updated)throw new Error('WooCommerce did not return the updated product. Refresh Inventory and try again.');
@@ -482,7 +521,7 @@ function lpeCleanTitle(value){
 async function lpeUpdateProductName(product,name){
   const response=await fetch('/api/product',{
     method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({product_id:product.id,model:product.sku||'',name})
+    body:JSON.stringify({product_id:product.id,model:product.sku||'',name,...lpeConflictBase(product)})
   });
   const result=await response.json();
   if(!response.ok||result.error)throw new Error(result.error||`Update failed (${response.status})`);
@@ -530,7 +569,7 @@ async function lpeCleanRetailerTitles(){
 async function lpeUpdateOverview(product,description){
   const response=await fetch('/api/product',{
     method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({product_id:product.id,model:product.sku||'',description})
+    body:JSON.stringify({product_id:product.id,model:product.sku||'',description,...lpeConflictBase(product)})
   });
   const result=await response.json();
   if(!response.ok||result.error)throw new Error(result.error||`Update failed (${response.status})`);

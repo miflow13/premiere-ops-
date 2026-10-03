@@ -109,6 +109,7 @@ test('one dirty-field update saves copy, prices and quantity and trusts Woo resp
   expect(backend.productUpdateCalls[0]).toEqual({
     product_id:3101,
     model:'NEW-1',
+    expected_date_modified:expect.any(String),
     name:'Draft title',
     description:'A revised, safe customer overview.',
     regular_price:'999.99',
@@ -160,7 +161,7 @@ test('unified editor researches copy and batches gallery reorder, removal and up
   expect(backend.imageImports).toHaveLength(2);
   expect(backend.productUpdateCalls).toHaveLength(1);
   const update=backend.productUpdateCalls[0];
-  expect(Object.keys(update).sort()).toEqual(['description','images','model','product_id']);
+  expect(Object.keys(update).sort()).toEqual(['description','expected_date_modified','images','model','product_id']);
   expect(update.images).toHaveLength(4);
   expect(update.images[0].src).toBe('https://images.test/c.png');
   expect(update.images[1].src).toBe('https://images.test/b.png');
@@ -194,7 +195,7 @@ test('quantity validation, stock-management guard, failure retry and dirty paylo
   await editor.locator('.lpe-save').click();
   await expect(page.locator('#toast')).toContainText('Listing updated');
   expect(backend.productUpdateCalls).toHaveLength(2);
-  expect(backend.productUpdateCalls[1]).toEqual({product_id:3101,model:'NEW-1',stock_quantity:0});
+  expect(backend.productUpdateCalls[1]).toEqual({product_id:3101,model:'NEW-1',expected_date_modified:expect.any(String),stock_quantity:0});
 
   await page.reload();await waitForApp(page);await openAllInventory(page);
   const persisted=page.locator('.ib-card[data-product-id="3101"]');

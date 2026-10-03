@@ -23,9 +23,30 @@ from woo_category_taxonomy import (
 
 
 class ProductUpdateError(Exception):
-    def __init__(self, status, message):
+    def __init__(self, status, message, extra=None):
         super().__init__(message)
         self.status = status
+        self.extra = dict(extra or {})
+
+
+def check_not_modified_since(existing, expected_date_modified):
+    """Refuse an edit based on a copy of the listing that WooCommerce has since changed.
+
+    The client sends the date_modified it loaded. WooCommerce bumps it on every
+    change (including stock changes from orders), so a mismatch means another
+    device or WP admin edited the listing after this draft was started.
+    """
+    expected = str(expected_date_modified or "").strip()
+    if not expected:
+        return
+    current = str((existing or {}).get("date_modified") or "").strip()
+    if not current or current == expected:
+        return
+    raise ProductUpdateError(
+        409,
+        "This listing was changed on another device after you opened it. The newest version is shown; re-enter your change.",
+        extra={"conflict": True, "product": product_view(existing)},
+    )
 
 
 def auth_headers(ck, cs):
@@ -265,9 +286,12 @@ class handler(BaseHTTPRequestHandler):
             return self._json(401, {"authenticated": False, "error": "Sign in to Premier Intake first."})
         if not listing_write_enabled():
             return self._json(403, {"error": "Live WooCommerce editing is locked."})
+        data = {}
         try:
             length = int(self.headers.get("content-length", "0"))
             data = json.loads(self.rfile.read(length) or b"{}")
+            if not isinstance(data, dict):
+                data = {}
             base = os.getenv("WC_BASE_URL", "").rstrip("/")
             ck = os.getenv("WC_CONSUMER_KEY", "")
             cs = os.getenv("WC_CONSUMER_SECRET", "")
@@ -279,6 +303,7 @@ class handler(BaseHTTPRequestHandler):
             headers = auth_headers(ck, cs)
             products_url = base + "/wp-json/wc/v3/products"
             action = str(data.get("action") or "").strip().lower()
+            expected_date_modified = str(data.get("expected_date_modified") or "").strip()
 
             existing = None
             needs_existing = (
@@ -286,6 +311,7 @@ class handler(BaseHTTPRequestHandler):
                 or "stock_quantity" in data
                 or "brand" in data
                 or "appliance_category" in data
+                or bool(expected_date_modified)
             )
             if product_id and not needs_existing:
                 existing = {"id": int(product_id), "description": ""}
@@ -298,6 +324,7 @@ class handler(BaseHTTPRequestHandler):
                 existing = rows[0] if rows else None
             if not existing:
                 return self._json(404, {"error": f"No WooCommerce product found for {model or product_id}."})
+            check_not_modified_since(existing, expected_date_modified)
 
             if action == "trash":
                 result = request_json(
@@ -361,7 +388,9 @@ class handler(BaseHTTPRequestHandler):
             log("product.update", request_id=self._request_id(), product_id=existing["id"], sku=model, fields=sorted(update))
             return self._json(200, {"live": True, "product": product_view(result)})
         except ProductUpdateError as exc:
-            return self._json(exc.status, {"error": str(exc)})
+            if exc.status == 409 and exc.extra.get("conflict"):
+                log("product.conflict", request_id=self._request_id(), product_id=data.get("product_id"))
+            return self._json(exc.status, {"error": str(exc), **exc.extra})
         except (TypeError, ValueError, json.JSONDecodeError) as exc:
             return self._json(400, {"error": str(exc) or "Invalid product update."})
         except Exception as exc:

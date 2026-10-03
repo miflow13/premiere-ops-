@@ -167,3 +167,49 @@ test('starting a new manifest while research is running does not leave research 
   expect(await page.evaluate(()=>Object.keys(state.enrichment))).toEqual(['WRT518SZFM']);
   await context.close();
 });
+
+test('a listing edited on another device is not overwritten by a stale draft',async({browser})=>{
+  const backend=new MockPremierBackend();
+  backend.products.set('NEW-1',{id:3101,sku:'NEW-1',name:'Original title',overview:'Original overview',description:'Original overview',regular_price:'900',sale_price:'750',status:'publish',images:[],stock_quantity:2,manage_stock:true,categories:[{id:1,name:'New Appliances'}],date_created:new Date().toISOString()});
+  const contextA=await browser.newContext({viewport:{width:1280,height:900}});
+  const contextB=await browser.newContext({viewport:{width:1280,height:900}});
+  await installMockRoutes(contextA,backend);
+  await installMockRoutes(contextB,backend);
+  const pageA=await contextA.newPage(),pageB=await contextB.newPage();
+  for(const page of [pageA,pageB]){
+    await waitForApp(page);
+    await page.waitForFunction(()=>typeof window.openInventoryBrowser==='function');
+    await page.evaluate(()=>window.openInventoryBrowser('all',{refresh:true}));
+    await expect(page.locator('.ib-card[data-product-id="3101"]')).toHaveCount(1);
+    await page.locator('.ib-card[data-product-id="3101"] .ib-edit').click();
+  }
+
+  // Device A saves a new title first.
+  const editorA=pageA.locator('.ib-card[data-product-id="3101"] .lpe-editor');
+  await editorA.locator('.lpe-title').fill('Title from device A');
+  await editorA.locator('.lpe-save').click();
+  await expect(pageA.locator('#toast')).toContainText('Listing updated');
+  expect(backend.products.get('NEW-1').name).toBe('Title from device A');
+
+  // Device B still holds the old copy and tries to change the price.
+  const editorB=pageB.locator('.ib-card[data-product-id="3101"] .lpe-editor');
+  await editorB.locator('.lpe-sale').fill('700');
+  await editorB.locator('.lpe-save').click();
+  await expect(pageB.locator('#toast')).toContainText('changed on another device');
+
+  const product=backend.products.get('NEW-1');
+  expect(product.sale_price).toBe('750');
+  expect(product.name).toBe('Title from device A');
+  expect(backend.productUpdateCalls).toHaveLength(2);
+  expect(backend.productUpdateCalls[1].sale_price).toBe('700');
+
+  // B now shows the newest version and can save again from it.
+  await expect(pageB.locator('.ib-card[data-product-id="3101"]')).toContainText('Title from device A');
+  const editorB2=pageB.locator('.ib-card[data-product-id="3101"] .lpe-editor');
+  await expect(editorB2.locator('.lpe-title')).toHaveValue('Title from device A');
+  await editorB2.locator('.lpe-sale').fill('700');
+  await editorB2.locator('.lpe-save').click();
+  await expect(pageB.locator('#toast')).toContainText('Listing updated');
+  expect(backend.products.get('NEW-1').sale_price).toBe('700');
+  await contextA.close();await contextB.close();
+});
