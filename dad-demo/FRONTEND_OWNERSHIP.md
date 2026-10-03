@@ -31,7 +31,7 @@ Premier Intake intentionally loads a small core plus enhancement scripts. New wo
 - `/api/woo` is only for shipment publish/upsert and the manual category repair. `/api/product` is the only post-publish listing-update path.
 - Category repair never runs automatically. It is started only from the Inventory tools button, after a confirmation, and is resumable page by page.
 - A listing save sends one dirty-field payload and replaces the canonical record with the complete normalized Woo response.
-- Premier never enables Woo stock management. Quantity editing is disabled when `manage_stock` is false.
+- Premier manages stock only for products it creates. A shipment that contains a SKU already on the website is a restock: `/api/woo` adds the shipment quantity to the current stock and changes nothing else (title, description, prices, photos, and categories stay as edited in Website Inventory). Each shipment+model carries a `sync_token`, so a retried or double-started sync never adds units twice. Quantity editing in the listing editor is disabled when `manage_stock` is false.
 
 ## Rules for future changes
 

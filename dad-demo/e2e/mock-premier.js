@@ -207,9 +207,18 @@ class MockPremierBackend{
       const sku=String(body.model||'').toUpperCase();
       this.wooCalls.push(structuredClone(body));
       let product=this.products.get(sku);
-      if(!product){
-        product={id:++this.productId,sku,date_created:'2026-09-18T12:00:00'};
+      if(product){
+        // Existing SKU: additive, idempotent restock. Nothing else changes.
+        const token=String(body.sync_token||'');
+        if(token&&product.sync_token===token){
+          return json(route,200,{...productView(product),live:true,action:'already-synced',added_quantity:0,previous_stock_quantity:product.stock_quantity});
+        }
+        const previous=Number(product.stock_quantity)||0;
+        product={...product,stock_quantity:previous+(Number(body.quantity)||0),status:product.status==='draft'?'publish':product.status,sync_token:token||product.sync_token||''};
+        this.products.set(sku,product);
+        return json(route,200,{...productView(product),live:true,action:'restocked',previous_stock_quantity:previous,added_quantity:Number(body.quantity)||0});
       }
+      product={id:++this.productId,sku,date_created:'2026-09-18T12:00:00',sync_token:String(body.sync_token||'')};
       product={
         ...product,
         name:body.title||sku,
@@ -231,7 +240,7 @@ class MockPremierBackend{
         permalink:`https://store.test/product/${sku.toLowerCase()}`
       };
       this.products.set(sku,product);
-      return json(route,200,{...productView(product),live:true,created:true});
+      return json(route,200,{...productView(product),live:true,created:true,action:'created',added_quantity:Number(body.quantity)||1,previous_stock_quantity:null});
     }
 
     if(url.pathname==='/api/products'&&method==='GET'){

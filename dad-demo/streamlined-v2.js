@@ -190,6 +190,12 @@ function nextPhotoUnit(){
   if(unitIndex<state.units.length-1){unitIndex++;renderUnit();toast('Saved. Next appliance.');}else{toast('Photo step complete');show('home');}
 }
 
+// One token per shipment + model. /api/woo stores it on the product so a
+// retried, double-started, or second-device sync cannot add the same units twice.
+function shipmentSyncToken(snapshot,model){
+  const manifestId=String(snapshot?.manifestId||'').trim();
+  return manifestId?`${manifestId}:${normalizedSku(model)}`:'';
+}
 async function syncOneProduct(g){
   const data=listingData(g),first=state.units[g.indexes[0]];
   let imageUrls=[];
@@ -209,7 +215,7 @@ async function syncOneProduct(g){
   }
   const enrichment=state.enrichment?.[g.model]||{};
   const syncDescription=String(enrichment.about_product||enrichment.description||data.description||g.description||'').replace(/\s+/g,' ').trim();
-  const payload={model:g.model,brand:data.brand||g.brand||'',item:g.item||'',condition:'new',title:data.title,description:syncDescription,features:data.features,specs:data.specs,source_url:data.source_url||'',confidence:data.confidence||'',quantity:g.qty,regular_price:data.retail,sale_price:data.premier,image_url:imageUrls[0]||'',images:imageUrls,status:'publish'};
+  const payload={model:g.model,brand:data.brand||g.brand||'',item:g.item||'',condition:'new',title:data.title,description:syncDescription,features:data.features,specs:data.specs,source_url:data.source_url||'',confidence:data.confidence||'',quantity:g.qty,regular_price:data.retail,sale_price:data.premier,image_url:imageUrls[0]||'',images:imageUrls,status:'publish',sync_token:shipmentSyncToken(state,g.model)};
   let lastError=null;
   for(let attempt=0;attempt<2;attempt++){
     try{
@@ -240,17 +246,24 @@ async function syncOneProduct(g){
 function normalizedSku(value){
   return String(value||'').trim().toUpperCase();
 }
-function verifyWooProductFromInventory(g,products){
+function expectedQuantityAfterSync(g){
+  // A restock adds to the website's existing stock, so the quantity to verify
+  // is whatever /api/woo reported after the write, not the shipment count.
+  const result=state?.websiteDrafts?.[g.model];
+  const reported=Number(result?.stock_quantity);
+  return Number.isFinite(reported)&&result?.live?reported:Number(g.qty);
+}
+function verifyWooProductFromInventory(g,products,expected=g.qty){
   const matches=(products||[]).filter(product=>normalizedSku(product.sku)===normalizedSku(g.model));
   if(!matches.length){
-    return {ok:false,model:g.model,reason:'missing',expectedQuantity:g.qty};
+    return {ok:false,model:g.model,reason:'missing',expectedQuantity:expected};
   }
   if(matches.length>1){
-    return {ok:false,model:g.model,reason:'duplicate-sku',expectedQuantity:g.qty,productIds:matches.map(product=>product.id)};
+    return {ok:false,model:g.model,reason:'duplicate-sku',expectedQuantity:expected,productIds:matches.map(product=>product.id)};
   }
   const product=matches[0];
   const actualQuantity=product.stock_quantity==null?null:Number(product.stock_quantity);
-  const expectedQuantity=Number(g.qty);
+  const expectedQuantity=Number(expected);
   if(!product.manage_stock||actualQuantity!==expectedQuantity){
     return {
       ok:false,
@@ -287,7 +300,7 @@ async function verifyShipmentInWoo(gs){
   }
   try{
     const products=await window.loadInventoryProducts({status:'publish',force:true});
-    const checks=gs.map(g=>verifyWooProductFromInventory(g,products));
+    const checks=gs.map(g=>verifyWooProductFromInventory(g,products,expectedQuantityAfterSync(g)));
     return {
       checks,
       verified:checks.filter(check=>check.ok),
@@ -505,7 +518,8 @@ function snapshotWooPayload(snapshot,group){
     sale_price:first.premier??null,
     image_url:images[0]||'',
     images,
-    status:'publish'
+    status:'publish',
+    sync_token:shipmentSyncToken(snapshot,group.model)
   };
 }
 async function syncSnapshotProduct(snapshot,group){

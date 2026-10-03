@@ -309,6 +309,48 @@ def repair_premier_categories(products_url, headers, start_page=1, time_budget=R
         "next_page": next_page,
     }
 
+STOCK_SYNC_META_KEY = "_premier_last_stock_sync"
+
+
+def stock_sync_token(product):
+    for row in (product or {}).get("meta_data") or []:
+        if str((row or {}).get("key") or "") == STOCK_SYNC_META_KEY:
+            return str((row or {}).get("value") or "").strip()
+    return ""
+
+
+def restock_update(existing, added_quantity, sync_token=""):
+    """Build the minimal PUT for a SKU that already exists on the website.
+
+    A shipment that contains a model Premier already sells is a restock, not a
+    new listing. Only stock changes: the title, description, prices, images,
+    categories and attributes stay exactly as they are on the website, because
+    Website Inventory may have edited them since the product was first
+    published. Stock is added to the current quantity, never replaced.
+    """
+    existing = existing or {}
+    added = max(0, int(added_quantity or 0))
+    manage_stock = bool(existing.get("manage_stock"))
+    previous = None
+    if manage_stock:
+        try:
+            previous = int(existing.get("stock_quantity") or 0)
+        except (TypeError, ValueError):
+            previous = 0
+    new_quantity = (previous or 0) + added
+    update = {
+        "manage_stock": True,
+        "stock_quantity": new_quantity,
+        "stock_status": "instock" if new_quantity > 0 else "outofstock",
+    }
+    status = str(existing.get("status") or "").lower()
+    if status in {"draft", "pending"}:
+        update["status"] = "publish"
+    if sync_token:
+        update["meta_data"] = [{"key": STOCK_SYNC_META_KEY, "value": sync_token}]
+    return update, previous, added
+
+
 def write_product_with_image_fallback(products_url, headers, product, existing_id=None):
     """Write safely, recovering from slow remote-image imports without duplicate creates."""
     method = "PUT" if existing_id else "POST"
@@ -504,26 +546,46 @@ class handler(BaseHTTPRequestHandler):
                 existing = request_json(lookup_url, headers, method="GET") or []
                 existing = [p for p in existing if str(p.get("sku") or "").strip().upper() == model.upper()]
 
-            product["categories"] = taxonomy_payload(
-                products_url + "/categories",
-                headers,
-                request_json,
-                condition=condition,
-                brand=brand,
-                appliance_category=item,
-            )
-
+            sync_token = str(data.get("sync_token") or "").strip()[:200]
+            previous_stock = None
+            added_quantity = 0
             if existing:
-                product_id = existing[0].get("id")
-                result, image_warning = write_product_with_image_fallback(
-                    products_url, headers, product, existing_id=product_id
-                )
-                action = "updated"
+                current = existing[0]
+                product_id = current.get("id")
+                if sync_token and stock_sync_token(current) == sync_token:
+                    # This exact shipment already restocked the product. A client
+                    # retry, a double-started sync, or a second device must not
+                    # add the units again.
+                    result = current
+                    image_warning = None
+                    action = "already-synced"
+                else:
+                    update, previous_stock, added_quantity = restock_update(
+                        current, product["stock_quantity"], sync_token
+                    )
+                    result = request_json(
+                        f"{products_url}/{product_id}",
+                        headers,
+                        method="PUT",
+                        payload=update,
+                        timeout=15,
+                    )
+                    image_warning = None
+                    action = "restocked"
             else:
+                product["categories"] = taxonomy_payload(
+                    products_url + "/categories",
+                    headers,
+                    request_json,
+                    condition=condition,
+                    brand=brand,
+                    appliance_category=item,
+                )
                 result, image_warning = write_product_with_image_fallback(
                     products_url, headers, product
                 )
                 action = "created"
+                added_quantity = product["stock_quantity"]
 
             return self._json(
                 200,
@@ -537,6 +599,8 @@ class handler(BaseHTTPRequestHandler):
                     "name": result.get("name") if isinstance(result, dict) else product["name"],
                     "sku": result.get("sku") if isinstance(result, dict) else model,
                     "stock_quantity": result.get("stock_quantity") if isinstance(result, dict) else product["stock_quantity"],
+                    "previous_stock_quantity": previous_stock,
+                    "added_quantity": added_quantity,
                     "image_warning": image_warning or "",
                 },
             )
