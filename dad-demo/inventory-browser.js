@@ -9,6 +9,7 @@ const INVENTORY_BROWSER_VIEWS={
 };
 let inventoryBrowserView='all';
 let inventoryBrowserQuery='';
+let inventoryBrowserSearchTimer=null;
 let inventoryBrowserStatus='publish';
 let inventoryBrowserOrigin='dashboard';
 
@@ -78,7 +79,13 @@ function ensureInventoryBrowser(){
   main.appendChild(screen);
   screen.querySelector('#inventoryBrowserBack').onclick=()=>show(inventoryBrowserOrigin||'dashboard');
   screen.querySelector('#inventoryBrowserRefresh').onclick=()=>loadInventoryProducts({status:inventoryBrowserStatus,force:true}).catch(()=>{}).finally(renderInventoryBrowser);
-  screen.querySelector('#inventoryBrowserSearch').oninput=event=>{inventoryBrowserQuery=event.target.value;renderInventoryBrowser();};
+  // Re-rendering every card on each keystroke is slow on a phone with a large
+  // catalogue; wait for a short pause in typing.
+  screen.querySelector('#inventoryBrowserSearch').oninput=event=>{
+    inventoryBrowserQuery=event.target.value;
+    clearTimeout(inventoryBrowserSearchTimer);
+    inventoryBrowserSearchTimer=setTimeout(renderInventoryBrowser,150);
+  };
   screen.querySelector('#inventoryBrowserStatus').onchange=async event=>{
     inventoryBrowserStatus=event.target.value;renderInventoryBrowser();
     try{await loadInventoryProducts({status:inventoryBrowserStatus});}catch{}
@@ -94,7 +101,7 @@ function inventoryBrowserCard(product){
   const productId=Number(product?.id)||0;
   return `<article class="card ib-card" data-product-id="${productId}">
     <button type="button" class="ib-remove" data-id="${productId}" aria-label="Remove ${escAttr(product?.name||'listing')}" title="${canRemove?'Remove listing':'Live editing required to remove listing'}" ${canRemove?'':'disabled'}>×</button>
-    <div class="ib-image">${image?`<img src="${escAttr(image)}" alt="${escAttr(product.name||'Appliance')}" onerror="this.closest('.ib-image').classList.add('missing');this.remove()">`:'<span>📦</span>'}</div>
+    <div class="ib-image">${image?`<img src="${escAttr(image)}" alt="${escAttr(product.name||'Appliance')}" loading="lazy" decoding="async" onerror="this.closest('.ib-image').classList.add('missing');this.remove()">`:'<span>📦</span>'}</div>
     <div class="ib-copy"><div class="ib-tags"><span class="ib-status">${escapeHtml((product.status||'').toUpperCase())}</span>${categories.slice(0,2).map(category=>`<span>${escapeHtml(category)}</span>`).join('')}${date?`<time>Added ${escapeHtml(date)}</time>`:''}</div><strong>${escapeHtml(product?.name||'Untitled product')}</strong><small>Model / SKU: ${escapeHtml(product?.sku||'No SKU')}</small><small>${escapeHtml(inventoryBrowserStock(product))}</small></div>
     <div class="ib-price">${inventoryBrowserPrice(product)}</div>
     <div class="ib-actions">${product?.permalink?`<a href="${escAttr(product.permalink)}" target="_blank" rel="noopener">View site ↗</a>`:''}<button class="btn secondary compact ib-edit" data-id="${Number(product?.id)||0}">Edit Listing</button></div>

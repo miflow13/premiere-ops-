@@ -218,9 +218,23 @@ function updateStats(){
   window.premierRuntime?.emit('stats:after',{groups:gs,found,done,active,drafts});
 }
 
+const PREMIER_XLSX_URL='https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
+let xlsxLoadPromise=null;
+// The spreadsheet reader is large and only needed when a manifest is opened.
+async function ensureXlsx(){
+  if(typeof XLSX!=='undefined')return;
+  if(!xlsxLoadPromise){
+    xlsxLoadPromise=window.premierLoadScript(PREMIER_XLSX_URL).catch(error=>{
+      xlsxLoadPromise=null;
+      throw new Error('Could not load the spreadsheet reader. Check the internet connection and try again.');
+    });
+  }
+  await xlsxLoadPromise;
+}
 async function readManifest(file){
   const ext=file.name.toLowerCase().split('.').pop();
   if(!['xlsx','xls','csv'].includes(ext))throw new Error('Please choose an Excel or CSV manifest.');
+  await ensureXlsx();
   const buffer=await file.arrayBuffer();
   const workbook=XLSX.read(buffer,{type:'array',cellDates:false});
   if(!workbook.SheetNames.length)throw new Error('This workbook has no worksheets.');

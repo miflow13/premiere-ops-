@@ -1,7 +1,8 @@
 const PREMIER_ACCESS_GATE_VERSION=1;
 
+// The spreadsheet reader (XLSX) is not listed here: app.js loads it on demand
+// the first time a manifest is opened, so everyday startup skips it.
 const premierAppScripts=[
-  'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js',
   './runtime.js',
   './app.js',
   './enhancements.js',
@@ -142,6 +143,15 @@ async function premierLoadScript(src){
     document.body.appendChild(script);
   });
 }
+window.premierLoadScript=premierLoadScript;
+
+// Insert every app script at once. With async=false the browser downloads
+// them in parallel but still runs them in list order, which later scripts
+// rely on. Awaiting each one before inserting the next cost one network round
+// trip per file.
+function premierLoadScripts(sources){
+  return Promise.all(sources.map(premierLoadScript));
+}
 
 function premierAddLogout(){
   const top=document.querySelector('.top');
@@ -166,7 +176,7 @@ async function premierStartApp(){
   premierArmStartupSplash();
   document.getElementById('premierLoginGate')?.classList.remove('open');
   try{
-    for(const src of premierAppScripts)await premierLoadScript(src);
+    await premierLoadScripts(premierAppScripts);
     premierAddLogout();
     const initialScreen=typeof currentScreen!=='undefined'?currentScreen:'landing';
     window.premierRuntime?.emit('app:ready',{screen:initialScreen});
