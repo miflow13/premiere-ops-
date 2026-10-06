@@ -220,3 +220,55 @@ test('an abandoned lookup does not leave the main button stuck on Researching',a
   await expect(page.locator('#gdContinue')).not.toContainText('Research');
   await context.close();
 });
+
+// Dad mostly uses a phone. The fixed bottom nav must never cover feedback
+// messages or the button that moves him to the next step.
+async function expectTappable(page,selector){
+  const hit=await page.evaluate(sel=>{
+    const el=document.querySelector(sel);
+    if(!el)return {missing:true};
+    const box=el.getBoundingClientRect();
+    const x=box.left+box.width/2,y=box.top+box.height/2;
+    const top=document.elementFromPoint(x,y);
+    return {inView:y>0&&y<innerHeight,hits:Boolean(top&&(top===el||el.contains(top))),covering:top?`${top.tagName}#${top.id}.${top.className}`:null};
+  },selector);
+  expect(hit,`${selector} should be tappable`).toMatchObject({inView:true,hits:true});
+}
+
+test('on a phone, the bottom nav never covers messages or the next-step buttons',async({browser})=>{
+  const backend=new MockPremierBackend();
+  const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+  await installMockRoutes(context,backend);
+  const page=await context.newPage();
+  await waitForApp(page);
+  await startShipmentFromDashboard(page);
+
+  await page.evaluate(()=>toast('Saved'));
+  await expect(page.locator('#toast')).toHaveClass(/show/);
+  await page.waitForTimeout(300);
+  const boxes=await page.evaluate(()=>({toast:document.getElementById('toast').getBoundingClientRect().toJSON(),nav:document.getElementById('dv2MobileNav').getBoundingClientRect().toJSON()}));
+  expect(boxes.toast.bottom).toBeLessThanOrEqual(boxes.nav.top);
+
+  await page.evaluate(()=>show('catalog'));
+  await expect(page.locator('#createWebsiteDrafts')).toBeVisible();
+  await expectTappable(page,'#createWebsiteDrafts');
+
+  await page.evaluate(()=>show('prices'));
+  await expect(page.locator('#sfPriceContinue')).toBeVisible();
+  await page.evaluate(()=>document.activeElement?.blur());
+  await expectTappable(page,'#sfPriceContinue');
+
+  await page.evaluate(()=>show('photos'));
+  await expect(page.locator('#nextUnit')).toBeVisible();
+  await expectTappable(page,'#nextUnit');
+
+  // The header keeps only Save for Later, and only on shipment steps; the
+  // bottom nav already has Home, Shipment, Inventory, and History.
+  await expect(page.locator('#saveFinishLaterButton')).toBeVisible();
+  await expect(page.locator('#manifestHistoryButton')).toBeHidden();
+  await page.evaluate(()=>show('dashboard'));
+  await expect(page.locator('#persistenceControls')).toBeHidden();
+  await page.evaluate(()=>show('inventory-browser'));
+  await expect(page.locator('#persistenceControls')).toBeHidden();
+  await context.close();
+});

@@ -247,13 +247,13 @@ visualFixCss.textContent=`
 
 /* Research/fix cards now show the best available verified/researched image and try alternate candidates when a remote image fails. */
 .vf-image-placeholder{width:100%;height:100%;min-height:120px;display:none;place-items:center;align-content:center;gap:6px;text-align:center;color:var(--muted);padding:18px}
-.vf-image-placeholder span{font-size:25px}.vf-image-placeholder small{font-size:10px;font-weight:800;line-height:1.35}
+.vf-image-placeholder span{font-size:25px}.vf-image-placeholder small{font-size:12px;font-weight:800;line-height:1.35}
 .vf-fix-layout{display:grid;grid-template-columns:180px minmax(0,1fr);gap:18px;align-items:start}
 .vf-fix-image{width:100%;aspect-ratio:1/1;border:1px solid var(--line);border-radius:15px;background:#f7f8f9;display:grid;place-items:center;overflow:hidden}
 .vf-fix-image img{width:100%;height:100%;object-fit:contain;padding:10px;background:#fff}
 .pd-detail-image,.pi-research-image,.customer-image{position:relative}
 .pd-detail-image img,.pi-research-image img,.customer-image img{object-fit:contain}
-.vf-quality-badge{display:block;margin:2px 3px 5px;padding:4px 6px;border-radius:7px;font-size:8px;font-weight:900;line-height:1.2;background:#eef2f5;color:#5f6b76}
+.vf-quality-badge{display:block;margin:2px 3px 5px;padding:4px 6px;border-radius:7px;font-size:12px;font-weight:900;line-height:1.2;background:#eef2f5;color:#5f6b76}
 .vf-quality-badge[data-quality="good"]{background:#edf8ef;color:#26723a}.vf-quality-badge[data-quality="bad"]{background:#fff0ef;color:#a43a32}
 .pi-stock-choice.vf-low-quality{opacity:.58}.pi-stock-choice.vf-low-quality img{filter:saturate(.75)}
 
