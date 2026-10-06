@@ -198,8 +198,13 @@ function renderLanding(){
   window.premierRuntime?.emit('render:landing:after',{active:true});
 }
 function updateStats(){
-  renderLanding();
   document.getElementById('newManifest').style.display=state?.units?.length?'inline-flex':'none';
+  // Everything below (and every stats:after listener) draws Landing or the
+  // Shipment screen, and show() redraws both when they open. Skipping it while
+  // Dad is elsewhere keeps a price keystroke from rebuilding the hidden
+  // Shipment screen every time.
+  if(currentScreen!=='home'&&currentScreen!=='landing')return;
+  renderLanding();
   if(!state?.units?.length)return;
   const gs=groups();
   const found=gs.filter(g=>state.enrichment?.[g.model]?.status==='found').length;

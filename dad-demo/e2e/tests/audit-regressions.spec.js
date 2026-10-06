@@ -307,6 +307,32 @@ test('typing a price does not read or copy History until typing pauses',async({b
   await context.close();
 });
 
+test('typing a price does not redraw the hidden Shipment screen, which is current when opened',async({browser})=>{
+  const backend=new MockPremierBackend();
+  const context=await browser.newContext();
+  await installMockRoutes(context,backend);
+  const page=await context.newPage();
+  await waitForApp(page);
+  await startShipmentFromDashboard(page);
+  await page.evaluate(()=>show('prices'));
+  const price=page.locator('.sf-price-input[data-model="WRT518SZFM"]');
+  await expect(price).toBeVisible();
+  await page.waitForTimeout(600);
+
+  await page.evaluate(()=>{
+    window.__redraws=0;
+    const original=window.renderGuidedDashboard;
+    window.renderGuidedDashboard=function(){window.__redraws+=1;return original.apply(this,arguments);};
+  });
+  await price.pressSequentially('1299');
+  expect(await page.evaluate(()=>window.__redraws)).toBe(0);
+
+  // Opening the Shipment screen draws it with the new price.
+  await page.evaluate(()=>show('home'));
+  await expect(page.locator('#guidedDashboard')).toContainText('1/1 models priced');
+  await context.close();
+});
+
 test('a price typed just before another shipment opens still reaches History',async({browser})=>{
   const backend=new MockPremierBackend();
   const context=await browser.newContext();
