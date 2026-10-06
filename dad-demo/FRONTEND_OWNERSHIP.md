@@ -48,3 +48,8 @@ Premier Intake intentionally loads a small core plus enhancement scripts. New wo
 - Removing an intake photo must emit `photo:removed` so `persistence-pricing.js` updates the browser photo store; otherwise the photo returns on reload.
 - Frequent saves (`autosave`, `price-change`, `model-resolved`) coalesce their history write; any read of local history sees the pending row, and any explicit history write supersedes it.
 - A visual/theme pass should change CSS and copy, not shipment state or API behavior.
+- The main listing photo has two inputs: `#frontPhoto` (photo library, no `capture`) and `#frontPhotoCamera` (`capture="environment"`). Both call `handleFrontPhoto`. Never put `capture` on an input that should also offer the library; phones then open only the camera.
+- Individual items never get a close action. Shipments can be closed without publishing only from the folded **More options** section. An item record that was closed before it was published offers **Start Again**, which prefills a new item; completed records themselves stay immutable.
+- A shared-save reply (immutable or conflict) is applied to `state` only while that shipment is still active; otherwise only its History row is refreshed (`applyReply` in `sharedFlushShipment`).
+- Bottom-pinned UI (toast, sticky action bars) sits above the phone nav using `--premier-nav-space`, which `dashboard-v2.css` defines. The toast must stay `pointer-events:none` so a hidden toast never swallows taps.
+- `access-gate.js` inserts every app script at once with `async=false` (parallel download, in-order execution). The XLSX reader is not a startup script; `ensureXlsx()` in `app.js` loads it when a shipment file is opened. The startup product load belongs to `site-prices.js` (`app:ready`).
