@@ -215,3 +215,44 @@ test('quantity validation, stock-management guard, failure retry and dirty paylo
   expect(direct.body.error).toContain('stock management is off');
   await context.close();
 });
+
+test('closed listing editors are only built when opened',async({browser})=>{
+  const backend=new MockPremierBackend();
+  for(const [index,sku] of ['LAZY-1','LAZY-2','LAZY-3'].entries()){
+    backend.products.set(sku,{id:3201+index,sku,name:`Lazy Range ${index+1}`,overview:'Overview',description:'Overview',regular_price:'900',sale_price:'750',status:'publish',images:[`https://images.test/${sku}-main.png`,`https://images.test/${sku}-gallery.png`],stock_quantity:1,manage_stock:true,categories:[{id:1,name:'New Appliances'}]});
+  }
+  const context=await browser.newContext({viewport:{width:1280,height:900}});
+  await installMockRoutes(context,backend);
+  const page=await context.newPage();
+  const galleryRequests=[];
+  page.on('request',request=>{if(/-gallery\.png$/.test(request.url()))galleryRequests.push(request.url());});
+  await waitForApp(page);await openAllInventory(page);
+  await expect(page.locator('.ib-card')).toHaveCount(3);
+  await page.waitForTimeout(500);
+
+  // Folded editors carry only their summary: no form, no draft, no photos.
+  await expect(page.locator('.lpe-editor')).toHaveCount(3);
+  await expect(page.locator('.lpe-body')).toHaveCount(0);
+  await expect(page.locator('.lpe-photo img')).toHaveCount(0);
+  expect(galleryRequests).toEqual([]);
+  expect(await page.evaluate(()=>lpeDrafts.size)).toBe(0);
+
+  const card=page.locator('.ib-card[data-product-id="3202"]');
+  await card.locator('.lpe-editor > summary').click();
+  await expect(card.locator('.lpe-editor')).toHaveAttribute('open','');
+  await expect(card.locator('.lpe-title')).toHaveValue('Lazy Range 2');
+  await expect(card.locator('.lpe-photo img')).toHaveCount(2);
+  await expect(page.locator('.lpe-body')).toHaveCount(1);
+  // Keyboard and screen-reader users stay on the summary they activated.
+  expect(await page.evaluate(()=>document.activeElement?.closest('.ib-card')?.dataset.productId)).toBe('3202');
+
+  // Unsaved typing survives closing and reopening the editor.
+  await card.locator('.lpe-title').fill('Typed but not saved');
+  await card.locator('.lpe-editor > summary').click();
+  await expect(card.locator('.lpe-editor')).not.toHaveAttribute('open','');
+  await page.evaluate(()=>renderInventoryBrowser());
+  await expect(card.locator('.lpe-body')).toHaveCount(0);
+  await card.locator('.lpe-editor > summary').click();
+  await expect(card.locator('.lpe-title')).toHaveValue('Typed but not saved');
+  await context.close();
+});

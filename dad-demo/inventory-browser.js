@@ -154,6 +154,36 @@ async function removeInventoryListing(product,button){
   }
 }
 
+function inventoryBrowserWireCard(card,product){
+  const productId=Number(product.id)||0;
+  const edit=card.querySelector('.ib-edit');
+  if(edit)edit.onclick=()=>{
+    lpeOpenEditors.clear();lpeOpenEditors.add(productId);renderInventoryBrowser();
+    document.querySelector(`#inventoryBrowserGrid .ib-card[data-product-id="${productId}"] .lpe-editor`)?.scrollIntoView({block:'nearest'});
+  };
+  const remove=card.querySelector('.ib-remove');
+  if(remove)remove.onclick=()=>{
+    const current=inventoryProductById(productId);
+    if(current)removeInventoryListing(current,remove);
+  };
+  if(typeof lpeWireEditor==='function')lpeWireEditor(card,product);
+}
+// Rebuilds one card in place (e.g. when its folded editor opens) instead of
+// the whole grid. Returns the new card, or null after a full re-render.
+function renderInventoryCard(productId){
+  const id=Number(productId)||0;
+  const old=document.querySelector(`#inventoryBrowserGrid .ib-card[data-product-id="${id}"]`);
+  const product=inventoryProductById(id);
+  if(!old||!product){renderInventoryBrowser();return null;}
+  const holder=document.createElement('div');
+  holder.innerHTML=inventoryBrowserCard(product);
+  const card=holder.firstElementChild;
+  old.replaceWith(card);
+  inventoryBrowserWireCard(card,product);
+  return card;
+}
+window.renderInventoryCard=renderInventoryCard;
+
 function renderInventoryBrowser(){
   const screen=ensureInventoryBrowser();if(!screen)return;
   const view=INVENTORY_BROWSER_VIEWS[inventoryBrowserView]||INVENTORY_BROWSER_VIEWS.all;
@@ -172,17 +202,9 @@ function renderInventoryBrowser(){
   notice.innerHTML=inventoryStoreState.source==='public-site'?'<div class="note"><strong>Read-only:</strong> only live listings can be shown, and changes are off until the website is connected.</div>':'';
   if(!products.length){grid.innerHTML=`<div class="card ib-empty"><strong>No matching products</strong><p>${inventoryBrowserQuery?'Try a different search.':'There are no products in this inventory view right now.'}</p></div>`;if(typeof lpeWireInventoryTools==='function')lpeWireInventoryTools();return;}
   grid.innerHTML=products.map(inventoryBrowserCard).join('');
-  grid.querySelectorAll('.ib-edit').forEach(button=>button.onclick=()=>{
-    const id=Number(button.dataset.id);lpeOpenEditors.clear();lpeOpenEditors.add(id);renderInventoryBrowser();
-    screen.querySelector(`.ib-card[data-product-id="${id}"] .lpe-editor`)?.scrollIntoView({block:'nearest'});
-  });
-  grid.querySelectorAll('.ib-remove').forEach(button=>button.onclick=()=>{
-    const product=inventoryProductById(button.dataset.id);
-    if(product)removeInventoryListing(product,button);
-  });
-  grid.querySelectorAll('.ib-card').forEach(row=>{
-    const product=inventoryProductById(row.dataset.productId);
-    if(product&&typeof lpeWireEditor==='function')lpeWireEditor(row,product);
+  grid.querySelectorAll('.ib-card').forEach(card=>{
+    const product=inventoryProductById(card.dataset.productId);
+    if(product)inventoryBrowserWireCard(card,product);
   });
   if(typeof lpeWireInventoryTools==='function')lpeWireInventoryTools();
   window.premierRuntime?.emit('render:inventory-browser:after',{products,view:inventoryBrowserView,status:inventoryBrowserStatus});

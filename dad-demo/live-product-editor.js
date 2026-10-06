@@ -327,10 +327,18 @@ function lpeImageMarkup(image,index){
     </div>
   </div>`;
 }
+function lpeEditorSummary(){
+  return '<summary><span>Edit listing</span><small>Title · categories · description · quantity · prices · photos</small><b>＋</b></summary>';
+}
 function lpeEditorMarkup(product){
+  // A folded editor is only its summary. Building every card's full editor
+  // (a draft, ~16 controls, and an <img> per website photo that the browser
+  // downloads even while folded) made Inventory slow with a large catalogue.
+  // The body is built when the editor opens (see lpeWireEditor).
+  if(!lpeOpenEditors.has(Number(product?.id)||0))return `<details class="lpe-editor" data-lpe-lazy="1">${lpeEditorSummary()}</details>`;
   const draft=lpeDraft(product),canWrite=lpeWriteReady();
   return `<details class="lpe-editor">
-    <summary><span>Edit listing</span><small>Title · categories · description · quantity · prices · photos</small><b>＋</b></summary>
+    ${lpeEditorSummary()}
     <div class="lpe-body">
       <div class="lpe-fields">
         <label><span>Website title</span><input class="lpe-title" value="${escAttr(draft.name)}" ${canWrite?'':'readonly'}></label>
@@ -409,9 +417,20 @@ function lpeUpdatePayload(product,draft){
 }
 function lpeWireEditor(row,product){
   const editor=row.querySelector('.lpe-editor');if(!editor)return;
+  const productId=Number(product.id);
+  if(editor.dataset.lpeLazy){
+    // Opening a folded editor rebuilds just this card with the full form.
+    editor.addEventListener('toggle',()=>{
+      if(!editor.open)return;
+      const hadFocus=editor.contains(document.activeElement);
+      lpeOpenEditors.add(productId);
+      const card=typeof renderInventoryCard==='function'?renderInventoryCard(productId):(renderInventoryBrowser(),null);
+      if(hadFocus)card?.querySelector('.lpe-editor > summary')?.focus({preventScroll:true});
+    });
+    return;
+  }
   const draft=lpeDraft(product);
   const title=editor.querySelector('.lpe-title'),description=editor.querySelector('.lpe-description'),brand=editor.querySelector('.lpe-brand'),applianceCategory=editor.querySelector('.lpe-appliance-category'),regular=editor.querySelector('.lpe-regular'),sale=editor.querySelector('.lpe-sale'),quantity=editor.querySelector('.lpe-quantity'),status=editor.querySelector('.lpe-save-status');
-  const productId=Number(product.id);
   editor.open=lpeOpenEditors.has(productId);
   editor.addEventListener('toggle',()=>{if(editor.open)lpeOpenEditors.add(productId);else lpeOpenEditors.delete(productId);});
   editor.querySelector('.lpe-reload-listing')?.addEventListener('click',()=>{lpeDrafts.delete(productId);lpeOpenEditors.add(productId);renderInventoryBrowser();toast('Showing the newest version of this listing');});
