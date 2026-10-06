@@ -272,6 +272,63 @@ test('typing a price does not rewrite the whole history store on every keystroke
   await context.close();
 });
 
+test('typing a price does not read or copy History until typing pauses',async({browser})=>{
+  const backend=new MockPremierBackend();
+  const context=await browser.newContext();
+  await installMockRoutes(context,backend);
+  const page=await context.newPage();
+  await waitForApp(page);
+  await startShipmentFromDashboard(page);
+  await page.evaluate(()=>show('prices'));
+  const price=page.locator('.sf-price-input[data-model="WRT518SZFM"]');
+  await expect(price).toBeVisible();
+  await page.waitForTimeout(600);
+  const historyLabel=await page.locator('#manifestHistoryButton').textContent();
+
+  // Count History reads and whole-shipment copies made while typing.
+  await page.evaluate(()=>{
+    window.__typing={historyReads:0,stateCopies:0};
+    const originalGet=Storage.prototype.getItem;
+    Storage.prototype.getItem=function(key){
+      if(key==='premier-intake-manifest-history-v1')window.__typing.historyReads+=1;
+      return originalGet.call(this,key);
+    };
+    const originalClone=window.cloneJson;
+    window.cloneJson=value=>{if(value===state)window.__typing.stateCopies+=1;return originalClone(value);};
+  });
+  await price.pressSequentially('1299');
+  expect(await page.evaluate(()=>window.__typing)).toEqual({historyReads:0,stateCopies:0});
+
+  // Once typing pauses, History holds the final price and its label is intact.
+  await page.waitForTimeout(700);
+  const row=await page.evaluate(()=>JSON.parse(localStorage.getItem('premier-intake-manifest-history-v1'))[0]);
+  expect(row.snapshot.units[0].premier).toBe(1299);
+  await expect(page.locator('#manifestHistoryButton')).toHaveText(historyLabel);
+  await context.close();
+});
+
+test('a price typed just before another shipment opens still reaches History',async({browser})=>{
+  const backend=new MockPremierBackend();
+  const context=await browser.newContext();
+  await installMockRoutes(context,backend);
+  const page=await context.newPage();
+  await waitForApp(page);
+  await startShipmentFromDashboard(page);
+  const firstId=await page.evaluate(()=>{
+    const id=state.manifestId;
+    // A price edit is still waiting for the typing pause...
+    state.units[0].premier=555;save({reason:'price-change'});
+    // ...when a different shipment becomes active and saves.
+    const next=cloneJson(state);delete next.manifestId;next.shipmentName='Next shipment';next.units.forEach(unit=>{unit.premier=null;});
+    state=next;save({reason:'autosave'});
+    return id;
+  });
+  await page.waitForTimeout(700);
+  const row=await page.evaluate(id=>JSON.parse(localStorage.getItem('premier-intake-manifest-history-v1')).find(item=>item.id===id),firstId);
+  expect(row?.snapshot?.units?.[0]?.premier).toBe(555);
+  await context.close();
+});
+
 test('a stale device is told which of its edits the merge did not keep',async({browser})=>{
   const backend=new MockPremierBackend();
   const contextA=await browser.newContext(),contextB=await browser.newContext();

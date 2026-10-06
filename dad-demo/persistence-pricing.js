@@ -31,7 +31,10 @@ function loadLocalManifestHistory(){
   try{const parsed=JSON.parse(localStorage.getItem(PREMIER_HISTORY_KEY)||'[]');rows=Array.isArray(parsed)?parsed:[];}catch{rows=[];}
   // A debounced history write is visible to readers immediately, without
   // paying for the storage write on every keystroke.
-  if(historyPendingRow)return [cloneJson(historyPendingRow),...rows.filter(row=>row.id!==historyPendingRow.id)];
+  if(historyPendingState){
+    const pending=historyRowFor(historyPendingState);
+    return [pending,...rows.filter(row=>row.id!==pending.id)];
+  }
   return rows;
 }
 function loadManifestHistory(){
@@ -45,7 +48,7 @@ function writeLocalHistoryRows(rows){
 function saveManifestHistory(rows){
   // Any explicit write supersedes a pending debounced row: the caller read
   // history (which already included that row) and decided what to keep.
-  historyPendingRow=null;clearTimeout(historyUpsertTimer);historyUpsertTimer=null;
+  historyPendingState=null;clearTimeout(historyUpsertTimer);historyUpsertTimer=null;
   const prepared=window.premierRuntime?.pipe('history:save',Array.isArray(rows)?rows:[],{limit:PREMIER_HISTORY_LIMIT})||rows||[];
   const limited=prepared.slice(0,PREMIER_HISTORY_LIMIT);
   if(writeLocalHistoryRows(limited))return;
@@ -62,13 +65,20 @@ function saveManifestHistory(rows){
 // re-serialises every stored snapshot. Frequent save reasons are coalesced
 // into one write; readers still see the pending row through
 // loadLocalManifestHistory, and lifecycle saves write immediately.
+// The pending entry is a reference to the shipment object, not a copy: later
+// keystrokes mutate that same object, so the row built when typing pauses has
+// the latest values, and it still describes the right shipment if `state`
+// has since moved on to another one.
 const PREMIER_HISTORY_DEBOUNCED_REASONS=new Set(['autosave','price-change','model-resolved']);
-let historyPendingRow=null,historyUpsertTimer=null;
+let historyPendingState=null,historyUpsertTimer=null;
 function flushHistoryUpsert(){
   clearTimeout(historyUpsertTimer);historyUpsertTimer=null;
-  const row=historyPendingRow;if(!row)return;
-  historyPendingRow=null;
+  const pending=historyPendingState;if(!pending)return;
+  historyPendingState=null;
+  const row=historyRowFor(pending);
   saveManifestHistory([row,...loadLocalManifestHistory().filter(item=>item.id!==row.id)]);
+  // Frequent saves skip the History label refresh (see state:after-save).
+  refreshPersistenceControls();
 }
 window.addEventListener('pagehide',flushHistoryUpsert);
 function manifestProgress(snapshot){
@@ -89,27 +99,40 @@ function prepareManifestSave(reason='autosave'){
   state.saveReason=reason;
   return state.savedAt;
 }
+// One History row for a shipment object. The manifest id is already assigned
+// (upsertManifestHistory runs manifestIdentity first).
+function historyRowFor(shipment){
+  const snapshot=cloneJson(shipment);
+  return {id:shipment.manifestId,entryType:shipment.manualEntry?'item':'manifest',shipmentName:shipment.shipmentName||shipment.sourceFilename||'Shipment',sourceFilename:shipment.sourceFilename||'',importedAt:shipment.importedAt||shipment.savedAt,savedAt:shipment.savedAt,status:(shipment.workflow?.completedAt||shipment.workflow?.syncedAt)?'Complete':shipment.status||'In progress',units:shipment.units.length,models:new Set(shipment.units.map(u=>u.model)).size,totalMsrp:shipment.units.reduce((sum,u)=>sum+(Number(u.msrp)||0),0),progress:manifestProgress(shipment),snapshot};
+}
 function upsertManifestHistory(reason='autosave',{touch=true,defer=false}={}){
   if(!state?.units?.length)return;
   if(touch||!state.savedAt)prepareManifestSave(reason);
-  const id=manifestIdentity(state),snapshot=cloneJson(state);
-  const row={id,entryType:state.manualEntry?'item':'manifest',shipmentName:state.shipmentName||state.sourceFilename||'Shipment',sourceFilename:state.sourceFilename||'',importedAt:state.importedAt||state.savedAt,savedAt:state.savedAt,status:(state.workflow?.completedAt||state.workflow?.syncedAt)?'Complete':state.status||'In progress',units:state.units.length,models:new Set(state.units.map(u=>u.model)).size,totalMsrp:state.units.reduce((sum,u)=>sum+(Number(u.msrp)||0),0),progress:manifestProgress(state),snapshot};
+  manifestIdentity(state);
   if(defer){
-    historyPendingRow=row;
+    // Another shipment's edits are still waiting: write them before this one
+    // takes the pending slot, so they are never dropped.
+    if(historyPendingState&&historyPendingState!==state)flushHistoryUpsert();
+    historyPendingState=state;
     clearTimeout(historyUpsertTimer);
     historyUpsertTimer=setTimeout(flushHistoryUpsert,400);
     return;
   }
-  historyPendingRow=null;clearTimeout(historyUpsertTimer);historyUpsertTimer=null;
-  saveManifestHistory([row,...loadLocalManifestHistory().filter(item=>item.id!==id)]);
+  historyPendingState=null;clearTimeout(historyUpsertTimer);historyUpsertTimer=null;
+  const row=historyRowFor(state);
+  saveManifestHistory([row,...loadLocalManifestHistory().filter(item=>item.id!==row.id)]);
 }
 window.premierRuntime?.on('state:before-save',({meta})=>{
   if(state?.units?.length)prepareManifestSave(meta?.reason||'autosave');
 });
 window.premierRuntime?.on('state:after-save',({meta})=>{
   const reason=meta?.reason||'autosave';
-  if(state?.units?.length)upsertManifestHistory(reason,{touch:false,defer:!meta?.immediate&&PREMIER_HISTORY_DEBOUNCED_REASONS.has(reason)});
-  refreshPersistenceControls();
+  const defer=Boolean(state?.units?.length)&&!meta?.immediate&&PREMIER_HISTORY_DEBOUNCED_REASONS.has(reason);
+  if(state?.units?.length)upsertManifestHistory(reason,{touch:false,defer});
+  // Refreshing the header reads and merges all of History just to count it.
+  // A frequent save (a price keystroke) can't change that count, so it waits
+  // for flushHistoryUpsert once typing pauses.
+  if(!defer)refreshPersistenceControls();
 });
 
 function openPhotoDb(){
