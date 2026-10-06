@@ -26,6 +26,28 @@ function researchIsActive(g){
   const started=Date.parse(entry.researchStartedAt||'');
   return Number.isFinite(started)&&Date.now()-started<RESEARCH_ACTIVE_WINDOW_MS;
 }
+// A saved "searching" entry counts as active for RESEARCH_ACTIVE_WINDOW_MS so
+// another device's lookup is not interrupted. When nothing is running here,
+// re-render once that window ends; otherwise the main button stays disabled as
+// "Researching…" until Dad happens to navigate away and back.
+let researchWindowTimer=null;
+function scheduleResearchWindowRefresh(){
+  clearTimeout(researchWindowTimer);
+  researchWindowTimer=null;
+  if(!state?.units?.length||researchRunning)return;
+  let soonest=Infinity;
+  for(const g of groups()){
+    const entry=state.enrichment?.[g.model];
+    if(entry?.status!=='searching')continue;
+    const started=Date.parse(entry.researchStartedAt||'');
+    if(Number.isFinite(started))soonest=Math.min(soonest,started+RESEARCH_ACTIVE_WINDOW_MS-Date.now());
+  }
+  if(!Number.isFinite(soonest)||soonest<=0)return;
+  researchWindowTimer=setTimeout(()=>{
+    researchWindowTimer=null;
+    if(state?.units?.length&&typeof renderGuidedDashboard==='function')renderGuidedDashboard();
+  },soonest+250);
+}
 function modelNeedsFix(g){
   const entry=state.enrichment?.[g.model];
   const status=entry?.status;
@@ -768,10 +790,15 @@ window.premierRuntime?.on('render:guided-dashboard:guard',({dash})=>{
   return false;
 });
 window.premierRuntime?.on('render:guided-dashboard:after',({next})=>{
+  scheduleResearchWindowRefresh();
   const w=streamlinedWorkflow();
   const hero=document.querySelector('#guidedDashboard .gd-hero');
   const primary=hero?.querySelector('#gdContinue');
-  if(primary&&!shipmentIsComplete()){
+  // Individual items never get Close & Complete: closing one early locked it
+  // as a read-only record with nothing published. Save for Later or Delete
+  // (History) are the ways to step away from an item.
+  const isItem=typeof historyEntryKind==='function'&&historyEntryKind(state)==='item';
+  if(primary&&!shipmentIsComplete()&&!isItem){
     const actions=document.createElement('div');
     actions.className='sf-active-actions';
     primary.insertAdjacentElement('beforebegin',actions);

@@ -97,11 +97,19 @@ function miEnsureModal(){
   return modal;
 }
 
-function openIndividualItem(){
+// `prefill` (optional) restores the details of an earlier item, e.g. from
+// Start Again on an item record that was closed before it was finished.
+function openIndividualItem(prefill=null){
   const modal=miEnsureModal();
   const form=modal.querySelector('#miForm');
   form.reset();
   modal.querySelector('#miQty').value='1';
+  if(prefill&&typeof prefill==='object'){
+    const fields={miModel:prefill.model,miBrand:prefill.brand,miItem:prefill.item,miQty:prefill.qty,miMsrp:prefill.msrp,miPremier:prefill.premier,miCost:prefill.cost,miDescription:prefill.description};
+    for(const [id,value] of Object.entries(fields)){
+      if(value!==null&&value!==undefined&&value!=='')modal.querySelector('#'+id).value=String(value);
+    }
+  }
   modal.querySelector('#miError').textContent='';
   const notice=modal.querySelector('#miCurrentNotice');
   if(notice)notice.hidden=!Boolean(state?.units?.length);

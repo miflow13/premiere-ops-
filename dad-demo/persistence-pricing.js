@@ -206,6 +206,13 @@ function renderCompletedManifestRecord(row){
   const snapshot=row?.snapshot||{},workflow=snapshot.workflow||{},products=completedRecordProducts(snapshot),kind=historyEntryKind(row),isItem=kind==='item';
   const completedAt=workflow.completedAt||workflow.syncedAt||snapshot.completedAt||row.savedAt||'';
   const completionLabel=workflow.completionMode==='manual-close'?'Closed manually · Website not synced by completion':workflow.syncedAt?'Website synced':'Completed';
+  // An item closed before it was published has nothing on the website to
+  // edit. It cannot be reopened (completed records are immutable), so offer
+  // to add it again with the same details instead.
+  const canStartAgain=isItem&&Boolean(workflow.closedWithoutSync||workflow.completionMode==='manual-close')&&!workflow.syncedAt&&Boolean(snapshot.units?.length);
+  const lockedNote=canStartAgain
+    ?'This item was closed before it was finished, so it was never put on the website. Tap Start Again to add it again with the same details.'
+    :'This snapshot cannot be resumed, researched again, repriced, or reopened. Edit the live listing from Website Inventory instead.';
   const recordTitle=document.getElementById('historyRecordTitle'),recordSubtitle=document.getElementById('historyRecordSubtitle');
   if(recordTitle)recordTitle.textContent=isItem?'Completed Item':'Completed Manifest';
   if(recordSubtitle)recordSubtitle.textContent=isItem?'Read-only individual-item record. Customer-facing changes belong in Website Inventory.':'Read-only manifest documentation. Customer-facing changes belong in Website Inventory.';
@@ -214,12 +221,20 @@ function renderCompletedManifestRecord(row){
     <div class="card mh-record-status"><span class="mh-record-check" aria-label="Completed">✓</span><strong>${escapeHtml(completionLabel)}</strong><span class="mh-type-pill ${isItem?'item':'manifest'}">${isItem?'Individual Item':'Manifest'}</span></div>
     <div class="card mh-record-summary">
       <div><div class="eyebrow">Complete · read only</div><strong>${escapeHtml(row.shipmentName||snapshot.shipmentName||(isItem?'Individual Item':'Shipment'))}</strong><span>${snapshot.units?.length||row.units||0} appliance${(snapshot.units?.length||row.units||0)===1?'':'s'} · ${products.length||row.models||0} model${(products.length||row.models||0)===1?'':'s'} · ${money(row.totalMsrp||snapshot.units?.reduce((sum,u)=>sum+(Number(u.msrp)||0),0)||0)} MSRP</span><small>${completedAt?`Completed ${new Date(completedAt).toLocaleString()}`:isItem?'Completed item':'Completed manifest'}</small></div>
-      <div class="mh-record-actions"><button class="btn primary" id="historyRecordWebsite">Website Inventory</button><button class="btn secondary" id="historyRecordHistory">Back to History</button></div>
+      <div class="mh-record-actions">${canStartAgain?'<button class="btn primary" id="historyRecordStartAgain">Start Again</button>':''}<button class="btn ${canStartAgain?'secondary':'primary'}" id="historyRecordWebsite">Website Inventory</button><button class="btn secondary" id="historyRecordHistory">Back to History</button></div>
     </div>
     <div class="mh-record-list">${products.map(product=>`<article class="card mh-record-product"><div><div class="eyebrow">${escapeHtml(product.brand||'Appliance')}</div><strong>${escapeHtml(product.title)}</strong><span>Model # ${escapeHtml(product.model)} · ${product.qty} unit${product.qty===1?'':'s'}</span></div><div class="mh-record-prices"><span>Retail / MSRP <b>${money(product.retail)}</b></span><span>Premier price <b>${money(product.premier)}</b></span></div></article>`).join('')}</div>
-    <div class="card mh-record-note"><strong>${isItem?'Item':'Manifest'} record locked</strong><p>This snapshot cannot be resumed, researched again, repriced, or reopened. Edit the live listing from Website Inventory instead.</p></div>`;
+    <div class="card mh-record-note"><strong>${isItem?'Item':'Manifest'} record locked</strong><p>${escapeHtml(lockedNote)}</p></div>`;
   body.querySelector('#historyRecordWebsite').onclick=()=>openInventoryBrowser('all');
   body.querySelector('#historyRecordHistory').onclick=()=>show('history');
+  const startAgain=body.querySelector('#historyRecordStartAgain');
+  if(startAgain&&typeof openIndividualItem==='function'){
+    const unit=snapshot.units[0]||{};
+    startAgain.onclick=()=>openIndividualItem({
+      model:unit.model,brand:unit.brand,item:unit.item,description:unit.description,
+      qty:snapshot.units.length,msrp:unit.msrp,premier:unit.premier,cost:unit.cost
+    });
+  }
   window.premierRuntime?.emit('render:history-record:after',{row,body,products});
 }
 async function viewCompletedManifestRecord(id){
@@ -315,7 +330,11 @@ async function resumeManifest(id){
   const context={id,handled:false,value:undefined};
   await window.premierRuntime?.emitAsync('history:resume:before',context);
   if(context.handled)return context.value;
-  const row=loadManifestHistory().find(x=>x.id===id);if(!row?.snapshot)return;
+  const row=context.row?.snapshot?context.row:loadManifestHistory().find(x=>x.id===id);
+  if(!row?.snapshot){
+    toast(`Couldn't open this ${historyEntryKind(existing||{})==='item'?'item':'shipment'}. Check the internet connection and try again.`);
+    return;
+  }
   if(state?.units?.length&&manifestIdentity(state)!==id)upsertManifestHistory('switch-manifest');
   clearSessionPhotos();state=cloneJson(row.snapshot);manifestIdentity(state);
 
@@ -330,7 +349,10 @@ async function resumeManifest(id){
     state.lookupVersion=LOOKUP_VERSION;
   }
 
-  localStorage.setItem(PREMIER_ACTIVE_KEY,JSON.stringify(state));
+  // A full browser storage must not stop the resume: the shipment is in
+  // memory now and its shared copy is already on the server.
+  try{localStorage.setItem(PREMIER_ACTIVE_KEY,JSON.stringify(state));}
+  catch(error){console.warn('Could not cache the reopened shipment locally',error);}
   priceIndex=0;unitIndex=0;
   await restorePhotosForManifest(state.manifestId);
   window.premierPersistLocalState?.();

@@ -57,10 +57,13 @@ function save(meta={}){
   persistLocalState();
   window.premierRuntime?.emit('state:after-save',{state,meta:detail.meta});
 }
+let toastTimer=null;
 function toast(message){
   const t=document.getElementById('toast');
   t.textContent=message;t.classList.add('show');
-  setTimeout(()=>t.classList.remove('show'),1900);
+  // Restart the timer so an earlier toast cannot hide this one early.
+  clearTimeout(toastTimer);
+  toastTimer=setTimeout(()=>t.classList.remove('show'),1900);
 }
 function money(value){
   return value==null||value===''?'—':new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:2}).format(Number(value));
@@ -321,8 +324,14 @@ function renderReview(){
 // enrichModel is owned by product-details-v3.js (assigned there). Declared here
 // so researchAllModels and the retry buttons share one binding.
 let enrichModel=null;
+// Set when research is requested while another run is still going. A run for
+// the same shipment covers it; a run for a shipment that has since been
+// replaced (e.g. a new individual item) must not swallow the request.
+let researchRerunRequested=false;
 async function researchAllModels(force=true){
-  if(!state||researchRunning)return;
+  if(!state)return;
+  if(researchRunning){researchRerunRequested=true;return;}
+  researchRerunRequested=false;
   researchRunning=true;updateStats();
   // Assign the shipment id now so the comparison below is stable even if the
   // first save happens inside the loop.
@@ -354,6 +363,10 @@ async function researchAllModels(force=true){
     // import and disables Close & Complete.
     researchRunning=false;
     updateStats();
+    if(researchRerunRequested){
+      researchRerunRequested=false;
+      if(!sameShipment()&&state?.units?.length)setTimeout(()=>researchAllModels(false),0);
+    }
   }
   if(!completed)return;
   if(currentScreen==='catalog')renderCatalog();

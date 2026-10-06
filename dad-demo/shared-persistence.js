@@ -388,8 +388,10 @@ async function sharedAdoptRemoteActiveIfNewer(){
   }
 
   try{
-    const remote=await sharedFetchShipment(state.manifestId);
-    if(!remote?.snapshot)return false;
+    const id=state.manifestId;
+    const remote=await sharedFetchShipment(id);
+    // Dad may have opened another shipment while this fetch was in flight.
+    if(!remote?.snapshot||state?.manifestId!==id)return false;
     return await sharedApplyRemoteSnapshot(remote,{notify:true});
   }catch(error){
     if(error?.deleted){
@@ -483,6 +485,23 @@ async function sharedRetryConflictSnapshot(localSnapshot,remoteShipment,maxAttem
   return {...last,snapshot:merged};
 }
 
+// A save reply can arrive after Dad has moved on to another shipment or
+// item. Only the shipment that is still active may be replaced by the server
+// copy; any other one just gets its History row refreshed.
+function sharedStoreRemoteHistoryRow(remote){
+  if(!remote?.snapshot)return;
+  const snapshot=sharedNormalizeSnapshot(remote.snapshot);
+  snapshot.sharedRevision=remote.savedAt||snapshot.sharedRevision||'';
+  snapshot.sharedEverSynced=true;
+  snapshot.savedAt=remote.savedAt||snapshot.savedAt||'';
+  const id=remote.id||manifestIdentity(snapshot);
+  const localRows=loadLocalManifestHistory().filter(row=>row.id!==id);
+  saveManifestHistory([
+    {...remote,id,snapshot,_sharedSynced:true,_sharedSavedAt:remote.savedAt||'',_remoteNewer:false},
+    ...localRows,
+  ]);
+}
+
 async function sharedFlushShipment(){
   clearTimeout(sharedSaveTimer);
   sharedSaveTimer=null;
@@ -491,12 +510,21 @@ async function sharedFlushShipment(){
 
   sharedSaving=true;
   const snapshot=cloneJson(state);
+  const stillActive=()=>Boolean(state?.units?.length)&&state.manifestId===snapshot.manifestId;
+  // Returns false when the reply was for a shipment that is no longer active.
+  const applyReply=async remote=>{
+    if(!stillActive()){
+      sharedStoreRemoteHistoryRow(remote);
+      return false;
+    }
+    await sharedApplyRemoteSnapshot(remote,{notify:false,preservePhotos:true});
+    return true;
+  };
   try{
     let {response,result}=await sharedPostSnapshot(snapshot);
 
     if(response.ok&&result.immutable&&result.shipment?.snapshot){
-      await sharedApplyRemoteSnapshot(result.shipment,{notify:false,preservePhotos:true});
-      sharedDirty=false;
+      if(await applyReply(result.shipment))sharedDirty=false;
       sharedSetUi();
       return true;
     }
@@ -529,8 +557,7 @@ async function sharedFlushShipment(){
         sharedStableJson(sharedComparableSnapshot(merged))!==
         sharedStableJson(sharedComparableSnapshot(remoteNormalized));
       if(!needsResave){
-        await sharedApplyRemoteSnapshot(result.shipment,{notify:false,preservePhotos:true});
-        if(!sharedReportDroppedChanges(dropped))toast('Newer changes from the other device loaded');
+        if(await applyReply(result.shipment)&&!sharedReportDroppedChanges(dropped))toast('Newer changes from the other device loaded');
         return false;
       }
 
@@ -550,8 +577,7 @@ async function sharedFlushShipment(){
       }
       if(!response.ok)throw new Error(result.error||`Shared save failed (${response.status})`);
       if(result.immutable&&result.shipment?.snapshot){
-        await sharedApplyRemoteSnapshot(result.shipment,{notify:false,preservePhotos:true});
-        sharedDirty=false;
+        if(await applyReply(result.shipment))sharedDirty=false;
         sharedSetUi();
         return true;
       }
@@ -567,10 +593,10 @@ async function sharedFlushShipment(){
         sharedRemoteRows=[result.shipment,...sharedRemoteRows.filter(row=>row.id!==result.shipment.id)];
         sharedMarkLocalSynced(result.shipment.id,savedAt);
       }
-      await sharedApplyRemoteSnapshot({...result.shipment,savedAt,snapshot:savedSnapshot},{notify:false,preservePhotos:true});
-      sharedDirty=false;
+      const appliedToActive=await applyReply({...result.shipment,savedAt,snapshot:savedSnapshot});
+      if(appliedToActive)sharedDirty=false;
       sharedSetUi();
-      if(!sharedReportDroppedChanges(dropped))toast('Combined newer changes from both devices');
+      if(appliedToActive&&!sharedReportDroppedChanges(dropped))toast('Combined newer changes from both devices');
       return true;
     }
     if(response.status===503&&!result.configured){
@@ -657,16 +683,17 @@ window.premierRuntime?.on('history:resume:before',async context=>{
         snapshot.sharedEverSynced=true;
         snapshot.savedAt=remote.savedAt||snapshot.savedAt||'';
         const local=loadLocalManifestHistory().filter(item=>item.id!==id);
-        saveManifestHistory([
-          {
-            ...remote,
-            snapshot,
-            _remoteNewer:false,
-            _sharedSynced:true,
-            _sharedSavedAt:remote.savedAt||'',
-          },
-          ...local,
-        ]);
+        const row={
+          ...remote,
+          snapshot,
+          _remoteNewer:false,
+          _sharedSynced:true,
+          _sharedSavedAt:remote.savedAt||'',
+        };
+        saveManifestHistory([row,...local]);
+        // With browser storage full, History keeps only a slim copy of rows
+        // that are not active, so hand the fetched row straight to the resume.
+        context.row=row;
       }
     }catch(error){
       if(error.deleted){
@@ -699,7 +726,9 @@ window.premierRuntime?.on('history:resume:before',async context=>{
           snapshot.sharedEverSynced=true;
           snapshot.savedAt=remote.savedAt||snapshot.savedAt||'';
           const local=loadLocalManifestHistory().filter(item=>item.id!==id);
-          saveManifestHistory([{...remote,snapshot,_remoteNewer:false,_sharedSynced:true,_sharedSavedAt:remote.savedAt||''},...local]);
+          const fetched={...remote,snapshot,_remoteNewer:false,_sharedSynced:true,_sharedSavedAt:remote.savedAt||''};
+          saveManifestHistory([fetched,...local]);
+          context.row=fetched;
         }
       }catch(error){
         context.handled=true;
