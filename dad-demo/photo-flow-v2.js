@@ -58,7 +58,7 @@ function pfEnsureLayout(){
       choice=document.createElement('div');
       choice.id='pfMainChoice';
       choice.className='pf-main-choice';
-      const upload=main.querySelector('label[for="frontPhoto"]');
+      const upload=main.querySelector('.pf-photo-buttons');
       if(upload)upload.insertAdjacentElement('beforebegin',choice);
       else main.appendChild(choice);
     }
@@ -119,7 +119,17 @@ function pfRefreshPhotoUi(){
   if(main){
     const title=main.querySelector('.photo-task-title');
     const sub=main.querySelector('.photo-task-sub');
-    const label=main.querySelector('label[for="frontPhoto"]');
+    // Main photo buttons: camera and photo library (see index.html).
+    const camera=main.querySelector('label[for="frontPhotoCamera"]');
+    const library=main.querySelector('label[for="frontPhoto"]');
+    const setButtons=(cameraText,libraryText,primary)=>{
+      for(const [label,text] of [[camera,cameraText],[library,libraryText]]){
+        if(!label)continue;
+        label.textContent=text;
+        label.classList.toggle('primary',primary);
+        label.classList.toggle('secondary',!primary);
+      }
+    };
     const status=document.getElementById('frontStatus');
     const choice=document.getElementById('pfMainChoice');
 
@@ -128,11 +138,7 @@ function pfRefreshPhotoUi(){
     if(uploaded){
       if(sub)sub.textContent='Your real appliance photo will be used for this unit.';
       if(status){status.textContent='✓ Real photo';status.className='photo-status done';}
-      if(label){
-        label.textContent='📸 Replace Real Photo';
-        label.classList.remove('primary');
-        label.classList.add('secondary');
-      }
+      setButtons('📷 Take New Photo','🖼 Choose Different Photo',false);
       if(choice){
         choice.innerHTML=stock
           ?'<div class="pf-choice-status good"><span>✓</span><div><strong>Real photo selected</strong><small>A verified stock photo is also available.</small></div></div><button class="btn secondary compact" id="pfUseStock">Use Stock Photo Instead</button>'
@@ -145,24 +151,16 @@ function pfRefreshPhotoUi(){
     }else if(stock){
       if(sub)sub.textContent='No upload needed — the verified exact-model stock photo is already ready.';
       if(status){status.textContent='✓ Stock photo';status.className='photo-status done';}
-      if(label){
-        label.textContent='📸 Replace with Real Photo';
-        label.classList.remove('primary');
-        label.classList.add('secondary');
-      }
+      setButtons('📷 Take Real Photo','🖼 Choose from Photos',false);
       if(choice){
         choice.innerHTML='<div class="pf-choice-status good"><span>✓</span><div><strong>Using verified stock photo</strong><small>Premier Intake will use it automatically. Only replace it if the real unit should be shown.</small></div></div>';
       }
     }else{
       if(sub)sub.textContent='No verified stock image was found. Add one real appliance photo to continue.';
       if(status){status.textContent='Photo needed';status.className='photo-status';}
-      if(label){
-        label.textContent='📸 Take / Choose Main Photo';
-        label.classList.remove('secondary');
-        label.classList.add('primary');
-      }
+      setButtons('📷 Take Photo','🖼 Choose from Photos',true);
       if(choice){
-        choice.innerHTML='<div class="pf-choice-status needs"><span>!</span><div><strong>Listing photo needed</strong><small>Take a photo or choose one from this device.</small></div></div>';
+        choice.innerHTML='<div class="pf-choice-status needs"><span>!</span><div><strong>Listing photo needed</strong><small>Take a new photo, or choose one already on this phone.</small></div></div>';
       }
     }
   }
@@ -281,12 +279,16 @@ pfCss.textContent=`
 #photos .sf-photo-skip .btn{min-width:auto;padding:8px 11px;font-size:9px}
 #photos .unit-nav{position:sticky;bottom:0;z-index:5;margin:14px -2px 0;padding:11px 2px max(5px,env(safe-area-inset-bottom));background:rgba(244,246,248,.95);backdrop-filter:blur(10px)}
 #photos #nextUnit:disabled{opacity:.55;cursor:not-allowed}
+#photos .pf-photo-buttons{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#photos .pf-photo-buttons .btn{width:100%;min-height:52px;font-size:15px}
+#photos .unit-id{display:none}
 @media(max-width:760px){
   .pf-progress-top{align-items:flex-start}
   #photos .pf-main-task{padding:14px}
   #photos .photo-compare{grid-template-columns:1fr!important}
   #photos .unit-nav{gap:8px}
   #photos .unit-nav .btn{min-height:48px}
+  #photos .pf-photo-buttons{grid-template-columns:1fr}
   #photos #prevUnit{flex:0 0 auto;padding-inline:13px}
   #photos #nextUnit{flex:1}
 }

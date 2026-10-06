@@ -494,7 +494,12 @@ async function handleSimplePhoto(kind,file){
   u.photos[kind]=true;save({reason:'photo-change'});renderPhotoStatus();renderPhotoPreviews();
   await window.premierRuntime?.emitAsync('photo:changed',{unit:u,kind,file});
 }
-document.getElementById('frontPhoto').onchange=e=>{const f=e.target.files[0];if(f)handleFrontPhoto(f);};
+// Two inputs feed the main photo: the library picker and a camera-only input
+// (`capture` would otherwise hide the photo library on phones). Clearing the
+// value lets the same picture be chosen again after a retry.
+for(const id of ['frontPhoto','frontPhotoCamera']){
+  document.getElementById(id).onchange=e=>{const f=e.target.files[0];e.target.value='';if(f)handleFrontPhoto(f);};
+}
 document.getElementById('tagPhoto').onchange=e=>{const f=e.target.files[0];if(f)handleSimplePhoto('tag',f);};
 document.getElementById('damagePhoto').onchange=e=>{const f=e.target.files[0];if(f)handleSimplePhoto('damage',f);};
 document.getElementById('prevUnit').onclick=()=>{if(unitIndex>0){unitIndex--;renderUnit();}};

@@ -194,7 +194,7 @@ async function blueCompositeBlob(transparentBlob){
 }
 
 function refreshPhotoCopy(){
-  const first=document.getElementById('frontPhoto')?.closest('.photo-task');if(first){const title=first.querySelector('.photo-task-title'),sub=first.querySelector('.photo-task-sub');if(title)title.textContent='1. Main listing photo';if(sub)sub.textContent='Optional when a verified exact-model stock photo is available. Uploaded photos are cut out and placed into the Premier showroom.';}
+  const first=document.getElementById('frontPhoto')?.closest('.photo-task');if(first){const title=first.querySelector('.photo-task-title'),sub=first.querySelector('.photo-task-sub');if(title)title.textContent='Listing photo';if(sub)sub.textContent='Optional when a verified exact-model stock photo is available. Uploaded photos are cut out and placed into the Premier showroom.';}
   const page=document.querySelector('#photos .head p');if(page)page.textContent='Use a verified stock image when it is correct, or upload the real appliance. Add as many supporting and damage photos as needed.';
 }
 
