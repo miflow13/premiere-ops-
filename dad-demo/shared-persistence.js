@@ -533,7 +533,7 @@ async function sharedFlushShipment(){
       const rejectedId=result.id||snapshot.manifestId;
       if(!snapshot.sharedEverSynced&&!snapshot.sharedRevision&&state?.manifestId===rejectedId){
         if(sharedRekeyUnsyncedActive(rejectedId,'fresh-manifest-rekey')){
-          toast('Fresh manifest ID repaired · syncing again');
+          toast('Saving again…');
           return false;
         }
       }
@@ -543,7 +543,7 @@ async function sharedFlushShipment(){
     if(response.status===409&&result.shipment?.snapshot){
       if(!snapshot.sharedEverSynced&&!snapshot.sharedRevision&&state?.manifestId===snapshot.manifestId){
         if(sharedRekeyUnsyncedActive(snapshot.manifestId,'fresh-manifest-conflict-rekey')){
-          toast('Fresh manifest ID repaired · syncing again');
+          toast('Saving again…');
           return false;
         }
       }
@@ -741,7 +741,7 @@ window.premierRuntime?.on('history:resume:before',async context=>{
 
 window.premierRuntime?.on('history:delete:before',context=>{
   if(sharedPersistenceConfigured){
-    context.confirmMessage=`Delete "${context.name}" from History?\n\nThis removes the shared ${typeof historyEntryKind==='function'&&historyEntryKind(context.row)==='item'?'individual item':'manifest'} for signed-in Premier staff. Products already published to WooCommerce are not deleted.`;
+    context.confirmMessage=`Delete "${context.name}" from History?\n\nThis removes the saved ${typeof historyEntryKind==='function'&&historyEntryKind(context.row)==='item'?'item':'shipment'} for everyone signed in to Premier Intake. Nothing is removed from the website.`;
   }
 });
 

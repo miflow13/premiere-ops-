@@ -65,6 +65,8 @@ function toast(message){
   clearTimeout(toastTimer);
   toastTimer=setTimeout(()=>t.classList.remove('show'),1900);
 }
+// "1 appliance", "2 appliances".
+function countLabel(count,word){return `${count} ${word}${count===1?'':'s'}`;}
 function money(value){
   return value==null||value===''?'—':new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:2}).format(Number(value));
 }
@@ -192,7 +194,7 @@ function renderLanding(){
   }
   card.style.display='block';
   document.getElementById('continueName').textContent=state.shipmentName;
-  document.getElementById('continueMeta').textContent=`${state.units.length} appliances · ${groups().length} models · ${money(totalMsrp())} MSRP`;
+  document.getElementById('continueMeta').textContent=`${countLabel(state.units.length,'appliance')} · ${countLabel(groups().length,'model')} · ${money(totalMsrp())} MSRP`;
   window.premierRuntime?.emit('render:landing:after',{active:true});
 }
 function updateStats(){
@@ -210,7 +212,7 @@ function updateStats(){
   document.getElementById('sDrafts').textContent=drafts;
   document.getElementById('homeMsrp').textContent=money(totalMsrp());
   document.getElementById('homeShipmentName').textContent=state.shipmentName;
-  document.getElementById('homeMeta').textContent=`${state.units.length} appliances · ${gs.length} models · ${window.PREMIER_SHARED_STORAGE_CONFIGURED?'shared across signed-in devices':'saved locally'}`;
+  document.getElementById('homeMeta').textContent=`${countLabel(state.units.length,'appliance')} · ${countLabel(gs.length,'model')} · ${window.PREMIER_SHARED_STORAGE_CONFIGURED?'saved online':'saved on this device only'}`;
   const pill=document.getElementById('researchPill');
   if(researchRunning){pill.textContent=`Researching ${done}/${gs.length}${active?` · ${active} active`:''}`;pill.className='status-pill work';}
   else if(done===gs.length){pill.textContent=`${found}/${gs.length} details found`;pill.className=found?'status-pill good':'status-pill bad';}

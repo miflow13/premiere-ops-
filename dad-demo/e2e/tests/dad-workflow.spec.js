@@ -123,7 +123,7 @@ test('Dad happy path: manifest to WooCommerce to closed documentation record',as
   await expect(page.locator('.mh-record-check')).toHaveText('✓');
   await expect(page.locator('#historyRecordBody')).toContainText('Complete · read only');
   await expect(page.locator('#historyRecordBody')).toContainText('Whirlpool WRT518SZFM');
-  await expect(page.locator('#historyRecordBody')).toContainText('Manifest record locked');
+  await expect(page.locator('#historyRecordBody')).toContainText('Shipment record locked');
   expect(await page.evaluate(()=>state)).toBeNull();
 
   await page.locator('#historyRecordWebsite').click();
@@ -166,11 +166,15 @@ test('Dad can close a manifest without syncing and clear dashboard attention',as
   await waitForApp(page);
   await startShipmentFromDashboard(page);
 
+  await expect(page.locator('#sfCloseManifest')).toBeHidden();
+  await page.locator('#sfMoreOptions summary').click();
   await expect(page.locator('#sfCloseManifest')).toBeVisible();
+  await expect(page.locator('#sfCloseManifest')).toHaveText('Close Without Publishing');
   expect(backend.wooCalls).toHaveLength(0);
 
   page.once('dialog',dialog=>{
-    expect(dialog.message()).toContain('will NOT sync or publish anything to WooCommerce');
+    expect(dialog.message()).toContain('without putting it on the website');
+    expect(dialog.message()).toContain('Nothing will be published');
     dialog.accept();
   });
   await page.locator('#sfCloseManifest').click();
@@ -479,8 +483,8 @@ test('Dashboard separates completed and in-progress saved manifests',async({brow
     window.premierRuntime?.emit('render:operations-dashboard:after',{});
   });
 
-  await expect(page.locator('#dv2Today')).toContainText('1 thing need attention');
-  await expect(page.locator('#dv2Today .dv2-chips')).toContainText('1 saved shipment still in progress');
+  await expect(page.locator('#dv2Today')).toContainText('1 thing needs attention');
+  await expect(page.locator('#dv2Attention')).toContainText('saved shipment still in progress');
   await expect(page.locator('#dv2Actions [data-go="history"] small')).toContainText('1 in progress · 1 complete');
   await expect(page.locator('#dv2Actions [data-go="history"] .dv2-action-check.pending')).toHaveText('1');
 

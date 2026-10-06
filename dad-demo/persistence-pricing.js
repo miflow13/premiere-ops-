@@ -25,7 +25,7 @@ function historyEntryKind(rowOrSnapshot){
   )return 'item';
   return 'manifest';
 }
-function historyEntryLabel(rowOrSnapshot){return historyEntryKind(rowOrSnapshot)==='item'?'Individual Item':'Manifest';}
+function historyEntryLabel(rowOrSnapshot){return historyEntryKind(rowOrSnapshot)==='item'?'Individual Item':'Shipment';}
 function loadLocalManifestHistory(){
   let rows=[];
   try{const parsed=JSON.parse(localStorage.getItem(PREMIER_HISTORY_KEY)||'[]');rows=Array.isArray(parsed)?parsed:[];}catch{rows=[];}
@@ -171,7 +171,7 @@ window.premierRuntime?.on('photo:removed',async({unit,kind})=>{
 
 function ensurePersistenceScreens(){
   const main=document.querySelector('main');if(!main)return;
-  if(!document.getElementById('history')){const section=document.createElement('section');section.id='history';section.className='screen';section.innerHTML=`<div class="head"><button class="back" id="historyBack">‹</button><div><h2>History</h2><p>Shipment manifests and individually added items are kept separately so past work is easier to find.</p></div></div><div id="manifestHistoryList" class="mh-list"></div>`;main.appendChild(section);section.querySelector('#historyBack').onclick=()=>show('landing');}
+  if(!document.getElementById('history')){const section=document.createElement('section');section.id='history';section.className='screen';section.innerHTML=`<div class="head"><button class="back" id="historyBack">‹</button><div><h2>History</h2><p>Your saved shipments and single items.</p></div></div><div id="manifestHistoryList" class="mh-list"></div>`;main.appendChild(section);section.querySelector('#historyBack').onclick=()=>show('landing');}
   if(!document.getElementById('history-record')){const section=document.createElement('section');section.id='history-record';section.className='screen';section.innerHTML=`<div class="head"><button class="back" id="historyRecordBack">‹</button><div><h2 id="historyRecordTitle">Completed Record</h2><p id="historyRecordSubtitle">Read-only documentation. Customer-facing changes belong in Website Inventory.</p></div></div><div id="historyRecordBody"></div>`;main.appendChild(section);section.querySelector('#historyRecordBack').onclick=()=>show('history');}
 }
 function manifestRowComplete(row){
@@ -214,17 +214,17 @@ function renderCompletedManifestRecord(row){
     ?'This item was closed before it was finished, so it was never put on the website. Tap Start Again to add it again with the same details.'
     :'This snapshot cannot be resumed, researched again, repriced, or reopened. Edit the live listing from Website Inventory instead.';
   const recordTitle=document.getElementById('historyRecordTitle'),recordSubtitle=document.getElementById('historyRecordSubtitle');
-  if(recordTitle)recordTitle.textContent=isItem?'Completed Item':'Completed Manifest';
-  if(recordSubtitle)recordSubtitle.textContent=isItem?'Read-only individual-item record. Customer-facing changes belong in Website Inventory.':'Read-only manifest documentation. Customer-facing changes belong in Website Inventory.';
+  if(recordTitle)recordTitle.textContent=isItem?'Completed Item':'Completed Shipment';
+  if(recordSubtitle)recordSubtitle.textContent=isItem?'A saved record of this item. Change what customers see in Website Inventory.':'A saved record of this shipment. Change what customers see in Website Inventory.';
   const body=document.getElementById('historyRecordBody');if(!body)return;
   body.innerHTML=`
-    <div class="card mh-record-status"><span class="mh-record-check" aria-label="Completed">✓</span><strong>${escapeHtml(completionLabel)}</strong><span class="mh-type-pill ${isItem?'item':'manifest'}">${isItem?'Individual Item':'Manifest'}</span></div>
+    <div class="card mh-record-status"><span class="mh-record-check" aria-label="Completed">✓</span><strong>${escapeHtml(completionLabel)}</strong><span class="mh-type-pill ${isItem?'item':'manifest'}">${isItem?'Individual Item':'Shipment'}</span></div>
     <div class="card mh-record-summary">
       <div><div class="eyebrow">Complete · read only</div><strong>${escapeHtml(row.shipmentName||snapshot.shipmentName||(isItem?'Individual Item':'Shipment'))}</strong><span>${snapshot.units?.length||row.units||0} appliance${(snapshot.units?.length||row.units||0)===1?'':'s'} · ${products.length||row.models||0} model${(products.length||row.models||0)===1?'':'s'} · ${money(row.totalMsrp||snapshot.units?.reduce((sum,u)=>sum+(Number(u.msrp)||0),0)||0)} MSRP</span><small>${completedAt?`Completed ${new Date(completedAt).toLocaleString()}`:isItem?'Completed item':'Completed manifest'}</small></div>
       <div class="mh-record-actions">${canStartAgain?'<button class="btn primary" id="historyRecordStartAgain">Start Again</button>':''}<button class="btn ${canStartAgain?'secondary':'primary'}" id="historyRecordWebsite">Website Inventory</button><button class="btn secondary" id="historyRecordHistory">Back to History</button></div>
     </div>
     <div class="mh-record-list">${products.map(product=>`<article class="card mh-record-product"><div><div class="eyebrow">${escapeHtml(product.brand||'Appliance')}</div><strong>${escapeHtml(product.title)}</strong><span>Model # ${escapeHtml(product.model)} · ${product.qty} unit${product.qty===1?'':'s'}</span></div><div class="mh-record-prices"><span>Retail / MSRP <b>${money(product.retail)}</b></span><span>Premier price <b>${money(product.premier)}</b></span></div></article>`).join('')}</div>
-    <div class="card mh-record-note"><strong>${isItem?'Item':'Manifest'} record locked</strong><p>${escapeHtml(lockedNote)}</p></div>`;
+    <div class="card mh-record-note"><strong>${isItem?'Item':'Shipment'} record locked</strong><p>${escapeHtml(lockedNote)}</p></div>`;
   body.querySelector('#historyRecordWebsite').onclick=()=>openInventoryBrowser('all');
   body.querySelector('#historyRecordHistory').onclick=()=>show('history');
   const startAgain=body.querySelector('#historyRecordStartAgain');
@@ -276,16 +276,16 @@ window.viewCompletedManifestRecord=viewCompletedManifestRecord;
 function renderManifestHistory({refresh=true}={}){
   ensurePersistenceScreens();const list=document.getElementById('manifestHistoryList'),rows=loadManifestHistory();
   if(!rows.length){
-    list.innerHTML='<div class="card mh-empty"><strong>No saved history yet</strong><p>Shipment manifests and individually added items will appear here automatically.</p></div>';
+    list.innerHTML='<div class="card mh-empty"><strong>No saved history yet</strong><p>Shipments and single items you add will show up here.</p></div>';
     window.premierRuntime?.emit('render:history:after',{rows,refresh});
     return;
   }
   const renderRow=row=>{
     const complete=manifestRowComplete(row),kind=historyEntryKind(row),isItem=kind==='item',fallback=isItem?'Individual Item':'Shipment';
-    return `<article class="card mh-card ${complete?'mh-complete':''}" data-manifest-id="${escAttr(row.id)}" data-entry-kind="${kind}"><div class="mh-card-main">${complete?'<span class="mh-complete-check" aria-label="Completed">✓</span>':''}<div><div class="mh-card-kicker"><span class="mh-type-pill ${kind}">${isItem?'Individual Item':'Manifest'}</span><span class="eyebrow">${escapeHtml(historyStatus(row))}</span></div><strong>${escapeHtml(row.shipmentName||fallback)}</strong><span>${row.units||0} appliance${Number(row.units||0)===1?'':'s'} · ${row.models||0} model${Number(row.models||0)===1?'':'s'} · ${money(row.totalMsrp||0)} MSRP</span><small>${complete?'Completed':'Last saved'} ${new Date((row.snapshot?.workflow?.completedAt||row.snapshot?.workflow?.syncedAt||row.savedAt)).toLocaleString()} · ${escapeHtml(row.progress?.label||'')}</small></div></div><div class="mh-actions">${complete?'<button class="btn secondary mh-site">Website Inventory</button>':''}<button class="btn secondary mh-open" data-id="${escAttr(row.id)}" data-complete="${complete?'1':'0'}">${complete?'View Record':'Open'}</button><button class="btn danger mh-delete" data-id="${escAttr(row.id)}" data-name="${escAttr(row.shipmentName||fallback)}">Delete</button></div></article>`;
+    return `<article class="card mh-card ${complete?'mh-complete':''}" data-manifest-id="${escAttr(row.id)}" data-entry-kind="${kind}"><div class="mh-card-main">${complete?'<span class="mh-complete-check" aria-label="Completed">✓</span>':''}<div><div class="mh-card-kicker"><span class="mh-type-pill ${kind}">${isItem?'Individual Item':'Shipment'}</span><span class="eyebrow">${escapeHtml(historyStatus(row))}</span></div><strong>${escapeHtml(row.shipmentName||fallback)}</strong><span>${row.units||0} appliance${Number(row.units||0)===1?'':'s'} · ${row.models||0} model${Number(row.models||0)===1?'':'s'} · ${money(row.totalMsrp||0)} MSRP</span><small>${complete?'Completed':'Last saved'} ${new Date((row.snapshot?.workflow?.completedAt||row.snapshot?.workflow?.syncedAt||row.savedAt)).toLocaleString()} · ${escapeHtml(row.progress?.label||'')}</small></div></div><div class="mh-actions">${complete?'<button class="btn secondary mh-site">Website Inventory</button>':''}<button class="btn secondary mh-open" data-id="${escAttr(row.id)}" data-complete="${complete?'1':'0'}">${complete?'View Record':'Open'}</button><button class="btn danger mh-delete" data-id="${escAttr(row.id)}" data-name="${escAttr(row.shipmentName||fallback)}">Delete</button></div></article>`;
   };
   const groups=[
-    {kind:'manifest',title:'Shipment Manifests',description:'Imported Excel and CSV shipment work.',rows:rows.filter(row=>historyEntryKind(row)==='manifest')},
+    {kind:'manifest',title:'Shipments',description:'Shipments added from a supplier file.',rows:rows.filter(row=>historyEntryKind(row)==='manifest')},
     {kind:'item',title:'Individual Items',description:'Appliances added one at a time without a manifest.',rows:rows.filter(row=>historyEntryKind(row)==='item')}
   ].filter(group=>group.rows.length);
   list.innerHTML=groups.map(group=>`<section class="mh-group" data-kind="${group.kind}"><div class="mh-group-head"><div><div class="eyebrow">${escapeHtml(group.title)}</div><p>${escapeHtml(group.description)}</p></div><span>${group.rows.length}</span></div><div class="mh-group-list">${group.rows.map(renderRow).join('')}</div></section>`).join('');
@@ -298,7 +298,7 @@ async function deleteManifest(id,name='Shipment'){
   const rows=loadManifestHistory(),row=rows.find(x=>x.id===id);if(!row)return;
   const context={
     id,name,row,
-    confirmMessage:`Delete "${name}" from History?\n\nThis removes the saved ${historyEntryKind(row)==='item'?'individual item':'manifest'} and its locally stored photos from this browser. It does NOT delete products already published to WooCommerce.`,
+    confirmMessage:`Delete "${name}" from History?\n\nThis removes the saved ${historyEntryKind(row)==='item'?'item':'shipment'} and its photos from this browser. Nothing is removed from the website.`,
     handled:false,
     warning:''
   };
@@ -322,7 +322,7 @@ async function deleteManifest(id,name='Shipment'){
   refreshPersistenceControls();
   renderManifestHistory();
   if(deletingActive)show('landing');
-  toast(context.warning||`${historyEntryKind(row)==='item'?'Item':'Manifest'} deleted`);
+  toast(context.warning||`${historyEntryKind(row)==='item'?'Item':'Shipment'} deleted`);
 }
 async function resumeManifest(id){
   const existing=loadManifestHistory().find(item=>item.id===id);
@@ -373,13 +373,13 @@ async function saveFinishLater(){
   toast('Saved. You can finish this shipment later.');
 }
 async function startNewManifest(){
-  if(!confirm('Start a new manifest? Your current work will stay in History.'))return;
+  if(!confirm('Start a new shipment? Your current work stays in History.'))return;
   if(state?.units?.length){
     save({reason:'new-manifest',immediate:true});
     try{await window.premierRuntime?.emitAsync('shipment:flush',{reason:'new-manifest',manifestId:state.manifestId});}
     catch(error){console.warn('Could not finish shared save before starting a new manifest',error);}
   }
-  clearSessionPhotos();localStorage.removeItem(PREMIER_ACTIVE_KEY);state=null;selectedManifest=null;manifestFile.value='';document.getElementById('fileName').textContent='';processManifest.style.display='none';priceIndex=0;unitIndex=0;refreshPersistenceControls();show('landing');toast('Ready for a new manifest');
+  clearSessionPhotos();localStorage.removeItem(PREMIER_ACTIVE_KEY);state=null;selectedManifest=null;manifestFile.value='';document.getElementById('fileName').textContent='';processManifest.style.display='none';priceIndex=0;unitIndex=0;refreshPersistenceControls();show('landing');toast('Ready for a new shipment');
 }
 function ensurePersistenceControls(){
   const top=document.querySelector('.top');if(!top)return;let controls=document.getElementById('persistenceControls');

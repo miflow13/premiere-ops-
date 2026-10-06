@@ -272,3 +272,20 @@ test('on a phone, the bottom nav never covers messages or the next-step buttons'
   await expect(page.locator('#persistenceControls')).toBeHidden();
   await context.close();
 });
+
+test('Skip All Photos still works after the shipment refreshes in the background',async({browser})=>{
+  const backend=new MockPremierBackend();
+  const context=await browser.newContext();
+  await installMockRoutes(context,backend);
+  const page=await context.newPage();
+  await waitForApp(page);
+  await startShipmentFromDashboard(page);
+  await page.evaluate(()=>show('photos'));
+  await expect(page.locator('#sfSkipPhotos')).toBeVisible();
+  // A shared refresh replaces `state` with a new object after the card is drawn.
+  await page.evaluate(()=>{state=cloneJson(state);});
+  await page.locator('#sfSkipPhotos').click();
+  await expect(page.locator('#home')).toHaveClass(/active/);
+  expect(await page.evaluate(()=>state.workflow.photosSkipped)).toBe(true);
+  await context.close();
+});

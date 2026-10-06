@@ -7,3 +7,11 @@
   .dv2-refresh:hover,.dv2-chips button:hover,.dv2-attention-list button:hover{border-color:#bfd1cd;background:#f8fbfa}
   .dv2-activity>button:hover{background:#f8faf9}
 }
+.dv2-numbers>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:10px;min-height:52px;padding:12px 16px;border:1px solid var(--line);border-radius:16px;background:#fff;color:var(--navy)}
+.dv2-numbers>summary::-webkit-details-marker{display:none}
+.dv2-numbers>summary span{font-size:15px;font-weight:900}
+.dv2-numbers>summary small{flex:1;color:var(--muted);font-size:13px;font-weight:700}
+.dv2-numbers>summary::after{content:'＋';font-size:20px;color:var(--muted)}
+.dv2-numbers[open]>summary::after{content:'−'}
+.dv2-numbers>section{margin-top:9px}
+@media(max-width:420px){.dv2-numbers>summary small{display:none}}

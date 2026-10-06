@@ -48,9 +48,12 @@ function inventoryBrowserDate(product){
   const date=typeof opsDate==='function'?opsDate(product?.date_created):new Date(product?.date_created||0);
   return !date||Number.isNaN(date.getTime())?'':date.toLocaleDateString(undefined,{month:'short',day:'numeric'});
 }
+const INVENTORY_STOCK_LABELS={instock:'In stock',outofstock:'Out of stock',onbackorder:'On backorder'};
+const INVENTORY_STATUS_LABELS={publish:'Live',draft:'Draft',pending:'Pending',private:'Private'};
 function inventoryBrowserStock(product){
   if(product?.manage_stock&&product.stock_quantity!==null&&product.stock_quantity!==undefined)return `${product.stock_quantity} in stock`;
-  return String(product?.stock_status||'Stock status unavailable').replace(/_/g,' ');
+  const status=String(product?.stock_status||'');
+  return INVENTORY_STOCK_LABELS[status]||status.replace(/_/g,' ')||'Stock status unavailable';
 }
 
 function ensureInventoryBrowser(){
@@ -69,7 +72,7 @@ function ensureInventoryBrowser(){
       <button data-view="all">All Inventory</button><button data-view="new">New</button><button data-view="used">Used</button><button data-view="scratch">Scratch & Dent</button><button data-view="week">Added This Week</button>
     </div>
     <div class="card ib-toolbar">
-      <div class="field"><label>Search this inventory</label><input id="inventoryBrowserSearch" type="search" placeholder="Search name, model / SKU, or category"></div>
+      <div class="field"><label>Search this inventory</label><input id="inventoryBrowserSearch" type="search" placeholder="Search by name, model #, or category"></div>
       <div class="field ib-status-field"><label>Website status</label><select id="inventoryBrowserStatus"><option value="publish">Published</option><option value="draft">Draft</option><option value="pending">Pending</option><option value="private">Private</option><option value="any">All</option></select></div>
       <div class="ib-summary"><strong id="inventoryBrowserCount">0</strong><span id="inventoryBrowserCountLabel">products</span></div>
     </div>
@@ -102,7 +105,7 @@ function inventoryBrowserCard(product){
   return `<article class="card ib-card" data-product-id="${productId}">
     <button type="button" class="ib-remove" data-id="${productId}" aria-label="Remove ${escAttr(product?.name||'listing')}" title="${canRemove?'Remove listing':'Live editing required to remove listing'}" ${canRemove?'':'disabled'}>×</button>
     <div class="ib-image">${image?`<img src="${escAttr(image)}" alt="${escAttr(product.name||'Appliance')}" loading="lazy" decoding="async" onerror="this.closest('.ib-image').classList.add('missing');this.remove()">`:'<span>📦</span>'}</div>
-    <div class="ib-copy"><div class="ib-tags"><span class="ib-status">${escapeHtml((product.status||'').toUpperCase())}</span>${categories.slice(0,2).map(category=>`<span>${escapeHtml(category)}</span>`).join('')}${date?`<time>Added ${escapeHtml(date)}</time>`:''}</div><strong>${escapeHtml(product?.name||'Untitled product')}</strong><small>Model / SKU: ${escapeHtml(product?.sku||'No SKU')}</small><small>${escapeHtml(inventoryBrowserStock(product))}</small></div>
+    <div class="ib-copy"><div class="ib-tags"><span class="ib-status">${escapeHtml(INVENTORY_STATUS_LABELS[product.status]||product.status||'')}</span>${categories.slice(0,2).map(category=>`<span>${escapeHtml(category)}</span>`).join('')}${date?`<time>Added ${escapeHtml(date)}</time>`:''}</div><strong>${escapeHtml(product?.name||'Untitled product')}</strong><small>Model # ${escapeHtml(product?.sku||'not set')}</small><small>${escapeHtml(inventoryBrowserStock(product))}</small></div>
     <div class="ib-price">${inventoryBrowserPrice(product)}</div>
     <div class="ib-actions">${product?.permalink?`<a href="${escAttr(product.permalink)}" target="_blank" rel="noopener">View site ↗</a>`:''}<button class="btn secondary compact ib-edit" data-id="${Number(product?.id)||0}">Edit Listing</button></div>
     ${typeof lpeEditorMarkup==='function'?lpeEditorMarkup(product):''}
@@ -113,11 +116,11 @@ async function removeInventoryListing(product,button){
   const productId=Number(product?.id)||0;
   if(!productId)return;
   if(typeof lpeWriteReady!=='function'||!lpeWriteReady()){
-    toast('Live WooCommerce editing must be enabled to remove a listing.');
+    toast('Website editing is off, so listings can’t be removed right now.');
     return;
   }
   const name=String(product?.name||product?.sku||'this listing').trim();
-  const confirmed=confirm(`Remove "${name}" from the website?\n\nThis moves the listing to WooCommerce Trash. It can be restored later.`);
+  const confirmed=confirm(`Remove "${name}" from the website?\n\nIt goes to the website’s trash and can be restored later.`);
   if(!confirmed)return;
   if(window.premierRuntime?.check('website:product-write:guard',{button,product,productId,action:'trash'})===false)return;
 
@@ -166,7 +169,7 @@ function renderInventoryBrowser(){
   screen.querySelector('#inventoryBrowserCountLabel').textContent=products.length===1?'product':'products';
   if(inventoryStoreState.loading&&inventoryStoreState.loadingStatus===inventoryBrowserStatus&&!inventoryProducts({status:inventoryBrowserStatus}).length){notice.innerHTML='';grid.innerHTML='<div class="card ib-empty"><strong>Loading inventory…</strong><p>Reading current website products.</p></div>';return;}
   if(inventoryStoreState.error&&!inventoryProducts({status:inventoryBrowserStatus}).length){notice.innerHTML=`<div class="note bad-note"><strong>Inventory could not load:</strong> ${escapeHtml(inventoryStoreState.error)}</div>`;grid.innerHTML='';return;}
-  notice.innerHTML=inventoryStoreState.source==='public-site'?'<div class="note"><strong>Read-only website connection:</strong> connect the WooCommerce API to edit listings or browse non-published statuses.</div>':'';
+  notice.innerHTML=inventoryStoreState.source==='public-site'?'<div class="note"><strong>Read-only:</strong> only live listings can be shown, and changes are off until the website is connected.</div>':'';
   if(!products.length){grid.innerHTML=`<div class="card ib-empty"><strong>No matching products</strong><p>${inventoryBrowserQuery?'Try a different search.':'There are no products in this inventory view right now.'}</p></div>`;if(typeof lpeWireInventoryTools==='function')lpeWireInventoryTools();return;}
   grid.innerHTML=products.map(inventoryBrowserCard).join('');
   grid.querySelectorAll('.ib-edit').forEach(button=>button.onclick=()=>{

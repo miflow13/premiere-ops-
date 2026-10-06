@@ -16,7 +16,7 @@ function recommendedPriceMeta(group,price){
   if(price==null)return '';
   const msrp=Number(group?.msrp),cost=Number(group?.cost),parts=[];
   if(Number.isFinite(msrp)&&msrp>0){const discount=Math.max(0,Math.round((1-price/msrp)*100));parts.push(`${discount}% below MSRP`);}
-  if(Number.isFinite(cost)&&cost>0&&price>0){const margin=Math.round(((price-cost)/price)*100);parts.push(`~${margin}% gross margin`);}
+  if(Number.isFinite(cost)&&cost>0&&price>0){const margin=Math.round(((price-cost)/price)*100);parts.push(`~${margin}% profit`);}
   return parts.join(' · ');
 }
 function fillRecommendedPrices(){
@@ -47,7 +47,7 @@ function enhancePricingList(){
       actions.innerHTML=`<button class="btn primary" id="wpFillRecommended">✨ Fill Recommended Prices</button><button class="btn secondary" id="wpClearPrices">Clear Prices</button>`;
       toolbar.appendChild(actions);
     }
-    const copy=toolbar.querySelector('p');if(copy)copy.innerHTML='Recommendations use <b>70% of MSRP</b> as a starting point and protect roughly a <b>35% gross margin</b> over manifest cost. Review any price before continuing.';
+    const copy=toolbar.querySelector('p');if(copy)copy.innerHTML='Suggested prices start at <b>70% of MSRP</b> and keep a healthy profit over your cost. Check each one before continuing.';
     actions.querySelector('#wpFillRecommended').onclick=fillRecommendedPrices;
     actions.querySelector('#wpClearPrices').onclick=()=>{if(confirm('Clear all Premier prices for this shipment?'))clearRecommendedPrices();};
   }
@@ -95,8 +95,6 @@ function ensureShipmentNav(){
 function streamlineShipmentHome(){
   ensureShipmentNav();
   const home=document.getElementById('home');if(!home)return;
-  const h1=home.querySelector('h1');if(h1)h1.textContent='Shipment Setup';
-  const sub=home.querySelector(':scope > .sub');if(sub)sub.textContent='Work straight down the steps. Premier Intake saves your progress automatically.';
   home.querySelector('.gd-old-stats')?.classList.add('wp-hide-old');
 }
 function simplifyCatalogControls(){

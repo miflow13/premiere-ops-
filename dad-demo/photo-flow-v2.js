@@ -41,10 +41,8 @@ function pfEnsureLayout(){
     progress.className='card pf-progress';
   }
 
-  const skip=document.getElementById('sfPhotoSkip');
-  const anchor=skip||head;
-  if(anchor&&progress.previousElementSibling!==anchor){
-    anchor.insertAdjacentElement('afterend',progress);
+  if(head&&progress.previousElementSibling!==head){
+    head.insertAdjacentElement('afterend',progress);
   }
 
   const main=document.getElementById('frontPhoto')?.closest('.photo-task');
@@ -272,7 +270,7 @@ pfCss.textContent=`
 #photos .pf-secondary-task{margin:0!important;border:0!important;box-shadow:none!important;padding:12px!important;background:#fafbfc!important}
 #photos .pf-secondary-task+.pf-secondary-task{border-top:1px solid var(--line)!important}
 #photos .pf-secondary-task .photo-task-title{font-size:13px}
-#photos .sf-photo-skip{padding:10px 12px;margin-bottom:10px;background:#fafbfc}
+#photos .sf-photo-skip{padding:10px 12px;margin:12px 0 10px;background:#fafbfc}
 #photos .sf-photo-skip .eyebrow{display:none}
 #photos .sf-photo-skip strong{font-size:12px}
 #photos .sf-photo-skip p{font-size:12px}
