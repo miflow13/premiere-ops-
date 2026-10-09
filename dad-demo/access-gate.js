@@ -1,7 +1,8 @@
 const PREMIER_ACCESS_GATE_VERSION=1;
 
+// The spreadsheet reader (XLSX) is not listed here: app.js loads it on demand
+// the first time a manifest is opened, so everyday startup skips it.
 const premierAppScripts=[
-  'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js',
   './runtime.js',
   './app.js',
   './enhancements.js',
@@ -142,6 +143,15 @@ async function premierLoadScript(src){
     document.body.appendChild(script);
   });
 }
+window.premierLoadScript=premierLoadScript;
+
+// Insert every app script at once. With async=false the browser downloads
+// them in parallel but still runs them in list order, which later scripts
+// rely on. Awaiting each one before inserting the next cost one network round
+// trip per file.
+function premierLoadScripts(sources){
+  return Promise.all(sources.map(premierLoadScript));
+}
 
 function premierAddLogout(){
   const top=document.querySelector('.top');
@@ -166,7 +176,7 @@ async function premierStartApp(){
   premierArmStartupSplash();
   document.getElementById('premierLoginGate')?.classList.remove('open');
   try{
-    for(const src of premierAppScripts)await premierLoadScript(src);
+    await premierLoadScripts(premierAppScripts);
     premierAddLogout();
     const initialScreen=typeof currentScreen!=='undefined'?currentScreen:'landing';
     window.premierRuntime?.emit('app:ready',{screen:initialScreen});
@@ -236,15 +246,15 @@ body.auth-locked>.app{display:none!important}
 .pa-gate.open{display:flex}
 .pa-card{width:min(430px,100%);background:#fff;border:1px solid #dce5ec;border-radius:24px;padding:30px;box-shadow:0 28px 80px rgba(23,50,77,.16);text-align:center}
 .pa-logo{width:58px;height:58px;margin:0 auto 16px;border-radius:16px;display:grid;place-items:center;background:#17324d;color:#fff;font-size:25px;font-weight:900}
-.pa-eyebrow{font-size:10px;font-weight:900;letter-spacing:.08em;text-transform:uppercase;color:#667789}
+.pa-eyebrow{font-size:12px;font-weight:900;letter-spacing:.08em;text-transform:uppercase;color:#667789}
 .pa-card h1{margin:6px 0 8px;color:#17324d;font-size:30px}.pa-sub{margin:0 auto 22px;max-width:340px;color:#667085;font-size:13px;line-height:1.55}
-.pa-form{text-align:left}.pa-form label span{display:block;margin:0 0 6px;font-size:11px;font-weight:850;color:#4d5a67}
+.pa-form{text-align:left}.pa-form label span{display:block;margin:0 0 6px;font-size:13px;font-weight:850;color:#4d5a67}
 .pa-form input{width:100%;height:52px;box-sizing:border-box;border:1px solid #cbd6df;border-radius:13px;padding:0 14px;font-size:16px;outline:none}
 .pa-form input:focus{border-color:#17324d;box-shadow:0 0 0 3px rgba(23,50,77,.09)}
 .pa-form button{width:100%;height:50px;margin-top:12px;border:0;border-radius:13px;background:#17324d;color:#fff;font-size:14px;font-weight:900;cursor:pointer}
-.pa-form button:disabled{opacity:.65;cursor:wait}.pa-error{min-height:20px;padding-top:7px;color:#a43a32;font-size:11px;font-weight:800}
-.pa-setup{display:grid;gap:6px;padding:15px;border-radius:13px;background:#fff5e9;color:#774d1e;text-align:left;font-size:12px}.pa-setup code{font-size:11px}
-.pa-note{display:block;margin-top:18px;color:#98a2b3;font-size:10px}
+.pa-form button:disabled{opacity:.65;cursor:wait}.pa-error{min-height:20px;padding-top:7px;color:#a43a32;font-size:13px;font-weight:800}
+.pa-setup{display:grid;gap:6px;padding:15px;border-radius:13px;background:#fff5e9;color:#774d1e;text-align:left;font-size:12px}.pa-setup code{font-size:13px}
+.pa-note{display:block;margin-top:18px;color:#98a2b3;font-size:12px}
 `;
 document.head.appendChild(premierGateCss);
 

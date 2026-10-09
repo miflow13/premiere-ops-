@@ -56,11 +56,15 @@ function npEnsureHeader(){
   }
   npRefreshHeader();
 }
+const NP_WORKFLOW_SCREENS=new Set(['home','catalog','fixes','review','prices','photos','customer']);
 function npRefreshHeader(){
   const dash=document.getElementById('npDashboardButton');
   if(dash)dash.style.display=currentScreen==='dashboard'?'none':'inline-flex';
   const save=document.getElementById('saveFinishLaterButton');
   if(save&&state?.units?.length)save.textContent='Save for Later';
+  // On phones the header row (Save for Later) only belongs on shipment steps.
+  const controls=document.getElementById('persistenceControls');
+  if(controls)controls.classList.toggle('np-off-workflow',!NP_WORKFLOW_SCREENS.has(currentScreen));
 }
 
 function npEnsureUnitOverview(){
@@ -130,12 +134,12 @@ npCss.textContent=`
 #photos .np-unit-thumb>img{width:100%;height:100%;object-fit:contain;background:#fff;padding:8px}
 #photos .np-unit-placeholder{width:100%;height:100%;display:none;place-items:center;align-content:center;gap:2px;color:#d8e3ec}
 #photos .np-unit-placeholder span{font-size:25px}
-#photos .np-unit-placeholder small{font-size:9px;font-weight:900;text-transform:uppercase;letter-spacing:.07em}
-#photos .np-unit-thumb .unit-count{position:absolute;right:6px;top:6px;align-self:auto!important;width:auto!important;height:auto!important;min-height:0!important;padding:6px 8px!important;background:rgba(23,50,77,.86)!important;color:#fff!important;border-radius:999px!important;line-height:1!important;font-size:9px!important}
+#photos .np-unit-placeholder small{font-size:12px;font-weight:900;text-transform:uppercase;letter-spacing:.07em}
+#photos .np-unit-thumb .unit-count{position:absolute;right:6px;top:6px;align-self:auto!important;width:auto!important;height:auto!important;min-height:0!important;padding:6px 8px!important;background:rgba(23,50,77,.86)!important;color:#fff!important;border-radius:999px!important;line-height:1!important;font-size:12px!important}
 #frontPreview .np-stock-preview{padding:8px}
 #frontPreview .np-stock-image{height:min(360px,58vh);background:#fff;border-radius:12px;display:grid;place-items:center;overflow:hidden;position:relative}
 #frontPreview .np-stock-image img{width:100%;height:100%;max-height:none;object-fit:contain;padding:12px}
-#frontPreview .np-stock-placeholder{display:none;place-items:center;color:var(--muted);font-size:11px;font-weight:800}
+#frontPreview .np-stock-placeholder{display:none;place-items:center;color:var(--muted);font-size:13px;font-weight:800}
 #frontPreview .np-stock-preview .photo-note strong{color:var(--good)}
 
 @media(max-width:760px){
@@ -144,16 +148,20 @@ npCss.textContent=`
   .top.np-header .brand{min-width:0;gap:9px}
   .top.np-header .logo{width:38px;height:38px;border-radius:11px;flex:0 0 38px}
   .top.np-header .brand strong{font-size:15px;line-height:1.05;white-space:nowrap}
-  .top.np-header .brand small{font-size:10px;line-height:1.2;white-space:nowrap}
-  .top.np-header #newManifest{grid-column:2;grid-row:1;min-height:38px!important;padding:8px 11px!important;font-size:10px!important;border-radius:12px!important}
+  .top.np-header .brand small{font-size:12px;line-height:1.2;white-space:nowrap}
+  .top.np-header #newManifest{grid-column:2;grid-row:1;min-height:38px!important;padding:8px 11px!important;font-size:12px!important;border-radius:12px!important}
   .top.np-header #persistenceControls{grid-column:1/-1;grid-row:2;display:flex!important;flex-wrap:nowrap!important;justify-content:flex-start!important;gap:6px!important;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;padding:0 0 1px}
   .top.np-header #persistenceControls::-webkit-scrollbar{display:none}
-  .top.np-header #persistenceControls .btn{flex:0 0 auto!important;white-space:nowrap!important;min-height:36px!important;padding:7px 10px!important;font-size:10px!important;border-radius:11px!important}
+  /* Dashboard and History live in the bottom nav on phones; the header row
+     keeps only Save for Later, and disappears on the Dashboard. */
+  .top.np-header #manifestHistoryButton,.top.np-header #npDashboardButton{display:none!important}
+  .top.np-header #persistenceControls.dv2-hide-on-dashboard,.top.np-header #persistenceControls.np-off-workflow{display:none!important}
+  .top.np-header #persistenceControls .btn{flex:0 0 auto!important;white-space:nowrap!important;min-height:44px!important;padding:7px 12px!important;font-size:12px!important;border-radius:11px!important}
   #photos .unit-card{grid-template-columns:minmax(0,1fr) 96px;gap:11px;padding:15px}
   #photos .np-unit-thumb{width:96px;height:96px;border-radius:14px}
   #photos .unit-model{font-size:clamp(20px,5.7vw,26px)!important}
-  #photos .unit-id{font-size:10px}
-  #photos .unit-desc{font-size:11px;margin-top:10px}
+  #photos .unit-id{font-size:12px}
+  #photos .unit-desc{font-size:13px;margin-top:10px}
   .wp-workflow-strip{scrollbar-width:none}
   .wp-workflow-strip::-webkit-scrollbar{display:none}
 }

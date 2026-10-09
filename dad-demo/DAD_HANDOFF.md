@@ -6,22 +6,36 @@ This is the short operating guide for normal day-to-day use.
 
 1. Open **Premier Intake** and sign in.
 2. Choose **New Shipment**.
-3. Upload the supplier manifest.
+3. Upload the supplier's Excel or CSV file.
 4. Wait for product research to finish.
-5. Review anything marked **Needs attention**.
+5. Review anything marked **Needs review**.
 6. Review the shipment details.
-7. Enter the **Premier / sale price** for each model.
+7. Enter the **Premier price** for each model.
 8. Review or add listing photos.
-9. Finish the shipment.
+9. Tap **Finish & Sync Website**.
 10. Confirm it appears in **History** as **Complete**.
 
 Completed shipments are records. Do not reopen them to change the website. Use **Website Inventory** for later changes.
+
+To step away in the middle, tap **Save for Later** at the top. Your work also saves on its own.
+
+If a shipment should never go on the website, open **More options** under the steps and tap **Close Without Publishing**. This can't be undone. The shipment becomes a finished record in History.
 
 ## Adding one appliance without a manifest
 
 Use **Add Individual Item** from the dashboard.
 
 Enter the model and basic item information, then follow the same review, pricing, and photo flow.
+
+Individual items have no close button. To step away, tap **Save for Later**. To get rid of an item you don't need, delete it from **History**.
+
+If an older item shows **Item record locked** in History, it was closed before it was finished. Tap **View Record**, then **Start Again**. That opens a new item with the same details already filled in. You can then delete the old locked one.
+
+## Photos
+
+For each appliance, tap **📷 Take Photo** to use the camera, or **🖼 Choose from Photos** to pick a picture that's already on the phone. The background is removed and the appliance is placed in the showroom scene automatically.
+
+Photos are optional. If a shipment won't have any, tap **Skip All Photos** at the bottom of the photo screen.
 
 ## Website Inventory
 
@@ -55,7 +69,7 @@ The same shipment can be viewed from more than one signed-in device. The newest 
 
 ## During training
 
-When the app displays **Safe testing mode**, WooCommerce is read-only. You can practice the workflow and save completed History records without changing the live website.
+When the app displays **Safe testing mode**, the website is read-only. You can practice the workflow and save completed History records without changing the live website.
 
 ## Quick rule
 
