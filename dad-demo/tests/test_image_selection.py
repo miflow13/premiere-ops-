@@ -98,6 +98,75 @@ class ImageSelectionTests(unittest.TestCase):
         self.assertEqual(candidates[0]["reason"], "og-image")
         self.assertFalse(candidates[0]["auto_select"])
 
+    def test_lazy_loaded_photo_wins_over_its_loading_spinner(self):
+        # Lazy-loading pages put a spinner in src and the real photo in data-src.
+        page = (
+            '<img src="https://www.geappliances.com/images/loading.gif" '
+            'data-src="https://cdn.example.com/products/front-view.jpg" '
+            'alt="GE\'s GUD24ESSMWW Spacemaker washer and dryer">'
+        )
+        candidates = enrich4.image_candidates(
+            page,
+            None,
+            "GUD24ESSMWW",
+            "https://www.geappliances.com/appliance/GUD24ESSMWW",
+            True,
+            "GE GUD24ESSMWW Washer Dryer",
+        )
+        urls = [candidate["url"] for candidate in candidates]
+        self.assertEqual(urls, ["https://cdn.example.com/products/front-view.jpg"])
+        self.assertEqual(candidates[0]["reason"], "model-img-tag")
+        self.assertTrue(candidates[0]["auto_select"])
+
+    def test_lazy_loaded_photo_is_found_behind_an_inline_placeholder(self):
+        page = (
+            '<img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" '
+            'data-lazy-src="https://cdn.example.com/products/front-view.jpg" '
+            'alt="Whirlpool WRT518SZFM">'
+        )
+        candidates = enrich4.image_candidates(
+            page,
+            None,
+            "WRT518SZFM",
+            "https://www.whirlpool.com/product/WRT518SZFM",
+            True,
+            "Whirlpool WRT518SZFM Refrigerator",
+        )
+        self.assertEqual(
+            [candidate["url"] for candidate in candidates],
+            ["https://cdn.example.com/products/front-view.jpg"],
+        )
+
+    def test_gif_and_svg_images_are_never_candidates(self):
+        # The website only accepts JPEG, PNG and WebP, and animated spinners
+        # ship as GIF or SVG. Extensionless CDN URLs and "front-loading"
+        # product names must still get through.
+        product = {
+            "@type": "Product",
+            "name": "LG WM3400CW Front Load Washer",
+            "image": [
+                "https://www.lg.com/images/ajax-wait.gif",
+                "https://www.lg.com/images/busy-ring.svg",
+                "https://lg.scene7.com/is/image/LG/WM3400CW-front",
+                "https://cdn.example.com/products/front-loading-washer-WM3400CW.jpg",
+            ],
+        }
+        candidates = enrich4.image_candidates(
+            "",
+            product,
+            "WM3400CW",
+            "https://www.lg.com/us/washers/WM3400CW",
+            True,
+            "LG WM3400CW Front Load Washer",
+        )
+        self.assertEqual(
+            sorted(candidate["url"] for candidate in candidates),
+            [
+                "https://cdn.example.com/products/front-loading-washer-WM3400CW.jpg",
+                "https://lg.scene7.com/is/image/LG/WM3400CW-front",
+            ],
+        )
+
     def test_manufacturer_exact_model_image_outranks_retailer(self):
         manufacturer = aggregate_item(
             source="https://www.whirlpool.com/product/WRT518SZFM",
