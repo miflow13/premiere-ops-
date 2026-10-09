@@ -44,15 +44,6 @@ test('Dad happy path: manifest to WooCommerce to closed documentation record',as
   await page.locator('#sfPriceContinue').click();
 
   await expect(page.locator('#photos')).toHaveClass(/active/);
-  // The smoke test exercises the real uploader/compositor flow while stubbing
-  // only the heavy ML model. Browser-side background-removal integration is
-  // covered without downloading a model during every CI run.
-  await page.evaluate(()=>{
-    bgRemovalModulePromise=Promise.resolve({
-      default:async blob=>blob,
-      removeBackground:async blob=>blob
-    });
-  });
   await page.locator('#frontPhoto').setInputFiles({
     name:'dad-fridge.png',
     mimeType:'image/png',

@@ -78,7 +78,7 @@ function ptSaveTitle(input){
   const heading=input.closest('.pt-price-row')?.querySelector('.pt-title');if(heading)heading.textContent=value||base;
 }
 function ptDetails(g,data){
-  const first=state.units[g.indexes[0]],photo=typeof getPhoto==='function'?getPhoto(first.unitId,'front'):null,hero=photo?.processedUrl||data.image_url||'';
+  const first=state.units[g.indexes[0]],photo=typeof getPhoto==='function'?getPhoto(first.unitId,'front'):null,hero=listingPhotoUrl(photo)||data.image_url||'';
   const specs=Object.entries(data.specs||{}).slice(0,10),features=(data.features||[]).slice(0,5);
   return `<div class="pt-details-grid"><div class="pt-image">${hero?`<img src="${escAttr(hero)}" alt="">`:'<span>No image available</span>'}</div><div><p>${escapeHtml((typeof aboutText==='function'?aboutText(data,g):data.description)||'No description available.')}</p>${features.length?`<ul>${features.map(x=>`<li>${escapeHtml(x)}</li>`).join('')}</ul>`:''}${specs.length?`<div class="pt-specs">${specs.map(([k,v])=>`<div><b>${escapeHtml(k)}</b><span>${escapeHtml(String(v))}</span></div>`).join('')}</div>`:''}</div></div>`;
 }

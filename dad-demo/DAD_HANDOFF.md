@@ -33,7 +33,7 @@ If an older item shows **Item record locked** in History, it was closed before i
 
 ## Photos
 
-For each appliance, tap **📷 Take Photo** to use the camera, or **🖼 Choose from Photos** to pick a picture that's already on the phone. The background is removed and the appliance is placed in the showroom scene automatically.
+For each appliance, tap **📷 Take Photo** to use the camera, or **🖼 Choose from Photos** to pick a picture that's already on the phone. The photo goes on the listing exactly as you took it.
 
 Photos are optional. If a shipment won't have any, tap **Skip All Photos** at the bottom of the photo screen.
 

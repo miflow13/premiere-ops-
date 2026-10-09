@@ -9,7 +9,7 @@ Premier Intake is an internal operations tool for Premier Appliance Solutions. I
 3. Resolve only products that need human attention.
 4. Review shipment quantities and product information.
 5. Price inventory from one list. Current website price, MSRP, internal cost, and Premier price remain distinct.
-6. Add listing photos or use verified exact-model stock images. Main photos can have their background removed and be placed in Premier's showroom scene.
+6. Add listing photos or use verified exact-model stock images. Photos are published exactly as taken.
 7. Finish once and sync matching SKUs to WooCommerce.
 8. The shipment becomes **Complete** and is archived in Shipment History.
 9. Any later title, description, price, or photo changes happen through **Website Inventory** without reopening the shipment.
@@ -27,7 +27,6 @@ Website Inventory reads live WooCommerce products and supports:
 - manual, confirmed repair of website categories for Premier-managed listings
 - adding/removing/reordering photos
 - choosing the main product photo
-- background removal + Premier showroom composition for new photos
 
 ## Data and synchronization
 

@@ -36,7 +36,6 @@ test('main photo offers both the camera and the photo library',async({browser})=
   await expect(page.locator('label[for="frontPhoto"]')).toBeVisible();
   await expect(page.locator('label[for="frontPhoto"]')).toContainText('Choose from Photos');
 
-  await page.evaluate(()=>{bgRemovalModulePromise=Promise.resolve({default:async blob=>blob,removeBackground:async blob=>blob});});
   await page.locator('#frontPhotoCamera').setInputFiles({name:'camera.png',mimeType:'image/png',buffer:PIXEL_PNG});
   await page.waitForFunction(()=>Boolean(state?.units?.[0]?.photos?.front));
   await expect(page.locator('#frontStatus')).toContainText('Real photo');

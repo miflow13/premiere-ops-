@@ -1,5 +1,4 @@
 const RETAIL_ENRICHMENT_VERSION=6;
-let showroomImagePromise=null;
 
 function getEnrichment(g){return state.enrichment?.[g.model]||{};}
 const PREMIER_RETAILER_TITLE_SUFFIXES=[
@@ -120,7 +119,7 @@ function renderCatalog(){
   const gs=groups(),wrap=document.getElementById('catalogList');wrap.innerHTML='';
   document.getElementById('catalogProgress').textContent=`${gs.filter(g=>['found','review','not_found','error'].includes(getEnrichment(g).status)).length} of ${gs.length} researched`;
   gs.forEach(g=>{
-    const data=listingData(g),e=getEnrichment(g),first=state.units[g.indexes[0]],uploaded=getPhoto(first.unitId,'front'),hero=uploaded?.processedUrl||data.image_url;
+    const data=listingData(g),e=getEnrichment(g),first=state.units[g.indexes[0]],uploaded=getPhoto(first.unitId,'front'),hero=listingPhotoUrl(uploaded)||data.image_url;
     const dims=dimensionEntries(data.specs),others=otherSpecEntries(data.specs),card=document.createElement('div');card.className='catalog-card pi-research-card';
     const badge=e.status==='found'?'Verified match':e.status==='searching'?'Searching…':e.status==='review'?'Verified · limited details':e.status==='error'?'Lookup error':e.status==='not_found'?'Not found':'Waiting';
     card.innerHTML=`<div class="pi-research-layout"><div><div class="pi-research-image">${hero?`<img src="${escAttr(hero)}" alt="${escAttr(data.title)}" onerror="this.remove()">`:'<span>No verified image yet</span>'}</div><div class="pi-photo-source">${uploaded?'Premier uploaded photo':data.image_url?'Verified stock photo':'No listing photo selected'}</div></div><div><div class="catalog-top"><div><div class="eyebrow">${escapeHtml(data.brand||g.item)}</div><div class="catalog-title">${escapeHtml(data.title)}</div><div class="catalog-model">Model # ${escapeHtml(g.model)} · ${g.qty} unit${g.qty>1?'s':''}</div></div><span class="status-pill ${e.status==='found'?'good':e.status==='searching'?'work':e.status==='review'?'good':'bad'}">${badge}</span></div><section class="pi-section"><h4>About this product</h4><p>${escapeHtml(data.description)}</p></section><section class="pi-section"><h4>Key features</h4>${featureMarkup(data.features,10)}</section>${dims.length?`<section class="pi-section"><h4>Dimensions</h4>${retailSpecGrid(dims,8)}</section>`:''}<section class="pi-section"><h4>Specifications</h4>${retailSpecGrid(others,20)}</section><section class="pi-section"><h4>Stock photo</h4><p class="hint">Only images from exact-model pages are offered. Pick the one that visually matches the unit.</p>${imagePickerMarkup(g,data)}</section><div class="source-line">${data.source_url?`Verified details source: ${escapeHtml(data.source_url)}`:'No source confirmed'}${e.diagnostic?`<br>Search: ${escapeHtml(e.diagnostic)}`:''}</div><div class="catalog-actions"><button class="btn secondary retry" data-model="${escAttr(g.model)}">Research Again</button><button class="btn secondary preview-one" data-model="${escAttr(g.model)}">Customer Preview</button></div></div></div>`;
@@ -132,69 +131,8 @@ function renderCatalog(){
 }
 
 
-async function drawableFromBlob(blob){
-  if(typeof blobToDrawable==='function')return await blobToDrawable(blob);
-  if('createImageBitmap' in window)return await createImageBitmap(blob);
-  const url=URL.createObjectURL(blob);
-  try{
-    return await new Promise((resolve,reject)=>{
-      const img=new Image();
-      img.onload=()=>resolve(img);
-      img.onerror=()=>reject(new Error('Could not decode appliance image'));
-      img.src=url;
-    });
-  }finally{
-    setTimeout(()=>URL.revokeObjectURL(url),1000);
-  }
-}
-async function alphaBounds(drawable){
-  const width=Math.max(1,drawable.width||drawable.naturalWidth||0);
-  const height=Math.max(1,drawable.height||drawable.naturalHeight||0);
-  const canvas=document.createElement('canvas');
-  canvas.width=width;canvas.height=height;
-  const ctx=canvas.getContext('2d',{willReadFrequently:true});
-  if(!ctx)return {sx:0,sy:0,sw:width,sh:height};
-  ctx.clearRect(0,0,width,height);
-  ctx.drawImage(drawable,0,0,width,height);
-  let pixels;
-  try{pixels=ctx.getImageData(0,0,width,height).data;}
-  catch{return {sx:0,sy:0,sw:width,sh:height};}
-  let minX=width,minY=height,maxX=-1,maxY=-1;
-  for(let y=0;y<height;y++){
-    for(let x=0;x<width;x++){
-      const alpha=pixels[(y*width+x)*4+3];
-      if(alpha<8)continue;
-      if(x<minX)minX=x;if(x>maxX)maxX=x;
-      if(y<minY)minY=y;if(y>maxY)maxY=y;
-    }
-  }
-  if(maxX<minX||maxY<minY)return {sx:0,sy:0,sw:width,sh:height};
-  return {sx:minX,sy:minY,sw:Math.max(1,maxX-minX+1),sh:Math.max(1,maxY-minY+1)};
-}
-
-function loadShowroomBackground(){
-  if(!showroomImagePromise)showroomImagePromise=new Promise((resolve,reject)=>{
-    const img=new Image();
-    img.onload=()=>resolve(img);
-    img.onerror=()=>{
-      const fallback=new Image();
-      fallback.onload=()=>resolve(fallback);
-      fallback.onerror=reject;
-      fallback.src='./showroom-bg.svg';
-    };
-    img.src='./showroom-bg.jpg?v=3';
-  });
-  return showroomImagePromise;
-}
-async function blueCompositeBlob(transparentBlob){
-  const appliance=await drawableFromBlob(transparentBlob),bounds=await alphaBounds(appliance),bg=await loadShowroomBackground(),canvas=document.createElement('canvas');canvas.width=1600;canvas.height=1600;const ctx=canvas.getContext('2d');ctx.drawImage(bg,0,0,1600,1600);
-  const scale=Math.min(930/bounds.sw,1100/bounds.sh),dw=bounds.sw*scale,dh=bounds.sh*scale,dx=(1600-dw)/2,dy=1415-dh;
-  ctx.save();ctx.globalAlpha=.24;ctx.filter='blur(20px)';ctx.fillStyle='#18232c';ctx.beginPath();ctx.ellipse(800,1420,Math.max(190,dw*.36),Math.max(30,dh*.035),0,0,Math.PI*2);ctx.fill();ctx.restore();ctx.drawImage(appliance,bounds.sx,bounds.sy,bounds.sw,bounds.sh,dx,dy,dw,dh);
-  return await new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(new Error('Could not create showroom image')),'image/jpeg',.94));
-}
-
 function refreshPhotoCopy(){
-  const first=document.getElementById('frontPhoto')?.closest('.photo-task');if(first){const title=first.querySelector('.photo-task-title'),sub=first.querySelector('.photo-task-sub');if(title)title.textContent='Listing photo';if(sub)sub.textContent='Optional when a verified exact-model stock photo is available. Uploaded photos are cut out and placed into the Premier showroom.';}
+  const first=document.getElementById('frontPhoto')?.closest('.photo-task');if(first){const title=first.querySelector('.photo-task-title'),sub=first.querySelector('.photo-task-sub');if(title)title.textContent='Listing photo';if(sub)sub.textContent='Optional when a verified exact-model stock photo is available. Uploaded photos are used exactly as taken.';}
   const page=document.querySelector('#photos .head p');if(page)page.textContent='Use a verified stock image when it is correct, or upload the real appliance. Add as many supporting and damage photos as needed.';
 }
 

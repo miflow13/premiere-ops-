@@ -1,6 +1,5 @@
 const STORE_KEY='premier-dynamic-demo-v1';
 const LOOKUP_VERSION=23;
-const PLACEHOLDER_BLUE='#2F6FA6';
 let state=loadState();
 let selectedManifest=null;
 let priceIndex=0;
@@ -9,7 +8,6 @@ let currentScreen='landing';
 let premierHistoryReady=false;
 let premierHistoryApplying=false;
 const sessionPhotos=new Map();
-let bgRemovalModulePromise=null;
 let researchRunning=false;
 
 function loadState(){
@@ -436,6 +434,10 @@ function revokePhoto(record){
   if(!record)return;
   ['originalUrl','processedUrl'].forEach(k=>{if(record[k])URL.revokeObjectURL(record[k]);});
 }
+// The photo that goes on the listing is the one Dad took. Records saved before
+// background removal was taken out also carry a showroom copy (processedUrl);
+// it is ignored whenever the original is there.
+function listingPhotoUrl(record){return record?.originalUrl||record?.processedUrl||'';}
 function clearSessionPhotos(){for(const r of sessionPhotos.values())revokePhoto(r);sessionPhotos.clear();}
 function renderUnit(){
   const u=state.units[unitIndex],same=state.units.filter(x=>x.model===u.model),idx=same.findIndex(x=>x.unitId===u.unitId)+1;
@@ -461,9 +463,7 @@ function renderPhotoPreviews(){
 }
 function renderPhotoPreview(kind,id,u){
   const wrap=document.getElementById(id),r=getPhoto(u.unitId,kind);
-  if(r&&kind==='front'){
-    wrap.innerHTML=`<div class="photo-compare"><div class="photo-pane"><span>Original</span><img src="${r.originalUrl}"></div><div class="photo-pane"><span>Listing preview</span><img src="${r.processedUrl}"></div></div><div class="photo-note">Background removed locally · placeholder blue ${PLACEHOLDER_BLUE}</div><button class="btn remove-photo" data-kind="front">Remove Photo</button>`;
-  }else if(r){
+  if(r){
     wrap.innerHTML=`<img src="${r.originalUrl}"><button class="btn remove-photo" data-kind="${kind}">Remove Photo</button>`;
   }else if(u.photos[kind]){
     wrap.innerHTML=`<div class="photo-note">Photo was marked added before this page reloaded. Demo image files are not permanently stored yet.</div><button class="btn remove-photo" data-kind="${kind}">Remove Photo</button>`;
@@ -478,49 +478,8 @@ async function removePhoto(kind,index=0){
   await window.premierRuntime?.emitAsync('photo:removed',{unit:u,kind,index});
   toast('Photo removed');
 }
-async function loadBackgroundRemoval(){
-  if(!bgRemovalModulePromise)bgRemovalModulePromise=import('https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.7.0/+esm');
-  return bgRemovalModulePromise;
-}
-async function blobToDrawable(blob){
-  if('createImageBitmap' in window)return await createImageBitmap(blob);
-  const url=URL.createObjectURL(blob);
-  try{
-    return await new Promise((resolve,reject)=>{
-      const img=new Image();
-      img.onload=()=>resolve(img);
-      img.onerror=reject;
-      img.src=url;
-    });
-  }finally{
-    setTimeout(()=>URL.revokeObjectURL(url),1000);
-  }
-}
-async function blueCompositeBlob(transparentBlob){
-  const drawable=await blobToDrawable(transparentBlob);
-  const width=drawable.width||drawable.naturalWidth;
-  const height=drawable.height||drawable.naturalHeight;
-  const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;
-  const ctx=canvas.getContext('2d');ctx.fillStyle=PLACEHOLDER_BLUE;ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(drawable,0,0);
-  return await new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(new Error('Could not create listing image')),'image/jpeg',0.94));
-}
 async function handleFrontPhoto(file){
-  const u=state.units[unitIndex],status=document.getElementById('frontStatus');
-  status.textContent='Processing…';status.className='photo-status work';
-  const originalUrl=URL.createObjectURL(file);
-  try{
-    const mod=await loadBackgroundRemoval(),removeBackground=mod.default||mod.removeBackground;
-    if(typeof removeBackground!=='function')throw new Error('Background remover did not load');
-    const transparent=await removeBackground(file);
-    const blue=await blueCompositeBlob(transparent);
-    setPhoto(u.unitId,'front',{originalUrl,processedUrl:URL.createObjectURL(blue)});
-    u.photos.front=true;save({reason:'photo-change'});renderPhotoStatus();renderPhotoPreviews();
-    await window.premierRuntime?.emitAsync('photo:changed',{unit:u,kind:'front',file});
-  }catch(err){
-    console.warn('Main photo processing failed',err);
-    URL.revokeObjectURL(originalUrl);u.photos.front=false;save();renderPhotoStatus();
-    toast('Background removal failed — try again while online');
-  }
+  return handleSimplePhoto('front',file);
 }
 async function handleSimplePhoto(kind,file){
   const u=state.units[unitIndex];

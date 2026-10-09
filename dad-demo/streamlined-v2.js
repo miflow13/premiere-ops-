@@ -271,7 +271,7 @@ async function syncOneProduct(g){
   const data=listingData(g),first=state.units[g.indexes[0]];
   let imageUrls=[];
   const hasLocalPhotos=Boolean(
-    (typeof getPhoto==='function'&&getPhoto(first.unitId,'front')?.processedUrl) ||
+    (typeof getPhoto==='function'&&listingPhotoUrl(getPhoto(first.unitId,'front'))) ||
     (typeof asRecords==='function'&&asRecords(first.unitId,'gallery').length)
   );
   if(typeof premierCollectShipmentImages==='function'){
@@ -463,7 +463,7 @@ async function syncShipmentToWoo(){
   }).length;
   const imageReady=gs.filter(g=>{
     const data=listingData(g),first=state.units[g.indexes[0]];
-    return Boolean((typeof getPhoto==='function'&&getPhoto(first.unitId,'front')?.processedUrl)||data.image_url);
+    return Boolean((typeof getPhoto==='function'&&listingPhotoUrl(getPhoto(first.unitId,'front')))||data.image_url);
   }).length;
   const preflight=[
     `${gs.length} product${gs.length===1?'':'s'}`,

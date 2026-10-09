@@ -150,8 +150,7 @@ function vfImageUrlsForGroup(group){
     .filter(candidate=>candidate?.url&&candidate.auto_select===true)
     .map(candidate=>candidate.url);
   return vfUniqueUrls([
-    uploaded?.processedUrl,
-    uploaded?.originalUrl,
+    listingPhotoUrl(uploaded),
     data?.selected_image,
     data?.image_url,
     enrichment.selected_image,

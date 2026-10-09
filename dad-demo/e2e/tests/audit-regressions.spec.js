@@ -415,7 +415,6 @@ test('work that never reached shared storage can still be reopened from History'
 // The photo step auto-advances between units, so pin the unit explicitly and
 // wait for that unit's own flag rather than whatever unitIndex points at.
 async function uploadMainPhoto(page,index=0){
-  await page.evaluate(()=>{bgRemovalModulePromise=Promise.resolve({default:async blob=>blob,removeBackground:async blob=>blob});});
   await page.evaluate(i=>{unitIndex=i;renderUnit();},index);
   await page.waitForFunction(i=>document.getElementById('unitId')?.textContent===state.units[i].unitId,index);
   await page.locator('#frontPhoto').setInputFiles({name:`unit-${index+1}.png`,mimeType:'image/png',buffer:PIXEL_PNG});
@@ -521,5 +520,45 @@ test('Dad is told when photos do not attach, and the shipment still completes',a
   expect(backend.products.get('WRT518SZFM').images).toEqual([]);
   await expect(page.locator('#toast')).toContainText("photos didn't attach for WRT518SZFM");
   await expect(page.locator('#toast')).toContainText('Website Inventory');
+  await context.close();
+});
+
+test('a main photo is used exactly as taken: one preview, no showroom copy, and that photo is published',async({browser})=>{
+  const backend=new MockPremierBackend();
+  const context=await browser.newContext();
+  await installMockRoutes(context,backend);
+  const page=await context.newPage();
+  await waitForApp(page);
+  await startShipmentFromDashboard(page);
+  await page.waitForFunction(()=>state?.enrichment?.WRT518SZFM?.status==='found'&&researchRunning===false);
+  await page.evaluate(()=>show('photos'));
+  // No background-removal stub: the real flow must not need one.
+  await page.locator('#frontPhoto').setInputFiles({name:'dad-dishwasher.png',mimeType:'image/png',buffer:PIXEL_PNG});
+  await page.waitForFunction(()=>Boolean(state?.units?.[0]?.photos?.front));
+
+  await expect(page.locator('#frontPreview img')).toHaveCount(1);
+  await expect(page.locator('#frontPreview')).not.toContainText(/showroom/i);
+  const record=await page.evaluate(()=>{const r=getPhoto(state.units[0].unitId,'front');return {original:r.originalUrl,processed:r.processedUrl||'',listing:listingPhotoUrl(r)};});
+  expect(record.processed).toBe('');
+  expect(record.listing).toBe(record.original);
+
+  await markReadyToSync(page);
+  page.on('dialog',dialog=>dialog.accept());
+  await page.locator('#gdContinue').click();
+  await expect(page.locator('#history')).toHaveClass(/active/,{timeout:20000});
+  expect(backend.imageImports).toHaveLength(1);
+  expect(backend.attachCalls[0].images[0]).toMatch(/^https:\/\/images\.test\/media\/[0-9a-f]{32}\.jpg$/);
+  await context.close();
+});
+
+test('an older saved photo with a showroom copy publishes the original instead',async({browser})=>{
+  const backend=new MockPremierBackend();
+  const context=await browser.newContext();
+  await installMockRoutes(context,backend);
+  const page=await context.newPage();
+  await waitForApp(page);
+  expect(await page.evaluate(()=>listingPhotoUrl({originalUrl:'blob:original',processedUrl:'blob:showroom'}))).toBe('blob:original');
+  expect(await page.evaluate(()=>listingPhotoUrl({processedUrl:'blob:showroom-only'}))).toBe('blob:showroom-only');
+  expect(await page.evaluate(()=>listingPhotoUrl(null))).toBe('');
   await context.close();
 });

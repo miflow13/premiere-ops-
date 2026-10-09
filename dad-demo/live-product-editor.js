@@ -242,23 +242,9 @@ async function premierUploadImageBlob(blob,filename='product-photo.jpg'){
 }
 window.premierUploadImageBlob=premierUploadImageBlob;
 
-async function lpeProcessPhotoForUpload(file,mode='original'){
-  if(mode!=='cutout')return {blob:file,filename:file.name||'product-photo.jpg',processed:false};
-  if(typeof loadBackgroundRemoval!=='function'||typeof blueCompositeBlob!=='function'){
-    throw new Error('Background removal is still loading. Refresh and try again.');
-  }
-  const mod=await loadBackgroundRemoval();
-  const removeBackground=mod?.default||mod?.removeBackground;
-  if(typeof removeBackground!=='function')throw new Error('Background remover could not load.');
-  const transparent=await removeBackground(file);
-  const showroom=await blueCompositeBlob(transparent);
-  const base=String(file.name||'product-photo').replace(/\.[^.]+$/,'').replace(/[^a-z0-9_-]+/gi,'-');
-  return {blob:showroom,filename:`${base||'product-photo'}-showroom.jpg`,processed:true};
-}
-
 // Publish photos taken on every physical unit of a model, not only the first
-// one: the first unit's showroom image leads, then the other units' showroom
-// images, then gallery photos, up to WooCommerce's practical limit of 8.
+// one: the first unit's main photo leads, then the other units' main photos,
+// then gallery photos, up to WooCommerce's practical limit of 8.
 // Uploads are cached per unit so a retried sync never re-uploads.
 const PREMIER_MAX_LISTING_IMAGES=8;
 async function premierCollectShipmentImages(g,data,first){
@@ -273,16 +259,17 @@ async function premierCollectShipmentImages(g,data,first){
   const push=url=>{if(url&&!urls.includes(url)&&urls.length<PREMIER_MAX_LISTING_IMAGES)urls.push(url);};
   let anyMain=false;
 
-  // Main (showroom) photos, first unit first.
+  // Main photos, first unit first.
   for(const unit of units){
     const main=typeof getPhoto==='function'?getPhoto(unit.unitId,'front'):null;
-    if(!main?.processedUrl)continue;
+    const mainUrl=listingPhotoUrl(main);
+    if(!mainUrl)continue;
     anyMain=true;
     const uc=unitCache(unit);
     if(!uc.main){
       if(unit.unitId===first?.unitId&&cache.main)uc.main=cache.main;
       else{
-        const blob=await fetch(main.processedUrl).then(r=>r.blob());
+        const blob=await fetch(mainUrl).then(r=>r.blob());
         const uploaded=await premierUploadImageBlob(blob,`${g.model}-${unit.unitId}-main.jpg`);
         uc.main=uploaded.url;
         if(unit.unitId===first?.unitId)cache.main=uploaded.url;
@@ -363,14 +350,13 @@ function lpeEditorMarkup(product){
       </div>
       <section class="lpe-photos">
         <div class="lpe-section-head">
-          <div><strong>Website photos</strong><small>Add, remove, reorder, or turn a real appliance photo into the same Premier showroom image used during intake.</small></div>
+          <div><strong>Website photos</strong><small>Add, remove, or reorder the photos on this listing.</small></div>
           <div class="lpe-photo-buttons">
             <button type="button" class="btn secondary compact lpe-search-photo">${draft.images.length?'🔄 Find Replacement':'🔎 Search Photo'}</button>
             <label class="btn secondary compact lpe-upload-photo ${canWrite?'':'disabled'}">＋ Add Photo<input type="file" class="lpe-photo-input" data-mode="original" accept="image/jpeg,image/png,image/webp" hidden ${canWrite?'':'disabled'}></label>
-            <label class="btn secondary compact lpe-upload-photo lpe-cutout ${canWrite?'':'disabled'}">✂ Remove Background<input type="file" class="lpe-photo-input" data-mode="cutout" accept="image/jpeg,image/png,image/webp" hidden ${canWrite?'':'disabled'}></label>
           </div>
         </div>
-        <div class="lpe-photo-help">Search Photo uses the exact model / SKU and only updates the image you choose. Remove Background uses a photo you upload and builds Premier's showroom image.</div>
+        <div class="lpe-photo-help">Search Photo uses the exact model / SKU and only updates the image you choose. Add Photo uses your photo exactly as taken.</div>
         <div class="lpe-photo-grid">${draft.images.length?draft.images.map(lpeImageMarkup).join(''):'<div class="lpe-no-photos">No website photos yet.</div>'}</div>
         ${lpePhotoSearchMarkup(product,canWrite)}
       </section>
@@ -466,15 +452,13 @@ function lpeWireEditor(row,product){
   });
   editor.querySelectorAll('.lpe-photo-input').forEach(input=>input.addEventListener('change',async event=>{
     const file=event.target.files?.[0];if(!file)return;
-    const mode=event.target.dataset.mode||'original',label=event.target.closest('label');
+    const label=event.target.closest('label'),filename=file.name||`${product.sku||product.id}-photo.jpg`;
     label.classList.add('disabled');
-    status.textContent=mode==='cutout'?'Removing background and building showroom image…':'Preparing and uploading photo…';
+    status.textContent='Uploading photo…';
     try{
-      const prepared=await lpeProcessPhotoForUpload(file,mode);
-      status.textContent=prepared.processed?'Uploading showroom image…':'Uploading photo…';
-      const uploaded=await premierUploadImageBlob(prepared.blob,prepared.filename||`${product.sku||product.id}-photo.jpg`);
-      draft.images.push({id:null,src:uploaded.url,name:prepared.filename||file.name||'',alt:''});draft.dirty=true;
-      draft.status=prepared.processed?'Showroom photo ready. Click Update Listing to publish it.':'Photo added. Click Update Listing to publish it.';
+      const uploaded=await premierUploadImageBlob(file,filename);
+      draft.images.push({id:null,src:uploaded.url,name:filename,alt:''});draft.dirty=true;
+      draft.status='Photo added. Click Update Listing to publish it.';
       status.textContent=draft.status;
       lpeOpenEditors.add(productId);
       renderInventoryBrowser();

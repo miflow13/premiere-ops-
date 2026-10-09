@@ -186,7 +186,7 @@ renderCatalog=function(){
   const completed=gs.filter(g=>['found','review','not_found','error'].includes(state.enrichment?.[g.model]?.status)).length;
   document.getElementById('catalogProgress').textContent=`${completed} of ${gs.length} researched`;
   gs.forEach(g=>{
-    const data=listingData(g),e=state.enrichment?.[g.model]||{},first=state.units[g.indexes[0]],uploaded=getPhoto(first.unitId,'front'),hero=uploaded?.processedUrl||data.image_url||'',groupspec=richerSpecGroups(data),card=document.createElement('article');
+    const data=listingData(g),e=state.enrichment?.[g.model]||{},first=state.units[g.indexes[0]],uploaded=getPhoto(first.unitId,'front'),hero=listingPhotoUrl(uploaded)||data.image_url||'',groupspec=richerSpecGroups(data),card=document.createElement('article');
     card.className='catalog-card pd-detail-card';
     const badge=e.identity_conflict?'Needs review · brand/title conflict':e.status==='found'?'Verified match':e.status==='searching'?'Searching…':e.status==='review'?'Needs review':e.status==='error'?'Lookup error':e.status==='not_found'?'Not found':'Waiting';
     const identityNote=e.identity_conflict?'<div class="pd-identity-warning"><strong>Check product identity</strong><span>The sources disagree on the brand or product title. Confirm this exact model before continuing.</span></div>':'';
