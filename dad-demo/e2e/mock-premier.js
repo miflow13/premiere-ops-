@@ -60,6 +60,8 @@ class MockPremierBackend{
     this.revision=0;
     this.productId=1000;
     this.wooCalls=[];
+    this.attachCalls=[];
+    this.attachImagesError='';
     this.productUpdateCalls=[];
     this.imageImports=[];
     this.imageCounter=0;
@@ -208,20 +210,35 @@ class MockPremierBackend{
       if(body.action==='repair_categories'){
         return json(route,200,{live:true,action:'repair_categories',checked:this.products.size,managed:0,moved:0,unchanged:0,errors:[],category:{id:1,name:'New Appliances',slug:'new-appliances'}});
       }
+      if(body.action==='attach_images'){
+        // Mirrors api/woo.py: fill a listing that has no photos, never replace.
+        this.attachCalls.push(structuredClone(body));
+        const target=[...this.products.values()].find(item=>item.id===Number(body.product_id));
+        if(!target)return json(route,404,{error:'Listing not found.'});
+        if(this.attachImagesError)return json(route,502,{error:`WooCommerce could not add the photos. ${this.attachImagesError}`});
+        if(!body.check_only&&!target.images?.length&&body.images?.length){
+          target.images=[...body.images];
+          target.date_modified=this.nextRevision();
+        }
+        const count=target.images?.length||0;
+        return json(route,200,{live:true,action:'attach_images',id:target.id,sku:target.sku,pending:false,attached:body.check_only?0:count,image_count:count});
+      }
       const sku=String(body.model||'').toUpperCase();
       this.wooCalls.push(structuredClone(body));
       if(this.wooDelayMs>0)await new Promise(resolve=>setTimeout(resolve,this.wooDelayMs));
+      const imageUrls=[body.image_url,...(body.images||[])].filter((src,index,all)=>/^https?:\/\//.test(String(src||''))&&all.indexOf(src)===index).slice(0,8);
       let product=this.products.get(sku);
       if(product){
+        const pendingImages=product.images?.length?[]:imageUrls;
         // Existing SKU: additive, idempotent restock. Nothing else changes.
         const token=String(body.sync_token||'');
         if(token&&product.sync_token===token){
-          return json(route,200,{...productView(product),live:true,action:'already-synced',added_quantity:0,previous_stock_quantity:product.stock_quantity});
+          return json(route,200,{...productView(product),live:true,action:'already-synced',added_quantity:0,previous_stock_quantity:product.stock_quantity,pending_images:pendingImages});
         }
         const previous=Number(product.stock_quantity)||0;
         product={...product,stock_quantity:previous+(Number(body.quantity)||0),status:product.status==='draft'?'publish':product.status,sync_token:token||product.sync_token||'',date_modified:this.nextRevision()};
         this.products.set(sku,product);
-        return json(route,200,{...productView(product),live:true,action:'restocked',previous_stock_quantity:previous,added_quantity:Number(body.quantity)||0});
+        return json(route,200,{...productView(product),live:true,action:'restocked',previous_stock_quantity:previous,added_quantity:Number(body.quantity)||0,pending_images:pendingImages});
       }
       product={id:++this.productId,sku,date_created:'2026-09-18T12:00:00',sync_token:String(body.sync_token||'')};
       product={
@@ -232,7 +249,8 @@ class MockPremierBackend{
         regular_price:body.regular_price??'',
         sale_price:body.sale_price??'',
         status:'publish',
-        images:(body.images||[]).filter(Boolean),
+        // Created without photos; the client attaches them with action=attach_images.
+        images:[],
         stock_quantity:Number(body.quantity)||1,
         condition:'new',
         brand:String(body.brand||'').trim(),
@@ -245,7 +263,7 @@ class MockPremierBackend{
         permalink:`https://store.test/product/${sku.toLowerCase()}`
       };
       this.products.set(sku,product);
-      return json(route,200,{...productView(product),live:true,created:true,action:'created',added_quantity:Number(body.quantity)||1,previous_stock_quantity:null});
+      return json(route,200,{...productView(product),live:true,created:true,action:'created',added_quantity:Number(body.quantity)||1,previous_stock_quantity:null,pending_images:imageUrls});
     }
 
     if(url.pathname==='/api/products'&&method==='GET'){

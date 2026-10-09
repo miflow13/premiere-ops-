@@ -479,3 +479,47 @@ test('photos from every physical unit are published, not only the first',async({
   expect(new Set(backend.wooCalls[0].images).size).toBe(2);
   await context.close();
 });
+
+async function publishOneUnitWithPhoto(page){
+  await waitForApp(page);
+  await startShipmentFromDashboard(page);
+  await page.waitForFunction(()=>state?.enrichment?.WRT518SZFM?.status==='found'&&researchRunning===false);
+  await page.evaluate(()=>show('photos'));
+  await uploadMainPhoto(page,0);
+  await markReadyToSync(page);
+  page.on('dialog',dialog=>dialog.accept());
+  await page.locator('#gdContinue').click();
+  await expect(page.locator('#history')).toHaveClass(/active/,{timeout:20000});
+}
+
+test('a new listing is created first and its photos are attached in a second step',async({browser})=>{
+  const backend=new MockPremierBackend();
+  const context=await browser.newContext();
+  await installMockRoutes(context,backend);
+  const page=await context.newPage();
+  await publishOneUnitWithPhoto(page);
+
+  const product=backend.products.get('WRT518SZFM');
+  expect(backend.wooCalls).toHaveLength(1);
+  expect(backend.attachCalls).toHaveLength(1);
+  expect(backend.attachCalls[0].product_id).toBe(product.id);
+  expect(backend.attachCalls[0].model).toBe('WRT518SZFM');
+  expect(backend.attachCalls[0].images[0]).toMatch(/^https:\/\/images\.test\/media\/[0-9a-f]{32}\.jpg$/);
+  expect(product.images).toEqual(backend.attachCalls[0].images);
+  await expect(page.locator('#toast')).not.toContainText("photos didn't attach");
+  await context.close();
+});
+
+test('Dad is told when photos do not attach, and the shipment still completes',async({browser})=>{
+  const backend=new MockPremierBackend();
+  backend.attachImagesError='WooCommerce 400: Error getting remote image';
+  const context=await browser.newContext();
+  await installMockRoutes(context,backend);
+  const page=await context.newPage();
+  await publishOneUnitWithPhoto(page);
+
+  expect(backend.products.get('WRT518SZFM').images).toEqual([]);
+  await expect(page.locator('#toast')).toContainText("photos didn't attach for WRT518SZFM");
+  await expect(page.locator('#toast')).toContainText('Website Inventory');
+  await context.close();
+});
