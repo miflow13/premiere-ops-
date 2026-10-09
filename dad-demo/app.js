@@ -57,11 +57,16 @@ function save(meta={}){
   persistLocalState();
   window.premierRuntime?.emit('state:after-save',{state,meta:detail.meta});
 }
+let toastTimer=null;
 function toast(message){
   const t=document.getElementById('toast');
   t.textContent=message;t.classList.add('show');
-  setTimeout(()=>t.classList.remove('show'),1900);
+  // Restart the timer so an earlier toast cannot hide this one early.
+  clearTimeout(toastTimer);
+  toastTimer=setTimeout(()=>t.classList.remove('show'),1900);
 }
+// "1 appliance", "2 appliances".
+function countLabel(count,word){return `${count} ${word}${count===1?'':'s'}`;}
 function money(value){
   return value==null||value===''?'—':new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:2}).format(Number(value));
 }
@@ -189,12 +194,17 @@ function renderLanding(){
   }
   card.style.display='block';
   document.getElementById('continueName').textContent=state.shipmentName;
-  document.getElementById('continueMeta').textContent=`${state.units.length} appliances · ${groups().length} models · ${money(totalMsrp())} MSRP`;
+  document.getElementById('continueMeta').textContent=`${countLabel(state.units.length,'appliance')} · ${countLabel(groups().length,'model')} · ${money(totalMsrp())} MSRP`;
   window.premierRuntime?.emit('render:landing:after',{active:true});
 }
 function updateStats(){
-  renderLanding();
   document.getElementById('newManifest').style.display=state?.units?.length?'inline-flex':'none';
+  // Everything below (and every stats:after listener) draws Landing or the
+  // Shipment screen, and show() redraws both when they open. Skipping it while
+  // Dad is elsewhere keeps a price keystroke from rebuilding the hidden
+  // Shipment screen every time.
+  if(currentScreen!=='home'&&currentScreen!=='landing')return;
+  renderLanding();
   if(!state?.units?.length)return;
   const gs=groups();
   const found=gs.filter(g=>state.enrichment?.[g.model]?.status==='found').length;
@@ -207,7 +217,7 @@ function updateStats(){
   document.getElementById('sDrafts').textContent=drafts;
   document.getElementById('homeMsrp').textContent=money(totalMsrp());
   document.getElementById('homeShipmentName').textContent=state.shipmentName;
-  document.getElementById('homeMeta').textContent=`${state.units.length} appliances · ${gs.length} models · ${window.PREMIER_SHARED_STORAGE_CONFIGURED?'shared across signed-in devices':'saved locally'}`;
+  document.getElementById('homeMeta').textContent=`${countLabel(state.units.length,'appliance')} · ${countLabel(gs.length,'model')} · ${window.PREMIER_SHARED_STORAGE_CONFIGURED?'saved online':'saved on this device only'}`;
   const pill=document.getElementById('researchPill');
   if(researchRunning){pill.textContent=`Researching ${done}/${gs.length}${active?` · ${active} active`:''}`;pill.className='status-pill work';}
   else if(done===gs.length){pill.textContent=`${found}/${gs.length} details found`;pill.className=found?'status-pill good':'status-pill bad';}
@@ -215,9 +225,23 @@ function updateStats(){
   window.premierRuntime?.emit('stats:after',{groups:gs,found,done,active,drafts});
 }
 
+const PREMIER_XLSX_URL='https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
+let xlsxLoadPromise=null;
+// The spreadsheet reader is large and only needed when a manifest is opened.
+async function ensureXlsx(){
+  if(typeof XLSX!=='undefined')return;
+  if(!xlsxLoadPromise){
+    xlsxLoadPromise=window.premierLoadScript(PREMIER_XLSX_URL).catch(error=>{
+      xlsxLoadPromise=null;
+      throw new Error('Could not load the spreadsheet reader. Check the internet connection and try again.');
+    });
+  }
+  await xlsxLoadPromise;
+}
 async function readManifest(file){
   const ext=file.name.toLowerCase().split('.').pop();
   if(!['xlsx','xls','csv'].includes(ext))throw new Error('Please choose an Excel or CSV manifest.');
+  await ensureXlsx();
   const buffer=await file.arrayBuffer();
   const workbook=XLSX.read(buffer,{type:'array',cellDates:false});
   if(!workbook.SheetNames.length)throw new Error('This workbook has no worksheets.');
@@ -321,8 +345,14 @@ function renderReview(){
 // enrichModel is owned by product-details-v3.js (assigned there). Declared here
 // so researchAllModels and the retry buttons share one binding.
 let enrichModel=null;
+// Set when research is requested while another run is still going. A run for
+// the same shipment covers it; a run for a shipment that has since been
+// replaced (e.g. a new individual item) must not swallow the request.
+let researchRerunRequested=false;
 async function researchAllModels(force=true){
-  if(!state||researchRunning)return;
+  if(!state)return;
+  if(researchRunning){researchRerunRequested=true;return;}
+  researchRerunRequested=false;
   researchRunning=true;updateStats();
   // Assign the shipment id now so the comparison below is stable even if the
   // first save happens inside the loop.
@@ -354,6 +384,10 @@ async function researchAllModels(force=true){
     // import and disables Close & Complete.
     researchRunning=false;
     updateStats();
+    if(researchRerunRequested){
+      researchRerunRequested=false;
+      if(!sameShipment()&&state?.units?.length)setTimeout(()=>researchAllModels(false),0);
+    }
   }
   if(!completed)return;
   if(currentScreen==='catalog')renderCatalog();
@@ -494,7 +528,12 @@ async function handleSimplePhoto(kind,file){
   u.photos[kind]=true;save({reason:'photo-change'});renderPhotoStatus();renderPhotoPreviews();
   await window.premierRuntime?.emitAsync('photo:changed',{unit:u,kind,file});
 }
-document.getElementById('frontPhoto').onchange=e=>{const f=e.target.files[0];if(f)handleFrontPhoto(f);};
+// Two inputs feed the main photo: the library picker and a camera-only input
+// (`capture` would otherwise hide the photo library on phones). Clearing the
+// value lets the same picture be chosen again after a retry.
+for(const id of ['frontPhoto','frontPhotoCamera']){
+  document.getElementById(id).onchange=e=>{const f=e.target.files[0];e.target.value='';if(f)handleFrontPhoto(f);};
+}
 document.getElementById('tagPhoto').onchange=e=>{const f=e.target.files[0];if(f)handleSimplePhoto('tag',f);};
 document.getElementById('damagePhoto').onchange=e=>{const f=e.target.files[0];if(f)handleSimplePhoto('damage',f);};
 document.getElementById('prevUnit').onclick=()=>{if(unitIndex>0){unitIndex--;renderUnit();}};

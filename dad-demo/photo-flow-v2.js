@@ -41,10 +41,8 @@ function pfEnsureLayout(){
     progress.className='card pf-progress';
   }
 
-  const skip=document.getElementById('sfPhotoSkip');
-  const anchor=skip||head;
-  if(anchor&&progress.previousElementSibling!==anchor){
-    anchor.insertAdjacentElement('afterend',progress);
+  if(head&&progress.previousElementSibling!==head){
+    head.insertAdjacentElement('afterend',progress);
   }
 
   const main=document.getElementById('frontPhoto')?.closest('.photo-task');
@@ -58,7 +56,7 @@ function pfEnsureLayout(){
       choice=document.createElement('div');
       choice.id='pfMainChoice';
       choice.className='pf-main-choice';
-      const upload=main.querySelector('label[for="frontPhoto"]');
+      const upload=main.querySelector('.pf-photo-buttons');
       if(upload)upload.insertAdjacentElement('beforebegin',choice);
       else main.appendChild(choice);
     }
@@ -119,7 +117,17 @@ function pfRefreshPhotoUi(){
   if(main){
     const title=main.querySelector('.photo-task-title');
     const sub=main.querySelector('.photo-task-sub');
-    const label=main.querySelector('label[for="frontPhoto"]');
+    // Main photo buttons: camera and photo library (see index.html).
+    const camera=main.querySelector('label[for="frontPhotoCamera"]');
+    const library=main.querySelector('label[for="frontPhoto"]');
+    const setButtons=(cameraText,libraryText,primary)=>{
+      for(const [label,text] of [[camera,cameraText],[library,libraryText]]){
+        if(!label)continue;
+        label.textContent=text;
+        label.classList.toggle('primary',primary);
+        label.classList.toggle('secondary',!primary);
+      }
+    };
     const status=document.getElementById('frontStatus');
     const choice=document.getElementById('pfMainChoice');
 
@@ -128,11 +136,7 @@ function pfRefreshPhotoUi(){
     if(uploaded){
       if(sub)sub.textContent='Your real appliance photo will be used for this unit.';
       if(status){status.textContent='✓ Real photo';status.className='photo-status done';}
-      if(label){
-        label.textContent='📸 Replace Real Photo';
-        label.classList.remove('primary');
-        label.classList.add('secondary');
-      }
+      setButtons('📷 Take New Photo','🖼 Choose Different Photo',false);
       if(choice){
         choice.innerHTML=stock
           ?'<div class="pf-choice-status good"><span>✓</span><div><strong>Real photo selected</strong><small>A verified stock photo is also available.</small></div></div><button class="btn secondary compact" id="pfUseStock">Use Stock Photo Instead</button>'
@@ -145,24 +149,16 @@ function pfRefreshPhotoUi(){
     }else if(stock){
       if(sub)sub.textContent='No upload needed — the verified exact-model stock photo is already ready.';
       if(status){status.textContent='✓ Stock photo';status.className='photo-status done';}
-      if(label){
-        label.textContent='📸 Replace with Real Photo';
-        label.classList.remove('primary');
-        label.classList.add('secondary');
-      }
+      setButtons('📷 Take Real Photo','🖼 Choose from Photos',false);
       if(choice){
         choice.innerHTML='<div class="pf-choice-status good"><span>✓</span><div><strong>Using verified stock photo</strong><small>Premier Intake will use it automatically. Only replace it if the real unit should be shown.</small></div></div>';
       }
     }else{
       if(sub)sub.textContent='No verified stock image was found. Add one real appliance photo to continue.';
       if(status){status.textContent='Photo needed';status.className='photo-status';}
-      if(label){
-        label.textContent='📸 Take / Choose Main Photo';
-        label.classList.remove('secondary');
-        label.classList.add('primary');
-      }
+      setButtons('📷 Take Photo','🖼 Choose from Photos',true);
       if(choice){
-        choice.innerHTML='<div class="pf-choice-status needs"><span>!</span><div><strong>Listing photo needed</strong><small>Take a photo or choose one from this device.</small></div></div>';
+        choice.innerHTML='<div class="pf-choice-status needs"><span>!</span><div><strong>Listing photo needed</strong><small>Take a new photo, or choose one already on this phone.</small></div></div>';
       }
     }
   }
@@ -252,7 +248,7 @@ pfCss.textContent=`
 #photos .pf-progress{margin-bottom:12px;padding:14px 15px}
 .pf-progress-top{display:flex;justify-content:space-between;gap:14px;align-items:center}
 .pf-progress-top strong{display:block;color:var(--navy);font-size:17px;margin-top:2px}
-.pf-progress-top span{display:block;color:var(--muted);font-size:10px;margin-top:3px}
+.pf-progress-top span{display:block;color:var(--muted);font-size:12px;margin-top:3px}
 .pf-progress-track{height:7px;background:#e7edf1;border-radius:999px;overflow:hidden;margin-top:11px}
 .pf-progress-track span{display:block;height:100%;background:var(--navy);border-radius:inherit;transition:width .2s ease}
 #photos .pf-main-task{border:2px solid rgba(23,50,77,.12);padding:17px}
@@ -263,30 +259,34 @@ pfCss.textContent=`
 .pf-choice-status.good{background:#f0f8f2;border-color:#c9e4d0}.pf-choice-status.good>span{background:#d9efdf;color:#28703b}
 .pf-choice-status.needs{background:#fff8ec;border-color:#f0dcb8}.pf-choice-status.needs>span{background:#f8e4bc;color:#825714}
 .pf-choice-status strong{display:block;font-size:12px;color:var(--navy)}
-.pf-choice-status small{display:block;color:var(--muted);font-size:9px;line-height:1.4;margin-top:2px}
+.pf-choice-status small{display:block;color:var(--muted);font-size:12px;line-height:1.4;margin-top:2px}
 #photos .pf-optional{padding:0!important;margin-top:12px;overflow:hidden}
 .pf-optional>summary{list-style:none;display:flex;justify-content:space-between;align-items:center;gap:12px;padding:15px 16px;cursor:pointer;user-select:none}
 .pf-optional>summary::-webkit-details-marker{display:none}
 .pf-optional>summary strong{display:block;color:var(--navy);font-size:13px}
-.pf-optional>summary span{display:block;color:var(--muted);font-size:9px;margin-top:3px}
+.pf-optional>summary span{display:block;color:var(--muted);font-size:12px;margin-top:3px}
 .pf-optional>summary>b{font-size:20px;color:var(--muted)}
 .pf-optional-body{border-top:1px solid var(--line);padding:10px}
 #photos .pf-secondary-task{margin:0!important;border:0!important;box-shadow:none!important;padding:12px!important;background:#fafbfc!important}
 #photos .pf-secondary-task+.pf-secondary-task{border-top:1px solid var(--line)!important}
 #photos .pf-secondary-task .photo-task-title{font-size:13px}
-#photos .sf-photo-skip{padding:10px 12px;margin-bottom:10px;background:#fafbfc}
+#photos .sf-photo-skip{padding:10px 12px;margin:12px 0 10px;background:#fafbfc}
 #photos .sf-photo-skip .eyebrow{display:none}
 #photos .sf-photo-skip strong{font-size:12px}
-#photos .sf-photo-skip p{font-size:9px}
-#photos .sf-photo-skip .btn{min-width:auto;padding:8px 11px;font-size:9px}
-#photos .unit-nav{position:sticky;bottom:0;z-index:5;margin:14px -2px 0;padding:11px 2px max(5px,env(safe-area-inset-bottom));background:rgba(244,246,248,.95);backdrop-filter:blur(10px)}
+#photos .sf-photo-skip p{font-size:12px}
+#photos .sf-photo-skip .btn{min-width:auto;padding:8px 11px;font-size:12px}
+#photos .unit-nav{position:sticky;bottom:var(--premier-nav-space,0px);z-index:5;margin:14px -2px 0;padding:11px 2px max(5px,env(safe-area-inset-bottom));background:rgba(244,246,248,.95);backdrop-filter:blur(10px)}
 #photos #nextUnit:disabled{opacity:.55;cursor:not-allowed}
+#photos .pf-photo-buttons{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#photos .pf-photo-buttons .btn{width:100%;min-height:52px;font-size:15px}
+#photos .unit-id{display:none}
 @media(max-width:760px){
   .pf-progress-top{align-items:flex-start}
   #photos .pf-main-task{padding:14px}
   #photos .photo-compare{grid-template-columns:1fr!important}
   #photos .unit-nav{gap:8px}
   #photos .unit-nav .btn{min-height:48px}
+  #photos .pf-photo-buttons{grid-template-columns:1fr}
   #photos #prevUnit{flex:0 0 auto;padding-inline:13px}
   #photos #nextUnit{flex:1}
 }

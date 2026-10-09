@@ -26,6 +26,28 @@ function researchIsActive(g){
   const started=Date.parse(entry.researchStartedAt||'');
   return Number.isFinite(started)&&Date.now()-started<RESEARCH_ACTIVE_WINDOW_MS;
 }
+// A saved "searching" entry counts as active for RESEARCH_ACTIVE_WINDOW_MS so
+// another device's lookup is not interrupted. When nothing is running here,
+// re-render once that window ends; otherwise the main button stays disabled as
+// "Researching…" until Dad happens to navigate away and back.
+let researchWindowTimer=null;
+function scheduleResearchWindowRefresh(){
+  clearTimeout(researchWindowTimer);
+  researchWindowTimer=null;
+  if(!state?.units?.length||researchRunning)return;
+  let soonest=Infinity;
+  for(const g of groups()){
+    const entry=state.enrichment?.[g.model];
+    if(entry?.status!=='searching')continue;
+    const started=Date.parse(entry.researchStartedAt||'');
+    if(Number.isFinite(started))soonest=Math.min(soonest,started+RESEARCH_ACTIVE_WINDOW_MS-Date.now());
+  }
+  if(!Number.isFinite(soonest)||soonest<=0)return;
+  researchWindowTimer=setTimeout(()=>{
+    researchWindowTimer=null;
+    if(state?.units?.length&&typeof renderGuidedDashboard==='function')renderGuidedDashboard();
+  },soonest+250);
+}
 function modelNeedsFix(g){
   const entry=state.enrichment?.[g.model];
   const status=entry?.status;
@@ -174,12 +196,20 @@ function renderPricingList(){
 
 function ensurePhotoSkip(){
   const screen=document.getElementById('photos'),head=screen?.querySelector('.head');if(!screen||!head)return;
+  // Skipping is the less common choice, so it sits below the photo task
+  // instead of above it.
   let card=document.getElementById('sfPhotoSkip');
-  if(!card){card=document.createElement('div');card.id='sfPhotoSkip';card.className='card sf-photo-skip';head.insertAdjacentElement('afterend',card);}
+  if(!card){
+    card=document.createElement('div');card.id='sfPhotoSkip';card.className='card sf-photo-skip';
+    const nav=screen.querySelector('.unit-nav');
+    if(nav)nav.insertAdjacentElement('beforebegin',card);else screen.appendChild(card);
+  }
   const w=streamlinedWorkflow();
-  card.innerHTML=w.photosSkipped?`<div><div class="eyebrow">Photos skipped</div><strong>✓ This shipment can continue without photo work</strong><p>You can still come back and add photos later.</p></div><button class="btn secondary" id="sfUndoSkip">Add Photos Instead</button>`:`<div><div class="eyebrow">Optional step</div><strong>Photos are not required to finish the shipment</strong><p>Verified stock photos can be used automatically. Model/serial tag photos are optional too.</p></div><button class="btn secondary" id="sfSkipPhotos">Skip All Photos</button>`;
-  card.querySelector('#sfSkipPhotos')?.addEventListener('click',()=>{w.photosSkipped=true;save();toast('Photo step skipped');show('home');});
-  card.querySelector('#sfUndoSkip')?.addEventListener('click',()=>{w.photosSkipped=false;save();ensurePhotoSkip();renderPhotoStatus();});
+  card.innerHTML=w.photosSkipped?`<div><div class="eyebrow">Photos skipped</div><strong>✓ This shipment can continue without photo work</strong><p>You can still come back and add photos later.</p></div><button class="btn secondary" id="sfUndoSkip">Add Photos Instead</button>`:`<div><div class="eyebrow">Optional step</div><strong>No photos for this shipment?</strong><p>You can finish without photos. Verified stock photos are used where there is one.</p></div><button class="btn secondary" id="sfSkipPhotos">Skip All Photos</button>`;
+  // Read the workflow at click time: a background refresh can replace `state`
+  // after this card is drawn, and a captured copy would be a stale object.
+  card.querySelector('#sfSkipPhotos')?.addEventListener('click',()=>{const current=streamlinedWorkflow();if(!current)return;current.photosSkipped=true;save();toast('Photo step skipped');show('home');});
+  card.querySelector('#sfUndoSkip')?.addEventListener('click',()=>{const current=streamlinedWorkflow();if(!current)return;current.photosSkipped=false;save();ensurePhotoSkip();renderPhotoStatus();});
   const tag=document.getElementById('tagPhoto')?.closest('.photo-task');if(tag){const sub=tag.querySelector('.photo-task-sub');if(sub)sub.textContent='Optional. Add it when you want the physical serial/model tag saved with the unit.';}
 }
 
@@ -329,6 +359,16 @@ async function flushCompletedShipment(reason){
     return false;
   }
 }
+// Sync checks report short codes; Dad sees a sentence instead.
+const SYNC_REASON_TEXT={
+  'missing':'not found on the website',
+  'duplicate-sku':'listed more than once on the website',
+  'quantity-mismatch':'the website quantity does not match',
+  'not-published':'on the website but not live yet',
+  'sync-error':'could not be saved to the website',
+  'not verified':'could not be checked'
+};
+function syncReasonText(reason){return SYNC_REASON_TEXT[reason]||String(reason||'could not be checked');}
 async function closeManifestComplete(){
   if(!state?.units?.length||shipmentIsComplete())return;
   if(shipmentSyncInFlight){
@@ -336,7 +376,7 @@ async function closeManifestComplete(){
     return;
   }
   if(researchRunning){
-    toast('Product research is still running. Close the manifest once the current lookup finishes.');
+    toast('Still looking up products. Try again when that finishes.');
     return;
   }
   const c=guidedCounts(),remaining=[];
@@ -345,8 +385,8 @@ async function closeManifestComplete(){
   if(c&&!c.workflow.reviewed)remaining.push('shipment review not approved');
   if(c&&c.priced<c.gs.length)remaining.push((c.gs.length-c.priced)+' model'+(c.gs.length-c.priced===1?'':'s')+' without Premier price');
   if(c&&!c.workflow.photosSkipped&&c.photoReady<state.units.length)remaining.push((state.units.length-c.photoReady)+' unit'+(state.units.length-c.photoReady===1?'':'s')+' without listing image');
-  const detail=remaining.length?'\n\nRemaining work that will be dismissed:\n• '+remaining.join('\n• '):'';
-  if(!confirm('Close and complete this manifest?\n\nThis will NOT sync or publish anything to WooCommerce. The shipment will be saved as a read-only completed record, and its remaining steps and dashboard attention reminders will be cleared.'+detail))return;
+  const detail=remaining.length?'\n\nUnfinished steps that will be skipped:\n• '+remaining.join('\n• '):'';
+  if(!confirm('Close this shipment without putting it on the website?\n\nNothing will be published. The shipment moves to History as a finished record and can’t be changed afterwards.'+detail))return;
 
   const w=streamlinedWorkflow(),completedAt=new Date().toISOString();
   w.completedAt=completedAt;
@@ -358,14 +398,14 @@ async function closeManifestComplete(){
   const persisted=await flushCompletedShipment('manual-complete');
   if(!persisted){
     renderGuidedDashboard();
-    toast('Manifest closed on this device · shared save will retry');
+    toast('Shipment closed. It will finish saving when the connection is back.');
     return;
   }
   if(state?.units?.length&&typeof archiveCompletedActiveShipment==='function'){
     archiveCompletedActiveShipment({navigate:false});
   }
   show('dashboard');
-  toast('Manifest closed · remaining reminders cleared');
+  toast('Shipment closed and moved to History');
   if(typeof loadOperationsDashboard==='function')setTimeout(()=>loadOperationsDashboard(true),0);
 }
 window.closeManifestComplete=closeManifestComplete;
@@ -391,7 +431,7 @@ async function syncShipmentToWoo(){
     `${descriptionReady}/${gs.length} descriptions ready`,
     `${imageReady}/${gs.length} main images ready`
   ].join(' · ');
-  if(!confirm(`Finish and publish this shipment to WooCommerce?\n\n${preflight}\n\nAfter a successful sync, this shipment is closed and saved as documentation. Future listing edits happen in Website Inventory.`))return;
+  if(!confirm(`Put this shipment on the website?\n\n${preflight}\n\nOnce it is published, the shipment is closed and saved in History. Later changes are made in Website Inventory.`))return;
   if(shipmentSyncInFlight)return;
   shipmentSyncInFlight=true;
   try{
@@ -471,7 +511,7 @@ async function runShipmentSync(gs){
     const unique=[...new Map(failures.map(item=>[item.model,item])).values()];
     const first=unique[0],more=unique.length>1?` · +${unique.length-1} more`:'';
     const reason=first?.reason||first?.error||'not verified';
-    toast(`Website verification failed · ${first?.model||'item'}: ${reason}${more}`);
+    toast(`Some items did not reach the website correctly · ${first?.model||'item'}: ${syncReasonText(reason)}${more}. Check Website Inventory.`);
     renderGuidedDashboard();
     return;
   }
@@ -645,9 +685,9 @@ async function verifyCompletedRecordWebsite(row,button){
     if(!missing.length){
       if(otherFailures.length){
         const first=otherFailures[0];
-        toast(`Website checked · no missing SKUs, but ${otherFailures.length} listing${otherFailures.length===1?' needs':'s need'} review (${first.model}: ${first.reason})`);
+        toast(`Website checked · nothing is missing, but ${otherFailures.length} listing${otherFailures.length===1?' needs':'s need'} a look (${first.model}: ${syncReasonText(first.reason)})`);
       }else{
-        toast(`Website verified · all ${groups.length} SKUs are present with matching quantities`);
+        toast(`Website checked · all ${groups.length} models are listed with the right quantities`);
       }
       return;
     }
@@ -767,23 +807,30 @@ window.premierRuntime?.on('render:guided-dashboard:guard',({dash})=>{
   const oldStats=document.querySelector('#home .stats');if(oldStats)oldStats.classList.add('gd-old-stats');
   return false;
 });
-window.premierRuntime?.on('render:guided-dashboard:after',({next})=>{
+window.premierRuntime?.on('render:guided-dashboard:after',({dash,next})=>{
+  scheduleResearchWindowRefresh();
   const w=streamlinedWorkflow();
   const hero=document.querySelector('#guidedDashboard .gd-hero');
   const primary=hero?.querySelector('#gdContinue');
-  if(primary&&!shipmentIsComplete()){
-    const actions=document.createElement('div');
-    actions.className='sf-active-actions';
-    primary.insertAdjacentElement('beforebegin',actions);
-    actions.appendChild(primary);
+  // Closing without publishing is permanent, so it lives folded away under
+  // "More options" instead of beside the main button. Individual items never
+  // get it: closing one early locked it as a read-only record with nothing
+  // published. Save for Later or Delete (History) are the ways to step away.
+  const isItem=typeof historyEntryKind==='function'&&historyEntryKind(state)==='item';
+  if(primary&&dash&&!shipmentIsComplete()&&!isItem){
+    const more=document.createElement('details');
+    more.className='card sf-more-options';
+    more.id='sfMoreOptions';
+    more.innerHTML='<summary>More options</summary><p>Not putting this shipment on the website? Close it without publishing. It moves to History and can’t be changed afterwards.</p>';
     const close=document.createElement('button');
     close.type='button';
     close.id='sfCloseManifest';
     close.className='btn secondary';
-    close.textContent=shipmentSyncInFlight?'Syncing…':researchRunning?'Wait for Research':'Close & Complete';
+    close.textContent=shipmentSyncInFlight?'Publishing…':researchRunning?'Wait for Product Lookup':'Close Without Publishing';
     close.disabled=Boolean(researchRunning||shipmentSyncInFlight);
     close.onclick=closeManifestComplete;
-    actions.appendChild(close);
+    more.appendChild(close);
+    dash.appendChild(more);
   }
   if(next?.key==='complete-readonly'){
     const btn=document.getElementById('gdContinue');if(btn){btn.textContent='Complete Test — No Website Changes';btn.onclick=closeManifestComplete;}
@@ -815,13 +862,13 @@ window.premierRuntime?.on('route:after',({to})=>{
 
 
 const sfCss=document.createElement('style');sfCss.textContent=`
-.sf-fix-summary{margin-bottom:12px}.sf-fix-summary strong{display:block;font-size:20px;margin-top:3px}.sf-fix-summary p{margin:5px 0 0;color:var(--muted);font-size:12px}.sf-fix-actions{display:flex;gap:8px;margin-top:12px}.sf-fix-actions .btn{flex:1}.sf-price-toolbar{margin-bottom:10px}.sf-price-toolbar strong{display:block;font-size:20px;margin-top:3px}.sf-price-toolbar p{margin:4px 0 0;color:var(--muted);font-size:12px}.sf-price-list{display:grid;gap:8px}.sf-price-row{display:grid;grid-template-columns:1fr minmax(190px,260px);gap:18px;align-items:center;background:#fff;border:1px solid var(--line);border-radius:15px;padding:13px 14px}.sf-price-row.done{border-color:#b8ddc6;background:#fcfffd}.sf-price-product strong{display:block;font-size:14px;line-height:1.3}.sf-price-product span,.sf-price-product small{display:block;color:var(--muted);font-size:10px;margin-top:3px}.sf-price-row label>span{display:block;font-size:10px;font-weight:900;color:#53606d;margin-bottom:5px}.sf-price-row .money input{height:48px;font-size:18px}.sf-price-footer{position:sticky;bottom:0;display:flex;gap:9px;margin-top:14px;padding:12px 0 4px;background:rgba(244,246,248,.96);backdrop-filter:blur(8px)}.sf-price-footer .btn{flex:1}.sf-photo-skip{display:flex;align-items:center;justify-content:space-between;gap:15px;margin-bottom:13px}.sf-photo-skip strong{display:block;font-size:16px;margin-top:3px}.sf-photo-skip p{margin:4px 0 0;color:var(--muted);font-size:11px}.sf-photo-skip .btn{min-width:180px}@media(max-width:760px){.sf-price-row{grid-template-columns:1fr;gap:10px}.sf-price-footer,.sf-fix-actions,.sf-photo-skip{flex-direction:column;align-items:stretch}.sf-photo-skip .btn{min-width:0}}
+.sf-fix-summary{margin-bottom:12px}.sf-fix-summary strong{display:block;font-size:20px;margin-top:3px}.sf-fix-summary p{margin:5px 0 0;color:var(--muted);font-size:12px}.sf-fix-actions{display:flex;gap:8px;margin-top:12px}.sf-fix-actions .btn{flex:1}.sf-price-toolbar{margin-bottom:10px}.sf-price-toolbar strong{display:block;font-size:20px;margin-top:3px}.sf-price-toolbar p{margin:4px 0 0;color:var(--muted);font-size:12px}.sf-price-list{display:grid;gap:8px}.sf-price-row{display:grid;grid-template-columns:1fr minmax(190px,260px);gap:18px;align-items:center;background:#fff;border:1px solid var(--line);border-radius:15px;padding:13px 14px}.sf-price-row.done{border-color:#b8ddc6;background:#fcfffd}.sf-price-product strong{display:block;font-size:14px;line-height:1.3}.sf-price-product span,.sf-price-product small{display:block;color:var(--muted);font-size:12px;margin-top:3px}.sf-price-row label>span{display:block;font-size:12px;font-weight:900;color:#53606d;margin-bottom:5px}.sf-price-row .money input{height:48px;font-size:18px}.sf-price-footer{position:sticky;bottom:var(--premier-nav-space,0px);display:flex;gap:9px;margin-top:14px;padding:12px 0 4px;background:rgba(244,246,248,.96);backdrop-filter:blur(8px)}.sf-price-footer .btn{flex:1}.sf-photo-skip{display:flex;align-items:center;justify-content:space-between;gap:15px;margin-bottom:13px}.sf-photo-skip strong{display:block;font-size:16px;margin-top:3px}.sf-photo-skip p{margin:4px 0 0;color:var(--muted);font-size:13px}.sf-photo-skip .btn{min-width:180px}@media(max-width:760px){.sf-price-row{grid-template-columns:1fr;gap:10px}.sf-price-footer,.sf-fix-actions,.sf-photo-skip{flex-direction:column;align-items:stretch}.sf-photo-skip .btn{min-width:0}}
 `;document.head.appendChild(sfCss);
 
 ensureFixesScreen();
 if(state?.units?.length){streamlinedWorkflow();renderGuidedDashboard();}
 
 const sfCompleteCss=document.createElement('style');sfCompleteCss.textContent=`
-.sf-complete-record{align-items:center}.sf-active-actions{display:grid;gap:7px;min-width:245px}.sf-active-actions .btn{width:100%;min-width:0}.sf-complete-actions{display:flex;gap:8px;flex-wrap:wrap}.sf-complete-actions .btn{min-width:160px}.sf-complete-note{padding:16px 18px}.sf-complete-note strong{display:block;font-size:15px;margin-top:3px}.sf-complete-note p{margin:5px 0 0;color:var(--muted);font-size:11px;line-height:1.5}.sf-repair-status{margin:0 0 12px;padding:16px 18px}.sf-repair-status>strong{display:block;font-size:15px;margin:3px 0 8px}.sf-repair-status>p{margin:9px 0 0;color:var(--muted);font-size:10px}.sf-repair-errors,.sf-repair-warnings ul{margin:8px 0 0;padding:0;list-style:none;display:grid;gap:7px}.sf-repair-errors li,.sf-repair-warnings li{display:grid;gap:2px;padding:9px 10px;border-radius:10px;background:#fff6f4;border:1px solid #f1d0ca}.sf-repair-errors li strong,.sf-repair-warnings li strong{font-size:11px}.sf-repair-errors li span,.sf-repair-warnings li span{font-size:10px;color:var(--muted);line-height:1.4}.sf-repair-warnings{margin-top:12px}.sf-repair-warnings>b{font-size:10px}
+.sf-complete-record{align-items:center}.sf-more-options{margin-top:12px;padding:0!important;overflow:hidden}.sf-more-options>summary{cursor:pointer;min-height:48px;display:flex;align-items:center;padding:12px 16px;font-size:14px;font-weight:850;color:var(--muted)}.sf-more-options>p{margin:0;padding:0 16px;color:var(--muted);font-size:13px;line-height:1.5}.sf-more-options>.btn{margin:12px 16px 16px}.sf-complete-actions{display:flex;gap:8px;flex-wrap:wrap}.sf-complete-actions .btn{min-width:160px}.sf-complete-note{padding:16px 18px}.sf-complete-note strong{display:block;font-size:15px;margin-top:3px}.sf-complete-note p{margin:5px 0 0;color:var(--muted);font-size:13px;line-height:1.5}.sf-repair-status{margin:0 0 12px;padding:16px 18px}.sf-repair-status>strong{display:block;font-size:15px;margin:3px 0 8px}.sf-repair-status>p{margin:9px 0 0;color:var(--muted);font-size:12px}.sf-repair-errors,.sf-repair-warnings ul{margin:8px 0 0;padding:0;list-style:none;display:grid;gap:7px}.sf-repair-errors li,.sf-repair-warnings li{display:grid;gap:2px;padding:9px 10px;border-radius:10px;background:#fff6f4;border:1px solid #f1d0ca}.sf-repair-errors li strong,.sf-repair-warnings li strong{font-size:13px}.sf-repair-errors li span,.sf-repair-warnings li span{font-size:12px;color:var(--muted);line-height:1.4}.sf-repair-warnings{margin-top:12px}.sf-repair-warnings>b{font-size:12px}
 @media(max-width:760px){.sf-complete-actions{display:grid;grid-template-columns:1fr}.sf-complete-actions .btn{width:100%;min-width:0}}
 `;document.head.appendChild(sfCompleteCss);

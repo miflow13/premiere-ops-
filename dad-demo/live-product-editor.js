@@ -131,7 +131,7 @@ async function lpeSearchWebsitePhotos(product,button=null,status=null){
   }
 }
 async function lpeUseWebsitePhoto(product,url,status=null,button=null){
-  if(!lpeWriteReady()){toast('WooCommerce live editing must be enabled first');return;}
+  if(!lpeWriteReady()){toast('Website editing is off right now');return;}
   const draft=lpeDraft(product),productId=Number(product.id)||0;
   const src=String(url||'').trim();
   if(!/^https?:\/\//i.test(src)){toast('That photo URL is not valid.');return;}
@@ -327,10 +327,18 @@ function lpeImageMarkup(image,index){
     </div>
   </div>`;
 }
+function lpeEditorSummary(){
+  return '<summary><span>Edit listing</span><small>Title · categories · description · quantity · prices · photos</small><b>＋</b></summary>';
+}
 function lpeEditorMarkup(product){
+  // A folded editor is only its summary. Building every card's full editor
+  // (a draft, ~16 controls, and an <img> per website photo that the browser
+  // downloads even while folded) made Inventory slow with a large catalogue.
+  // The body is built when the editor opens (see lpeWireEditor).
+  if(!lpeOpenEditors.has(Number(product?.id)||0))return `<details class="lpe-editor" data-lpe-lazy="1">${lpeEditorSummary()}</details>`;
   const draft=lpeDraft(product),canWrite=lpeWriteReady();
   return `<details class="lpe-editor">
-    <summary><span>Edit listing</span><small>Title · categories · description · quantity · prices · photos</small><b>＋</b></summary>
+    ${lpeEditorSummary()}
     <div class="lpe-body">
       <div class="lpe-fields">
         <label><span>Website title</span><input class="lpe-title" value="${escAttr(draft.name)}" ${canWrite?'':'readonly'}></label>
@@ -339,7 +347,7 @@ function lpeEditorMarkup(product){
           <label><span>Appliance category</span><input class="lpe-appliance-category" value="${escAttr(draft.applianceCategory)}" ${canWrite?'':'readonly'} placeholder="Refrigerator"></label>
           <label><span>Inventory category</span><input value="New Appliances" readonly aria-label="Inventory category"></label>
         </div>
-        <div class="note"><strong>WooCommerce categories:</strong> Premier keeps every managed listing in New Appliances and also syncs its brand and appliance category.</div>
+        <div class="note"><strong>Website categories:</strong> Premier keeps every managed listing in New Appliances and also syncs its brand and appliance category.</div>
         <label><span>Description</span><textarea class="lpe-description" rows="5" ${canWrite?'':'readonly'} placeholder="Add a customer-facing product description">${escapeHtml(draft.description)}</textarea></label>
         <div class="lpe-description-actions">
           <button type="button" class="btn secondary lpe-autofill-description" ${canWrite?'':'disabled'}>✨ Find Description</button>
@@ -350,7 +358,7 @@ function lpeEditorMarkup(product){
           <label><span>Premier / sale price</span><div class="money"><i>$</i><input class="lpe-sale" inputmode="decimal" value="${escAttr(draft.salePrice)}" ${canWrite?'':'readonly'}></div></label>
           <label><span>Quantity / stock quantity</span><input class="lpe-quantity" inputmode="numeric" value="${escAttr(draft.quantity)}" ${product.manage_stock?(canWrite?'':'readonly'):'disabled'}></label>
         </div>
-        ${product.manage_stock?'':'<div class="note lpe-stock-note"><strong>Quantity is managed in WooCommerce:</strong> stock management is off for this product, so Premier will not change it.</div>'}
+        ${product.manage_stock?'':'<div class="note lpe-stock-note"><strong>Quantity is managed on the website:</strong> stock management is off for this product, so Premier will not change it.</div>'}
         ${draft.stale?'<div class="note bad-note lpe-stale-note"><strong>Changed on another device:</strong> this listing was updated after you started editing. Update Listing will be refused until you reload it. <button type="button" class="btn secondary compact lpe-reload-listing">Reload listing</button></div>':''}
       </div>
       <section class="lpe-photos">
@@ -409,9 +417,20 @@ function lpeUpdatePayload(product,draft){
 }
 function lpeWireEditor(row,product){
   const editor=row.querySelector('.lpe-editor');if(!editor)return;
+  const productId=Number(product.id);
+  if(editor.dataset.lpeLazy){
+    // Opening a folded editor rebuilds just this card with the full form.
+    editor.addEventListener('toggle',()=>{
+      if(!editor.open)return;
+      const hadFocus=editor.contains(document.activeElement);
+      lpeOpenEditors.add(productId);
+      const card=typeof renderInventoryCard==='function'?renderInventoryCard(productId):(renderInventoryBrowser(),null);
+      if(hadFocus)card?.querySelector('.lpe-editor > summary')?.focus({preventScroll:true});
+    });
+    return;
+  }
   const draft=lpeDraft(product);
   const title=editor.querySelector('.lpe-title'),description=editor.querySelector('.lpe-description'),brand=editor.querySelector('.lpe-brand'),applianceCategory=editor.querySelector('.lpe-appliance-category'),regular=editor.querySelector('.lpe-regular'),sale=editor.querySelector('.lpe-sale'),quantity=editor.querySelector('.lpe-quantity'),status=editor.querySelector('.lpe-save-status');
-  const productId=Number(product.id);
   editor.open=lpeOpenEditors.has(productId);
   editor.addEventListener('toggle',()=>{if(editor.open)lpeOpenEditors.add(productId);else lpeOpenEditors.delete(productId);});
   editor.querySelector('.lpe-reload-listing')?.addEventListener('click',()=>{lpeDrafts.delete(productId);lpeOpenEditors.add(productId);renderInventoryBrowser();toast('Showing the newest version of this listing');});
@@ -472,7 +491,7 @@ function lpeWireEditor(row,product){
     try{payload=lpeUpdatePayload(product,draft);}catch(error){draft.status=error.message;status.textContent=error.message;toast(error.message);return;}
     if(!payload){draft.status='No changes to update.';status.textContent=draft.status;return;}
     const before={regular:product.regular_price,sale:product.sale_price,name:product.name,model:product.sku};
-    draft.saving=true;button.disabled=true;button.textContent='Updating…';draft.status='Updating WooCommerce…';status.textContent=draft.status;
+    draft.saving=true;button.disabled=true;button.textContent='Updating…';draft.status='Updating the website…';status.textContent=draft.status;
     try{
       const response=await fetch('/api/product',{
         method:'POST',headers:{'Content-Type':'application/json'},
@@ -491,7 +510,7 @@ function lpeWireEditor(row,product){
       }
       if(!response.ok||result.error)throw new Error(result.error||`Update failed (${response.status})`);
       const updated=inventoryApplyServerProduct(result.product);
-      if(!updated)throw new Error('WooCommerce did not return the updated product. Refresh Inventory and try again.');
+      if(!updated)throw new Error('The website did not confirm the update. Refresh Inventory and try again.');
       window.premierRuntime?.emit('website:product-write:after',{product:updated,before,result});
       lpeDrafts.delete(Number(product.id));
       const nextDraft=lpeDraft(updated);nextDraft.status='Listing updated ✓';
@@ -510,7 +529,7 @@ function lpeWireInventoryTools(){
 }
 async function lpeRepairWebsiteCategories(){
   if(lpeBulkRunning)return;
-  if(!lpeWriteReady()){toast('WooCommerce live editing must be enabled first');return;}
+  if(!lpeWriteReady()){toast('Website editing is off right now');return;}
   if(typeof window.repairPremierManagedCategories!=='function'){toast('Category repair is not available');return;}
   if(!confirm('Repair website categories for every Premier-managed product?\n\nEach managed listing will be placed in New Appliances plus its brand and appliance-type categories. Categories added by hand in WooCommerce admin will be removed from those products. Products not created by Premier Intake are not touched.'))return;
   lpeBulkRunning=true;
@@ -555,7 +574,7 @@ async function lpeUpdateProductName(product,name){
 }
 async function lpeCleanRetailerTitles(){
   if(lpeBulkRunning)return;
-  if(!lpeWriteReady()){toast('WooCommerce live editing must be enabled first');return;}
+  if(!lpeWriteReady()){toast('Website editing is off right now');return;}
   const candidates=inventoryProducts({status:inventoryBrowserStatus}).map(product=>({
     product,
     clean:lpeCleanTitle(product.name)
@@ -603,7 +622,7 @@ async function lpeUpdateOverview(product,description){
 }
 async function lpeFillMissingDescriptions(){
   if(lpeBulkRunning)return;
-  if(!lpeWriteReady()){toast('WooCommerce live editing must be enabled first');return;}
+  if(!lpeWriteReady()){toast('Website editing is off right now');return;}
   const missing=inventoryProducts({status:inventoryBrowserStatus}).filter(p=>String(p.overview||'').trim().length<30&&String(p.sku||'').trim());
   if(!missing.length){toast('No missing descriptions in the loaded website items');return;}
   if(!confirm(`Research and fill missing descriptions for ${missing.length} website item${missing.length===1?'':'s'}? Exact model matches only.`))return;

@@ -172,7 +172,9 @@ async function repairPremierManagedCategories({page=1}={}){
 window.premierRuntime?.on('app:ready',()=>{
   if(!window.PREMIER_SESSION_AUTHENTICATED)return;
   setTimeout(async()=>{
-    try{await loadInventoryProducts({status:'publish',force:true});}
+    // Not forced: the Dashboard starts the same load while the app boots, and
+    // a forced preload queued behind it fetched the whole catalogue twice.
+    try{await loadInventoryProducts({status:'publish'});}
     catch(error){console.warn('Premier startup inventory preload deferred',error);}
   },0);
 });

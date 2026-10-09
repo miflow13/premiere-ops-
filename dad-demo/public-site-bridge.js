@@ -30,6 +30,5 @@ window.premierRuntime?.on('inventory:fallback:load',async context=>{
   }
 });
 
-if(currentScreen==='dashboard'||currentScreen==='inventory-browser'){
-  setTimeout(()=>loadInventoryProducts({status:'publish',force:true}).catch(()=>{}),0);
-}
+// The startup product load belongs to site-prices.js (app:ready). A second
+// forced load from here made every startup fetch the catalogue twice.

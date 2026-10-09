@@ -21,19 +21,18 @@ async function waRefresh(){
 function waRender(){
   const bar=waEnsureUi();if(!bar)return;
   const connected=inventoryStoreState?.source==='woocommerce-api',writable=Boolean(inventoryStoreState?.writable);
-  if(!connected){bar.innerHTML='<div><div class="eyebrow">Website editing</div><strong>WooCommerce connection required</strong><span>Inventory is read only until WooCommerce is connected.</span></div>';return;}
-  if(!writable){bar.innerHTML='<div><div class="eyebrow">Safe testing mode</div><strong>✓ WooCommerce is read only</strong><span>You can test the full manifest workflow and save History. Nothing can be published or changed on the live website.</span></div>';return;}
+  if(!connected){bar.innerHTML='<div><div class="eyebrow">Website editing</div><strong>Website not connected</strong><span>You can look at listings, but changes are off until the website is connected.</span></div>';return;}
+  if(!writable){bar.innerHTML='<div><div class="eyebrow">Safe testing mode</div><strong>✓ The website is read-only</strong><span>You can practice the whole shipment workflow and save History. Nothing on the live website can change.</span></div>';return;}
   if(!writeAuthState.authenticated){
     bar.innerHTML='<div><div class="eyebrow">Website editing</div><strong>Session expired</strong><span>Sign in again before changing the website.</span></div><button class="btn primary compact" id="waSignInAgain">Sign In</button>';
     bar.querySelector('#waSignInAgain').onclick=()=>window.premierRequireLogin?.('Sign in again to edit the website.');return;
   }
-  const shipmentNote=inventoryStoreState?.shipmentWritable?'':' Shipment publishing is locked on this deployment, so finishing a shipment will not change the website.';
-  bar.innerHTML=`<div><div class="eyebrow">Website editing</div><strong class="wa-good">✓ Live WooCommerce editing enabled</strong><span>Update listing details, stock, prices, and photos here.${shipmentNote}</span></div><button class="btn secondary compact" id="waSignOut">Sign Out</button>`;
-  bar.querySelector('#waSignOut').onclick=()=>window.premierLogout?.();
+  const shipmentNote=inventoryStoreState?.shipmentWritable?'':' Finishing a shipment will not change the website right now.';
+  bar.innerHTML=`<div><div class="eyebrow">Website editing</div><strong class="wa-good">✓ You can edit the website</strong><span>Change titles, stock, prices, and photos here.${shipmentNote}</span></div>`;
 }
 
 window.premierRuntime?.on('website:product-write:guard',()=>{
-  if(inventoryStoreState?.source==='woocommerce-api'&&inventoryStoreState?.writable&&!writeAuthState.authenticated){window.premierRequireLogin?.('Sign in again to edit WooCommerce.');return false;}
+  if(inventoryStoreState?.source==='woocommerce-api'&&inventoryStoreState?.writable&&!writeAuthState.authenticated){window.premierRequireLogin?.('Sign in again to edit the website.');return false;}
   return true;
 });
 window.premierRuntime?.on('render:inventory-browser:after',waRender);

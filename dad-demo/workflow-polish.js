@@ -16,7 +16,7 @@ function recommendedPriceMeta(group,price){
   if(price==null)return '';
   const msrp=Number(group?.msrp),cost=Number(group?.cost),parts=[];
   if(Number.isFinite(msrp)&&msrp>0){const discount=Math.max(0,Math.round((1-price/msrp)*100));parts.push(`${discount}% below MSRP`);}
-  if(Number.isFinite(cost)&&cost>0&&price>0){const margin=Math.round(((price-cost)/price)*100);parts.push(`~${margin}% gross margin`);}
+  if(Number.isFinite(cost)&&cost>0&&price>0){const margin=Math.round(((price-cost)/price)*100);parts.push(`~${margin}% profit`);}
   return parts.join(' · ');
 }
 function fillRecommendedPrices(){
@@ -47,7 +47,7 @@ function enhancePricingList(){
       actions.innerHTML=`<button class="btn primary" id="wpFillRecommended">✨ Fill Recommended Prices</button><button class="btn secondary" id="wpClearPrices">Clear Prices</button>`;
       toolbar.appendChild(actions);
     }
-    const copy=toolbar.querySelector('p');if(copy)copy.innerHTML='Recommendations use <b>70% of MSRP</b> as a starting point and protect roughly a <b>35% gross margin</b> over manifest cost. Review any price before continuing.';
+    const copy=toolbar.querySelector('p');if(copy)copy.innerHTML='Suggested prices start at <b>70% of MSRP</b> and keep a healthy profit over your cost. Check each one before continuing.';
     actions.querySelector('#wpFillRecommended').onclick=fillRecommendedPrices;
     actions.querySelector('#wpClearPrices').onclick=()=>{if(confirm('Clear all Premier prices for this shipment?'))clearRecommendedPrices();};
   }
@@ -95,8 +95,6 @@ function ensureShipmentNav(){
 function streamlineShipmentHome(){
   ensureShipmentNav();
   const home=document.getElementById('home');if(!home)return;
-  const h1=home.querySelector('h1');if(h1)h1.textContent='Shipment Setup';
-  const sub=home.querySelector(':scope > .sub');if(sub)sub.textContent='Work straight down the steps. Premier Intake saves your progress automatically.';
   home.querySelector('.gd-old-stats')?.classList.add('wp-hide-old');
 }
 function simplifyCatalogControls(){
@@ -123,7 +121,7 @@ window.premierRuntime?.on('render:review:after',()=>renderWorkflowStrip('review'
 window.premierRuntime?.on('render:unit:after',()=>renderWorkflowStrip('photos'));
 
 const polishCss=document.createElement('style');polishCss.textContent=`
-.wp-price-toolbar{display:flex;align-items:center;justify-content:space-between;gap:16px}.wp-price-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}.wp-price-toolbar p{max-width:700px}.wp-price-suggestion{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:8px;padding:7px 9px;border-radius:10px;background:#eef7f1;color:#335846;width:max-content;max-width:100%}.wp-price-suggestion>span{font-size:9px;text-transform:uppercase;letter-spacing:.05em;font-weight:900}.wp-price-suggestion>strong{font-size:14px}.wp-price-suggestion>small{font-size:9px;color:#617268}.wp-use-one{border:0;background:#fff;color:var(--navy);font-weight:900;font-size:9px;border-radius:7px;padding:5px 8px;box-shadow:0 0 0 1px rgba(23,50,77,.1)}.wp-workflow-strip{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:0 0 13px}.wp-workflow-step{border:1px solid var(--line);background:#fff;border-radius:12px;padding:8px 7px;display:flex;align-items:center;justify-content:center;gap:7px;color:#6b7680;font-size:10px;font-weight:850}.wp-workflow-step i{font-style:normal;width:22px;height:22px;border-radius:999px;background:#edf1f4;display:grid;place-items:center;font-size:9px}.wp-workflow-step.done{color:var(--good);border-color:#c6dfcf;background:#fbfffc}.wp-workflow-step.done i{background:var(--goodbg);color:var(--good)}.wp-workflow-step.active{border-color:var(--navy);color:var(--navy);box-shadow:0 0 0 1px rgba(23,50,77,.05)}.wp-home-nav{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}.wp-home-nav>span{font-size:10px;color:var(--muted);font-weight:850;text-transform:uppercase;letter-spacing:.06em}.wp-hide-old{display:none!important}#home .gd-old-stats{display:none!important}.gd-hero-copy p{max-width:680px}.sf-price-row{transition:border-color .15s,background .15s}.sf-price-row.done{border-color:#c6dfcf;background:#fcfffd}@media(max-width:760px){.wp-price-toolbar{align-items:stretch;flex-direction:column}.wp-price-actions{justify-content:stretch}.wp-price-actions .btn{flex:1}.wp-workflow-strip{grid-template-columns:repeat(4,minmax(80px,1fr));overflow-x:auto;padding-bottom:2px}.wp-workflow-step{min-width:88px}.wp-home-nav{align-items:flex-start}.wp-home-nav>span{display:none}.wp-price-suggestion{width:100%}}
+.wp-price-toolbar{display:flex;align-items:center;justify-content:space-between;gap:16px}.wp-price-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}.wp-price-toolbar p{max-width:700px}.wp-price-suggestion{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:8px;padding:7px 9px;border-radius:10px;background:#eef7f1;color:#335846;width:max-content;max-width:100%}.wp-price-suggestion>span{font-size:12px;text-transform:uppercase;letter-spacing:.05em;font-weight:900}.wp-price-suggestion>strong{font-size:14px}.wp-price-suggestion>small{font-size:12px;color:#617268}.wp-use-one{border:0;background:#fff;color:var(--navy);font-weight:900;font-size:14px;border-radius:9px;min-height:40px;padding:8px 14px;box-shadow:0 0 0 1px rgba(23,50,77,.1)}.wp-workflow-strip{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:0 0 13px}.wp-workflow-step{border:1px solid var(--line);background:#fff;border-radius:12px;padding:8px 7px;display:flex;align-items:center;justify-content:center;gap:7px;color:#6b7680;font-size:12px;font-weight:850}.wp-workflow-step i{font-style:normal;width:22px;height:22px;border-radius:999px;background:#edf1f4;display:grid;place-items:center;font-size:12px}.wp-workflow-step.done{color:var(--good);border-color:#c6dfcf;background:#fbfffc}.wp-workflow-step.done i{background:var(--goodbg);color:var(--good)}.wp-workflow-step.active{border-color:var(--navy);color:var(--navy);box-shadow:0 0 0 1px rgba(23,50,77,.05)}.wp-home-nav{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}.wp-home-nav>span{font-size:12px;color:var(--muted);font-weight:850;text-transform:uppercase;letter-spacing:.06em}.wp-hide-old{display:none!important}#home .gd-old-stats{display:none!important}.gd-hero-copy p{max-width:680px}.sf-price-row{transition:border-color .15s,background .15s}.sf-price-row.done{border-color:#c6dfcf;background:#fcfffd}@media(max-width:760px){.wp-price-toolbar{align-items:stretch;flex-direction:column}.wp-price-actions{justify-content:stretch}.wp-price-actions .btn{flex:1}.wp-workflow-strip{grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}.wp-workflow-step{min-width:0;min-height:58px;flex-direction:column;gap:3px;padding:7px 3px;text-align:center;line-height:1.15}.wp-home-nav{align-items:flex-start}.wp-home-nav>span{display:none}.wp-price-suggestion{width:100%}}
 `;document.head.appendChild(polishCss);
 
 streamlineShipmentHome();

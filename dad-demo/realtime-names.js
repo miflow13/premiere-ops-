@@ -57,7 +57,7 @@ function hydrateResolvedUnitNames(){
 }
 
 const rnCss=document.createElement('style');rnCss.textContent=`
-.rn-model-ref{font-size:10px;color:var(--muted);font-weight:750;margin-top:3px}.unit-model+.rn-model-ref{color:#d7e0e8}.processing-model+.rn-model-ref,.research-model+.rn-model-ref{text-align:center}
+.rn-model-ref{font-size:12px;color:var(--muted);font-weight:750;margin-top:3px}.unit-model+.rn-model-ref{color:#d7e0e8}.processing-model+.rn-model-ref,.research-model+.rn-model-ref{text-align:center}
 `;document.head.appendChild(rnCss);
 
 hydrateResolvedUnitNames();
