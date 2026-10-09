@@ -218,21 +218,27 @@ def extract_features(page,specs):
 def image_candidates(page,product,model,source_url,exact_page,title):
  scored=[]
  def add(raw,score,reason):
+  added=False
   for x in image_values(raw):
    u=abs_url(x,source_url);low=u.lower()
    if not u or BAD_IMAGE.search(low):continue
+   # The website takes only JPEG, PNG and WebP; loading spinners are GIF or SVG.
+   if re.search(r"\.(?:gif|svgz?|ico|bmp)(?:[?#]|$)",low):continue
    if not re.search(r"\.(?:jpe?g|png|webp)(?:\?|$)",low) and not any(c in low for c in ("cloudinary","scene7","akamai","cdn","images")):continue
    # Never trust a generic meta banner merely because the support page contains the model.
    bonus=18 if model.lower() in low else 0
-   scored.append((score+bonus,u,reason))
+   scored.append((score+bonus,u,reason));added=True
+  return added
  if product:
   add(product.get("image"),100,"product-jsonld")
  # Exact-model img elements are very strong evidence even on a support page.
  for tag in re.findall(r"<img\b[^>]*>",page,re.I):
   decoded=html.unescape(tag)
   if re.search(re.escape(model),decoded,re.I):
-   m=re.search(r"(?:src|data-src|data-original|data-lazy-src)=[\"']([^\"']+)",decoded,re.I)
-   if m:add(m.group(1),90,"model-img-tag")
+   attrs={k.lower():v for k,_,v in re.findall(r"\s([\w:-]+)\s*=\s*([\"'])(.*?)\2",decoded)}
+   # Lazy-loading pages keep the real photo in data-* and a spinner or blank image in src.
+   for name in ("data-src","data-lazy-src","data-original","src"):
+    if attrs.get(name) and add(attrs[name],90,"model-img-tag"):break
  # Some sites embed model-named image URLs in scripts/data JSON.
  for u in re.findall(r'https?://[^\s\"\']+?(?:jpg|jpeg|png|webp)(?:\?[^\s\"\']*)?',page,re.I):
   if model.lower() in u.lower():add(u,85,"model-url")
