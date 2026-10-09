@@ -11,7 +11,7 @@ Premier Intake is now a live internal operations application, not the original v
 3. Resolve only the models that need human attention.
 4. Review shipment information.
 5. Price all models from one screen, with current website-price research separated from MSRP.
-6. Add listing photos or use verified stock photos. Uploaded appliance photos can be cut out and placed in Premier's showroom background.
+6. Add listing photos or use verified stock photos. Uploaded appliance photos are used as taken.
 7. Perform one final WooCommerce sync.
 8. Mark the shipment **Complete** and preserve it as documentation.
 9. Make any later customer-facing changes from **Website Inventory** without reopening the completed shipment.
@@ -88,7 +88,7 @@ Postgres `BYTEA` is acceptable at the current small scale, and rows now expire a
 
 ### 5. Reduce external browser dependencies
 
-XLSX parsing and background removal currently depend on pinned CDN packages. Vendor critical browser dependencies or add a local fallback before treating the app as offline-tolerant.
+XLSX parsing currently depends on a pinned CDN package. Vendor critical browser dependencies or add a local fallback before treating the app as offline-tolerant.
 
 ## Environment variables
 

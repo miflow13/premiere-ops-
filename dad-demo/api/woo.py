@@ -411,6 +411,55 @@ def write_product_with_image_fallback(products_url, headers, product, existing_i
         ) from exc
 
 
+MAX_LISTING_IMAGES = 8
+# api/*.py may run for 30 seconds (vercel.json). The read plus the photo import
+# must fit inside that, or Vercel stops the function partway through.
+ATTACH_READ_TIMEOUT = 6
+ATTACH_WRITE_TIMEOUT = 20
+
+
+class ImageAttachRefused(RuntimeError):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
+def listing_image_urls(values):
+    """Web photo URLs for a listing, deduplicated, at most MAX_LISTING_IMAGES."""
+    urls = []
+    for src in values or []:
+        src = str(src or "").strip()
+        if src.startswith(("http://", "https://")) and src not in urls:
+            urls.append(src)
+    return urls[:MAX_LISTING_IMAGES]
+
+
+def attach_listing_images(products_url, headers, product_id, model, image_urls, check_only=False):
+    """Give a listing its photos when it has none.
+
+    Photos already on the website are never replaced, because they may have been
+    chosen in Website Inventory. ``check_only`` reports the photo count without
+    writing, to confirm an import that outlived its request.
+    """
+    url = f"{products_url}/{product_id}"
+    current = request_json(url, headers, timeout=ATTACH_READ_TIMEOUT) or {}
+    sku = str(current.get("sku") or "").strip()
+    if sku.upper() != str(model or "").strip().upper():
+        raise ImageAttachRefused(409, f"Listing {product_id} is model {sku or 'unknown'}, not {model}.")
+    count = len(current.get("images") or [])
+    if check_only or count or not image_urls:
+        return {"attached": 0, "image_count": count}
+    result = request_json(
+        url,
+        headers,
+        method="PUT",
+        payload={"images": [{"src": src} for src in image_urls]},
+        timeout=ATTACH_WRITE_TIMEOUT,
+    ) or {}
+    count = len(result.get("images") or [])
+    return {"attached": count, "image_count": count}
+
+
 class handler(BaseHTTPRequestHandler):
     def _request_id(self):
         if not getattr(self, "premier_request_id", ""):
@@ -428,6 +477,41 @@ class handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def _attach_images(self, data, products_url, headers):
+        try:
+            product_id = int(data.get("product_id") or 0)
+        except (TypeError, ValueError):
+            product_id = 0
+        model = str(data.get("model") or "").strip()
+        if product_id <= 0 or not model:
+            return self._json(400, {"error": "Missing product id or model number."})
+        image_urls = listing_image_urls(data.get("images"))
+        check_only = bool(data.get("check_only"))
+        base = {"live": True, "action": "attach_images", "id": product_id, "sku": model}
+        try:
+            outcome = attach_listing_images(
+                products_url, headers, product_id, model, image_urls, check_only=check_only
+            )
+        except ImageAttachRefused as exc:
+            return self._json(exc.status, {**base, "error": str(exc)})
+        except WooRequestTimeout:
+            # WooCommerce keeps importing after the request gives up, so this is
+            # not a failure yet; the client re-checks with check_only.
+            log("woo.attach_images", request_id=self._request_id(), product_id=product_id, sku=model, outcome="pending")
+            return self._json(202, {**base, "pending": True, "message": "WooCommerce is still importing the photos."})
+        except RuntimeError as exc:
+            log("woo.attach_images", request_id=self._request_id(), product_id=product_id, sku=model, outcome="rejected")
+            return self._json(502, {**base, "error": f"WooCommerce could not add the photos. {exc}"})
+        log(
+            "woo.attach_images",
+            request_id=self._request_id(),
+            product_id=product_id,
+            sku=model,
+            outcome="checked" if check_only else ("attached" if outcome["attached"] else "kept-existing"),
+            image_count=outcome["image_count"],
+        )
+        return self._json(200, {**base, "pending": False, **outcome})
 
     def do_POST(self):
         data = {}
@@ -491,13 +575,11 @@ class handler(BaseHTTPRequestHandler):
             else:
                 product["sale_price"] = ""
 
-            researched_images = []
-            for src in [data.get("image_url"), *(data.get("images") or [])]:
-                src = str(src or "").strip()
-                if src.startswith(("http://", "https://")) and src not in researched_images:
-                    researched_images.append(src)
-            if researched_images:
-                product["images"] = [{"src": src} for src in researched_images[:8]]
+            # Photos are not part of the create. WooCommerce downloads every photo
+            # inside the request, which used to run past the timeout and publish
+            # the listing without them. The client attaches them afterwards with
+            # action=attach_images.
+            image_urls = listing_image_urls([data.get("image_url"), *(data.get("images") or [])])
 
             if not (base and ck and cs):
                 return self._json(
@@ -563,6 +645,9 @@ class handler(BaseHTTPRequestHandler):
                     },
                 )
 
+            if action == "attach_images":
+                return self._attach_images(data, products_url, headers)
+
             existing = []
             if model:
                 lookup_url = products_url + "?" + urllib.parse.urlencode({"sku": model, "per_page": 20})
@@ -575,6 +660,8 @@ class handler(BaseHTTPRequestHandler):
             if existing:
                 current = existing[0]
                 product_id = current.get("id")
+                # Fill an empty listing; never offer to replace photos it has.
+                pending_images = [] if current.get("images") else image_urls
                 if sync_token and stock_sync_token(current) == sync_token:
                     # This exact shipment already restocked the product. A client
                     # retry, a double-started sync, or a second device must not
@@ -604,10 +691,15 @@ class handler(BaseHTTPRequestHandler):
                     brand=brand,
                     appliance_category=item,
                 )
+                if sync_token:
+                    # Same token as a restock writes, so a retry of a create that
+                    # finished after its response was lost cannot add stock twice.
+                    product["meta_data"].append({"key": STOCK_SYNC_META_KEY, "value": sync_token})
                 result, image_warning = write_product_with_image_fallback(
                     products_url, headers, product
                 )
                 action = "created"
+                pending_images = image_urls
                 added_quantity = product["stock_quantity"]
 
             log(
@@ -619,6 +711,7 @@ class handler(BaseHTTPRequestHandler):
                 previous_stock=previous_stock,
                 added=added_quantity,
                 image_warning=bool(image_warning),
+                pending_images=len(pending_images),
             )
             return self._json(
                 200,
@@ -635,6 +728,7 @@ class handler(BaseHTTPRequestHandler):
                     "previous_stock_quantity": previous_stock,
                     "added_quantity": added_quantity,
                     "image_warning": image_warning or "",
+                    "pending_images": pending_images,
                 },
             )
         except Exception as e:

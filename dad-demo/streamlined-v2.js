@@ -231,11 +231,47 @@ function shipmentSyncToken(snapshot,model){
   const manifestId=String(snapshot?.manifestId||'').trim();
   return manifestId?`${manifestId}:${normalizedSku(model)}`:'';
 }
+// /api/woo creates or restocks a listing without photos and returns the photos
+// it still needs. Attaching them is a second request with its own time budget,
+// so a slow photo import can no longer publish a listing without photos
+// unnoticed. Resolves to '' when the photos are on the website, else a reason.
+const PHOTO_ATTACH_RECHECK_MS=8000;
+async function attachPendingListingImages(result,model){
+  const images=Array.isArray(result?.pending_images)?result.pending_images:[];
+  if(!result?.live||!result?.id||!images.length)return '';
+  const send=async extra=>{
+    const response=await fetch('/api/woo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'attach_images',product_id:result.id,model,images,...extra})});
+    let body={};
+    try{body=await response.json();}catch{}
+    if(!response.ok)throw new Error(body.error||`WooCommerce error ${response.status}`);
+    return body;
+  };
+  try{
+    let outcome=await send({});
+    if(outcome.pending){
+      // WooCommerce keeps importing after the request gives up; look once more.
+      await new Promise(resolve=>setTimeout(resolve,PHOTO_ATTACH_RECHECK_MS));
+      outcome=await send({check_only:true});
+    }
+    return Number(outcome.image_count)>0?'':'WooCommerce did not keep the photos';
+  }catch(error){
+    return error?.message||'Photos could not be added';
+  }
+}
+function photoWarningNote(results){
+  // A repaired model appears twice; its latest result decides.
+  const latest=new Map();
+  (results||[]).forEach(item=>{if(item?.model)latest.set(item.model,item);});
+  const models=[...latest.values()].filter(item=>item.photo_warning).map(item=>item.model);
+  if(!models.length)return '';
+  const more=models.length>1?` +${models.length-1} more`:'';
+  return ` · photos didn't attach for ${models[0]}${more}. Add them in Website Inventory.`;
+}
 async function syncOneProduct(g){
   const data=listingData(g),first=state.units[g.indexes[0]];
   let imageUrls=[];
   const hasLocalPhotos=Boolean(
-    (typeof getPhoto==='function'&&getPhoto(first.unitId,'front')?.processedUrl) ||
+    (typeof getPhoto==='function'&&listingPhotoUrl(getPhoto(first.unitId,'front'))) ||
     (typeof asRecords==='function'&&asRecords(first.unitId,'gallery').length)
   );
   if(typeof premierCollectShipmentImages==='function'){
@@ -257,7 +293,10 @@ async function syncOneProduct(g){
       const response=await fetch('/api/woo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
       let result={};
       try{result=await response.json();}catch{}
-      if(response.ok&&!result.error)return result;
+      if(response.ok&&!result.error){
+        result.photo_warning=await attachPendingListingImages(result,g.model);
+        return result;
+      }
       const error=new Error(result.error||`WooCommerce error ${response.status}`);
       error.status=response.status;
       if(attempt===0&&(response.status===429||response.status>=500)){
@@ -424,7 +463,7 @@ async function syncShipmentToWoo(){
   }).length;
   const imageReady=gs.filter(g=>{
     const data=listingData(g),first=state.units[g.indexes[0]];
-    return Boolean((typeof getPhoto==='function'&&getPhoto(first.unitId,'front')?.processedUrl)||data.image_url);
+    return Boolean((typeof getPhoto==='function'&&listingPhotoUrl(getPhoto(first.unitId,'front')))||data.image_url);
   }).length;
   const preflight=[
     `${gs.length} product${gs.length===1?'':'s'}`,
@@ -516,6 +555,7 @@ async function runShipmentSync(gs){
     return;
   }
 
+  const photoNote=photoWarningNote(results);
   w.syncedAt=new Date().toISOString();
   w.completedAt=w.syncedAt;
   w.completionMode='woocommerce-sync';
@@ -526,13 +566,13 @@ async function runShipmentSync(gs){
   const persisted=await flushCompletedShipment('completed');
   if(!persisted){
     renderGuidedDashboard();
-    toast('Website synced · shared completion save will retry');
+    toast('Website synced · shared completion save will retry'+photoNote);
     return;
   }
   if(state?.units?.length&&typeof archiveCompletedActiveShipment==='function'){
-    archiveCompletedActiveShipment({navigate:true,message:'Shipment complete · moved to read-only History'});
+    archiveCompletedActiveShipment({navigate:true,message:'Shipment complete · moved to read-only History'+photoNote});
   }else{
-    toast('Shipment complete · saved to History');
+    toast('Shipment complete · saved to History'+photoNote);
     renderGuidedDashboard();
   }
   if(typeof loadOperationsDashboard==='function')setTimeout(()=>loadOperationsDashboard(true),0);
@@ -612,6 +652,8 @@ async function syncSnapshotProduct(snapshot,group){
     error.details=result;
     throw error;
   }
+  const photoWarning=await attachPendingListingImages(result,group.model);
+  if(photoWarning)result.image_warning=[result.image_warning,photoWarning].filter(Boolean).join(' ');
   return result;
 }
 function possibleLegacyMatches(model,products){

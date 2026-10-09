@@ -23,10 +23,11 @@ CATEGORY = {"id": 11, "name": "New Appliances", "slug": "new-appliances"}
 
 
 class FakeWoo:
-    """Minimal WooCommerce double: SKU lookup, category lookup, PUT and POST."""
+    """Minimal WooCommerce double: SKU and ID lookup, category lookup, PUT and POST."""
 
-    def __init__(self, existing=None):
+    def __init__(self, existing=None, put_error=None):
         self.existing = existing
+        self.put_error = put_error
         self.calls = []
 
     def __call__(self, url, headers, method="GET", payload=None, timeout=15):
@@ -38,14 +39,24 @@ class FakeWoo:
             return [CATEGORY] if slug in {"new-appliance", "new-appliances"} else []
         if method == "GET" and "sku=" in url:
             return [self.existing] if self.existing else []
+        if method == "GET" and self.existing and url == f"{PRODUCTS}/{self.existing['id']}":
+            return self.existing
         if method == "PUT":
+            if self.put_error:
+                raise self.put_error
             merged = dict(self.existing or {})
             merged.update(payload or {})
             if "meta_data" in (payload or {}):
                 merged["meta_data"] = list(payload["meta_data"])
             return merged
         if method == "POST":
-            return {"id": 900, "sku": payload["sku"], "status": payload["status"], "stock_quantity": payload["stock_quantity"]}
+            return {
+                "id": 900,
+                "sku": payload["sku"],
+                "status": payload["status"],
+                "stock_quantity": payload["stock_quantity"],
+                "images": list(payload.get("images") or []),
+            }
         raise AssertionError(f"unexpected call {method} {url}")
 
 
@@ -185,8 +196,177 @@ class UpsertHandlerTests(unittest.TestCase):
         self.assertEqual(payload["sku"], "WRT518SZFM")
         self.assertEqual(payload["stock_quantity"], 2)
         self.assertTrue(payload["manage_stock"])
-        self.assertEqual(payload["images"], [{"src": "https://img.test/a.jpg"}])
         self.assertIn("name", payload)
+
+    def test_new_sku_is_created_without_photos_and_returns_them_to_attach(self):
+        # Importing photos inside the create used to time out and silently
+        # publish the listing without them. Photos now go in a second request.
+        fake = FakeWoo(None)
+        response = post(
+            fake,
+            shipment_payload(
+                image_url="https://img.test/a.jpg",
+                images=["https://img.test/a.jpg", "https://img.test/b.jpg", "not-a-url"],
+            ),
+        )
+        self.assertEqual(response.status, 200)
+        payload = [call for call in fake.calls if call[0] == "POST" and call[1] == PRODUCTS][0][2]
+        self.assertNotIn("images", payload)
+        self.assertEqual(
+            response.json["pending_images"],
+            ["https://img.test/a.jpg", "https://img.test/b.jpg"],
+        )
+
+    def test_new_sku_records_the_shipment_token_so_a_retry_does_not_add_stock_twice(self):
+        fake = FakeWoo(None)
+        post(fake, shipment_payload())
+        payload = [call for call in fake.calls if call[0] == "POST" and call[1] == PRODUCTS][0][2]
+        self.assertIn(
+            {"key": woo.STOCK_SYNC_META_KEY, "value": "manifest-abc:WRT518SZFM"},
+            payload["meta_data"],
+        )
+
+    def test_restock_of_a_listing_without_photos_offers_the_new_photos(self):
+        existing = {
+            "id": 42,
+            "sku": "WRT518SZFM",
+            "status": "publish",
+            "manage_stock": True,
+            "stock_quantity": 2,
+            "images": [],
+            "meta_data": [],
+        }
+        fake = FakeWoo(existing)
+        response = post(fake, shipment_payload())
+        self.assertEqual(response.json["action"], "restocked")
+        self.assertEqual(response.json["pending_images"], ["https://img.test/a.jpg"])
+        put = [call for call in fake.calls if call[0] == "PUT"][0][2]
+        self.assertNotIn("images", put)
+
+    def test_restock_of_a_listing_with_photos_never_offers_replacements(self):
+        existing = {
+            "id": 42,
+            "sku": "WRT518SZFM",
+            "status": "publish",
+            "manage_stock": True,
+            "stock_quantity": 2,
+            "images": [{"id": 7, "src": "https://store.test/uploads/edited.jpg"}],
+            "meta_data": [],
+        }
+        fake = FakeWoo(existing)
+        response = post(fake, shipment_payload())
+        self.assertEqual(response.json["action"], "restocked")
+        self.assertEqual(response.json["pending_images"], [])
+
+    def test_already_synced_listing_without_photos_still_offers_them(self):
+        # A retry after the photo step failed must be able to finish it.
+        existing = {
+            "id": 42,
+            "sku": "WRT518SZFM",
+            "status": "publish",
+            "manage_stock": True,
+            "stock_quantity": 3,
+            "images": [],
+            "meta_data": [{"key": woo.STOCK_SYNC_META_KEY, "value": "manifest-abc:WRT518SZFM"}],
+        }
+        fake = FakeWoo(existing)
+        response = post(fake, shipment_payload())
+        self.assertEqual(response.json["action"], "already-synced")
+        self.assertEqual(response.json["pending_images"], ["https://img.test/a.jpg"])
+
+
+def attach_payload(**overrides):
+    payload = {
+        "action": "attach_images",
+        "product_id": 42,
+        "model": "WRT518SZFM",
+        "images": ["https://img.test/a.jpg", "https://img.test/b.jpg"],
+    }
+    payload.update(overrides)
+    return payload
+
+
+def listing(images=None, sku="WRT518SZFM"):
+    return {"id": 42, "sku": sku, "status": "publish", "images": list(images or [])}
+
+
+class AttachImagesTests(unittest.TestCase):
+    def test_photos_are_added_to_a_listing_that_has_none(self):
+        fake = FakeWoo(listing())
+        response = post(fake, attach_payload())
+        self.assertEqual(response.status, 200)
+        self.assertEqual(response.json["attached"], 2)
+        self.assertEqual(response.json["image_count"], 2)
+        puts = [call for call in fake.calls if call[0] == "PUT"]
+        self.assertEqual(len(puts), 1)
+        self.assertEqual(puts[0][1], f"{PRODUCTS}/42")
+        self.assertEqual(
+            puts[0][2],
+            {"images": [{"src": "https://img.test/a.jpg"}, {"src": "https://img.test/b.jpg"}]},
+        )
+
+    def test_photos_already_on_the_website_are_never_replaced(self):
+        fake = FakeWoo(listing([{"id": 7, "src": "https://store.test/uploads/edited.jpg"}]))
+        response = post(fake, attach_payload())
+        self.assertEqual(response.status, 200)
+        self.assertEqual(response.json["attached"], 0)
+        self.assertEqual(response.json["image_count"], 1)
+        self.assertEqual([call for call in fake.calls if call[0] == "PUT"], [])
+
+    def test_a_different_model_number_is_refused(self):
+        fake = FakeWoo(listing(sku="OTHER-MODEL"))
+        response = post(fake, attach_payload())
+        self.assertEqual(response.status, 409)
+        self.assertEqual([call for call in fake.calls if call[0] == "PUT"], [])
+
+    def test_a_slow_photo_import_reports_pending_instead_of_failing(self):
+        fake = FakeWoo(listing(), put_error=woo.WooRequestTimeout("slow"))
+        response = post(fake, attach_payload())
+        self.assertEqual(response.status, 202)
+        self.assertTrue(response.json["pending"])
+
+    def test_a_woocommerce_rejection_is_reported_with_its_reason(self):
+        fake = FakeWoo(listing(), put_error=RuntimeError("WooCommerce 400: Error getting remote image"))
+        response = post(fake, attach_payload())
+        self.assertEqual(response.status, 502)
+        self.assertIn("Error getting remote image", response.json["error"])
+
+    def test_check_only_reads_the_listing_without_writing(self):
+        fake = FakeWoo(listing([{"id": 8, "src": "https://store.test/uploads/a.jpg"}]))
+        response = post(fake, attach_payload(check_only=True))
+        self.assertEqual(response.status, 200)
+        self.assertEqual(response.json["image_count"], 1)
+        self.assertEqual([call for call in fake.calls if call[0] == "PUT"], [])
+
+    def test_only_web_urls_are_sent_and_at_most_eight(self):
+        urls = [f"https://img.test/{n}.jpg" for n in range(10)]
+        fake = FakeWoo(listing())
+        post(fake, attach_payload(images=["javascript:alert(1)", *urls, urls[0]]))
+        sent = [call for call in fake.calls if call[0] == "PUT"][0][2]["images"]
+        self.assertEqual(sent, [{"src": url} for url in urls[:8]])
+
+    def test_a_missing_product_id_is_rejected(self):
+        fake = FakeWoo(listing())
+        response = post(fake, attach_payload(product_id=None))
+        self.assertEqual(response.status, 400)
+        self.assertEqual(fake.calls, [])
+
+    def test_a_missing_model_number_is_rejected(self):
+        fake = FakeWoo(listing())
+        response = post(fake, attach_payload(model=""))
+        self.assertEqual(response.status, 400)
+        self.assertEqual(fake.calls, [])
+
+    def test_a_locked_production_deployment_cannot_attach_photos(self):
+        fake = FakeWoo(listing())
+        locked = {"VERCEL_ENV": "production", "PREMIER_PRODUCTION_WRITES_ENABLED": ""}
+        with patch.dict(os.environ, {**ENV, **locked}, clear=False):
+            with patch.object(woo, "request_json", fake):
+                response = harness.call(
+                    woo.handler, "POST", "/api/woo", attach_payload(), harness.session_headers(auth_guard)
+                )
+        self.assertEqual(response.status, 403)
+        self.assertEqual(fake.calls, [])
 
 
 if __name__ == "__main__":

@@ -152,9 +152,11 @@ test('unified editor researches copy and batches gallery reorder, removal and up
 
   await editor.locator('.lpe-photo-input[data-mode="original"]').setInputFiles({name:'new-range.png',mimeType:'image/png',buffer:PIXEL_PNG});
   await expect(card.locator('.lpe-save-status')).toContainText('Photo added');
-  await page.evaluate(()=>{bgRemovalModulePromise=Promise.resolve({default:async blob=>blob,removeBackground:async blob=>blob});});
-  await card.locator('.lpe-photo-input[data-mode="cutout"]').setInputFiles({name:'new-range-cutout.png',mimeType:'image/png',buffer:PIXEL_PNG});
-  await expect(card.locator('.lpe-save-status')).toContainText('Showroom photo ready');
+  // Background removal was taken out: there is one way to add a photo.
+  await expect(card.locator('.lpe-photo-input')).toHaveCount(1);
+  await expect(card.locator('.lpe-editor')).not.toContainText(/remove background|showroom/i);
+  await card.locator('.lpe-photo-input[data-mode="original"]').setInputFiles({name:'new-range-side.png',mimeType:'image/png',buffer:PIXEL_PNG});
+  await expect(card.locator('.lpe-save-status')).toContainText('Photo added');
   await card.locator('.lpe-save').click();
   await expect(page.locator('#toast')).toContainText('Listing updated');
 

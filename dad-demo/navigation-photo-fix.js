@@ -15,7 +15,7 @@ function npImageCandidates(unit){
   const e=state?.enrichment?.[g.model]||{},data=typeof listingData==='function'?listingData(g):{},uploaded=typeof getPhoto==='function'?getPhoto(unit.unitId,'front'):null;
   const candidates=Array.isArray(e.image_candidates)?e.image_candidates.map(x=>typeof x==='string'?x:x?.url):[];
   return npUnique([
-    uploaded?.processedUrl,uploaded?.originalUrl,
+    listingPhotoUrl(uploaded),
     e.selected_image,data?.selected_image,
     e.image_url,e.image,data?.image_url,
     candidates,
